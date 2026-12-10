@@ -182,6 +182,24 @@ describe("search", () => {
     ]);
   });
 
+  it("stores Nasdaq segment MICs (XNGS, XNMS, XNCM) as XNAS with live prices", async () => {
+    const { provider } = make(() => ({
+      status: "ok",
+      data: [
+        row({ symbol: "AAPL", instrument_name: "Apple Inc", exchange: "NASDAQ", mic_code: "XNGS" }),
+        row({ symbol: "AAPL", instrument_name: "Apple Inc", exchange: "NASDAQ", mic_code: "XNAS" }), // same listing
+        row({ symbol: "MID", exchange: "NASDAQ", mic_code: "XNMS" }),
+        row({ symbol: "SML", exchange: "NASDAQ", mic_code: "XNCM" }),
+      ],
+    }));
+    const r = await provider.search("aapl");
+    expect(r.matches.map((m) => [m.symbol, m.exchange, m.livePrices])).toEqual([
+      ["AAPL", "XNAS", true],
+      ["MID", "XNAS", true],
+      ["SML", "XNAS", true],
+    ]);
+  });
+
   it("returns at most 25", async () => {
     const { provider } = make(() => ({ data: Array.from({ length: 30 }, (_, i) => row({ symbol: `S${i}` })) }));
     expect((await provider.search("s")).matches).toHaveLength(25);

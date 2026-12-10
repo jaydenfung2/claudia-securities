@@ -16,6 +16,12 @@ const MAX_SEARCH_RESULTS = 25;
 /** MIC -> Twelve Data exchange name, for the SYMBOL:EXCHANGE form. US listings use the plain symbol. */
 const MIC_TO_EXCHANGE: Readonly<Record<string, string>> = { XLON: "LSE" };
 const US_MICS: ReadonlySet<string> = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS"]);
+/**
+ * Market-segment MICs Twelve Data reports, mapped to the operating MIC we store. Nasdaq stocks come
+ * back as XNGS (Global Select), XNMS (Global Market) or XNCM (Capital Market), never XNAS.
+ */
+const SEGMENT_TO_MIC: Readonly<Record<string, string>> = { XNGS: "XNAS", XNMS: "XNAS", XNCM: "XNAS" };
+export const operatingMic = (mic: string): string => SEGMENT_TO_MIC[mic] ?? mic;
 
 export interface TwelveDataOptions {
   apiKey: string;
@@ -160,7 +166,7 @@ export class TwelveDataProvider implements MarketProvider {
       if (!isObject(row)) continue;
       const type = row["instrument_type"];
       const assetClass = type === "Common Stock" ? "equity" : type === "ETF" ? "etf" : null;
-      const mic = typeof row["mic_code"] === "string" ? row["mic_code"].toUpperCase() : "";
+      const mic = operatingMic(typeof row["mic_code"] === "string" ? row["mic_code"].trim().toUpperCase() : "");
       const symbol = typeof row["symbol"] === "string" ? row["symbol"].trim().toUpperCase() : "";
       const currency = normaliseCurrency(row["currency"]);
       if (!assetClass || !keep.has(mic) || !symbol || !currency) continue;
