@@ -13,12 +13,11 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client", "vitest/globals"],
-    "baseUrl": ".",
+    "types": ["vite/client", "vitest/globals", "node"],
     "paths": {
-      "@shared/*": ["shared/*"],
-      "@shell/*": ["shell/*"],
-      "@features/*": ["features/*"]
+      "@shared/*": ["./shared/*"],
+      "@shell/*": ["./shell/*"],
+      "@features/*": ["./features/*"]
     }
   },
   "include": ["shell", "shared", "features", "core", "vite.config.ts", "eslint.config.js"]
