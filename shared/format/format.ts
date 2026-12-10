@@ -1,0 +1,117 @@
+const MINUS = "−";
+const TZ = "Europe/London";
+
+type Num = string | number;
+
+function toNumber(v: Num): number {
+  const n = typeof v === "number" ? v : Number(v.trim());
+  if (!Number.isFinite(n)) throw new RangeError(`Not a finite number: ${String(v)}`);
+  return n;
+}
+
+const nf = new Map<string, Intl.NumberFormat>();
+function fmt(min: number, max: number): Intl.NumberFormat {
+  const key = `${min}:${max}`;
+  let f = nf.get(key);
+  if (!f) {
+    f = new Intl.NumberFormat("en-GB", {
+      minimumFractionDigits: min,
+      maximumFractionDigits: max,
+      useGrouping: true,
+    });
+    nf.set(key, f);
+  }
+  return f;
+}
+
+/** Format absolute value, returning [isNegative, text]. Negative zero after rounding is not negative. */
+function fixed(value: Num, min: number, max: number): { neg: boolean; text: string } {
+  const n = toNumber(value);
+  const text = fmt(min, max).format(Math.abs(n));
+  const isZero = /^[0.,]*$/.test(text);
+  return { neg: n < 0 && !isZero, text };
+}
+
+export function formatMoney(value: Num, ccy: string): string {
+  const { neg, text } = fixed(value, 2, 2);
+  return `${neg ? MINUS : ""}${text} ${ccy}`;
+}
+
+export function formatMoneyShort(value: Num, ccy: string): string {
+  const n = toNumber(value);
+  const abs = Math.abs(n);
+  const units: [number, string][] = [
+    [1, ""],
+    [1e3, "k"],
+    [1e6, "m"],
+    [1e9, "bn"],
+  ];
+  let i = 0;
+  while (i < units.length - 1 && abs >= (units[i + 1]?.[0] ?? Infinity)) i++;
+  // 999.999k rounds to 1000.00k: promote to the next unit up.
+  const cur = units[i];
+  const next = units[i + 1];
+  if (cur && next && Math.round((abs / cur[0]) * 100) / 100 >= 1000) i++;
+  const [size, suffix] = units[i] ?? [1, ""];
+  const body = `${fmt(2, 2).format(abs / size)}${suffix}`;
+  const isZero = /^[0.,]+[a-z]*$/.test(body);
+  return `${n < 0 && !isZero ? MINUS : ""}${body} ${ccy}`;
+}
+
+export function formatPct(value: Num, opts: { signed?: boolean } = {}): string {
+  const { neg, text } = fixed(value, 2, 2);
+  const sign = neg ? MINUS : opts.signed ? "+" : "";
+  return `${sign}${text}%`;
+}
+
+export function formatQty(value: Num): string {
+  const { neg, text } = fixed(value, 0, 8);
+  return `${neg ? MINUS : ""}${text}`;
+}
+
+export function formatPrice(value: Num, decimals: number): string {
+  const { neg, text } = fixed(value, decimals, decimals);
+  return `${neg ? MINUS : ""}${text}`;
+}
+
+function parseUtc(iso: string): Date {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) throw new RangeError(`Invalid date: ${iso}`);
+  return d;
+}
+
+function parts(iso: string, opts: Intl.DateTimeFormatOptions): Record<string, string> {
+  const out: Record<string, string> = {};
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hourCycle: "h23", ...opts });
+  for (const p of f.formatToParts(parseUtc(iso))) out[p.type] = p.value;
+  return out;
+}
+
+const DATE_OPTS: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
+
+function datePart(iso: string): string {
+  const p = parts(iso, DATE_OPTS);
+  // en-GB gives "Sept" for September; normalise to three letters.
+  return `${p["day"]} ${(p["month"] ?? "").slice(0, 3)} ${p["year"]}`;
+}
+
+function timePart(iso: string, seconds: boolean): string {
+  const p = parts(iso, {
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(seconds ? { second: "2-digit" } : {}),
+  });
+  return seconds ? `${p["hour"]}:${p["minute"]}:${p["second"]}` : `${p["hour"]}:${p["minute"]}`;
+}
+
+export function formatDate(isoUtc: string): string {
+  return datePart(isoUtc);
+}
+
+export function formatTime(isoUtc: string): string {
+  return `${timePart(isoUtc, false)} UK`;
+}
+
+export function formatTimestamp(isoUtc: string): string {
+  return `${datePart(isoUtc)} ${timePart(isoUtc, true)} UK`;
+}
