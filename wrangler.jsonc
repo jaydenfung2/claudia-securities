@@ -6,7 +6,7 @@
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/desktop/*"]
   },
   "d1_databases": [
     {
@@ -16,10 +16,12 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [{ "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" }],
   // Placeholders. Fill in after Cloudflare Access is set up. Never put AUTH_MODE here.
   "vars": {
     "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
-    "ACCESS_AUD": "REPLACE_ACCESS_APPLICATION_AUD_TAG"
+    "ACCESS_AUD": "REPLACE_ACCESS_APPLICATION_AUD_TAG",
+    "MIN_APP_VERSION": "0.0.0"
   },
   "env": {
     "preview": {
@@ -32,9 +34,11 @@
           "migrations_dir": "migrations"
         }
       ],
+      "r2_buckets": [{ "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" }],
       "vars": {
         "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
-        "ACCESS_AUD": "REPLACE_PREVIEW_ACCESS_APPLICATION_AUD_TAG"
+        "ACCESS_AUD": "REPLACE_PREVIEW_ACCESS_APPLICATION_AUD_TAG",
+        "MIN_APP_VERSION": "0.0.0"
       }
     }
   }

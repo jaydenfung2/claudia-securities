@@ -16,7 +16,11 @@
     "db:migrate:prod": "npm run db:gather && wrangler d1 migrations apply DB --remote",
     "db:seed:local": "wrangler d1 execute DB --local --file core/seed/local-seed.sql",
     "directory:import": "node scripts/directory/import.mjs",
-    "db:seed:demo": "wrangler d1 execute DB --local --file core/seed/demo-seed.sql"
+    "db:seed:demo": "wrangler d1 execute DB --local --file core/seed/demo-seed.sql",
+    "app:dev": "cd desktop && tauri dev",
+    "app:build": "node scripts/desktop/build.mjs",
+    "app:keys": "node scripts/desktop/keys.mjs",
+    "app:publish:local": "node scripts/desktop/publish-local.mjs"
   },
   "dependencies": {
     "dockview": "^8.11.1",
@@ -31,6 +35,7 @@
     "@cloudflare/vite-plugin": "^1.72.1",
     "@cloudflare/workers-types": "^5.20261208.1",
     "@eslint/js": "^10.0.1",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/node": "^26.6.11",

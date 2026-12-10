@@ -1,0 +1,87 @@
+# TODO (Jayden, 10 Dec 2026): builds run on GitHub Actions for now. Move them off GitHub later, for example to local builds with npm run app:build. See docs/10-desktop-app.md.
+#
+# Cost note: macOS runner minutes are billed at about 6x the Windows rate, so the Mac job is the expensive one.
+name: Desktop release
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: "--target universal-apple-darwin --bundles app,dmg"
+            rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+          - os: windows-latest
+            args: "--bundles nsis"
+            rust_targets: ""
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories, so check out by hand.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - run: npm ci
+
+      # Updater artifacts are only built when the public key is committed AND the signing secret is set.
+      # Otherwise the build still succeeds, just without update artifacts.
+      - name: Prepare updater config
+        id: updater
+        shell: bash
+        run: |
+          if [ -f desktop/updater-pubkey.txt ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            node -e '
+              const fs = require("fs");
+              const pubkey = fs.readFileSync("desktop/updater-pubkey.txt", "utf8").trim();
+              const cfg = { plugins: { updater: { pubkey } }, bundle: { createUpdaterArtifacts: true } };
+              fs.writeFileSync(process.env.RUNNER_TEMP + "/updater.json", JSON.stringify(cfg));
+            '
+            echo "args=--config $RUNNER_TEMP/updater.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building without updater artifacts (no public key or no signing secret)."
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tauriScript: npx tauri
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('desktop-manual-{0}', github.run_number) }}
+          releaseName: "Claudia Securities ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }} ${{ steps.updater.outputs.args }}

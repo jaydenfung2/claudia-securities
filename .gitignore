@@ -9,3 +9,7 @@ exports/
 .idea/
 .DS_Store
 /migrations/
+
+# Desktop app: Rust build output (large) and Tauri's generated schema files
+desktop/src-tauri/target
+desktop/src-tauri/gen

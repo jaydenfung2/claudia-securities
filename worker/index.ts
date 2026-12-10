@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { JWTVerifyGetKey } from "jose";
 import { coreMounts } from "../core/api";
+import { BUILD_ID } from "../shared/build/buildId";
+import { desktop } from "./desktop";
 import { authenticate } from "./auth/middleware";
 import { ApiError, errorBody } from "./errors";
 import type { AppEnv } from "./types";
@@ -28,6 +30,7 @@ export function createApp(deps: AppDeps = {}) {
   api.use("*", authenticate({ jwks: deps.jwks }));
 
   api.get("/health", (c) => c.json({ ok: true }));
+  api.get("/meta", (c) => c.json({ buildId: BUILD_ID, minAppVersion: c.env.MIN_APP_VERSION ?? "0.0.0" }));
   api.get("/me", (c) => c.json({ user: c.var.user }));
 
   for (const m of coreMounts) api.route(m.path, m.app);
@@ -36,6 +39,7 @@ export function createApp(deps: AppDeps = {}) {
   for (const m of featureMounts) api.route(m.path, m.app);
 
   app.route("/api", api);
+  app.route("/desktop", desktop);
 
   app.notFound((c) => c.json(errorBody("not_found", "Not found."), 404));
   app.onError((err, c) => {

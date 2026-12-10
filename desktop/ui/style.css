@@ -1,0 +1,48 @@
+:root {
+  color-scheme: dark;
+  --black: #000000;
+  --white: #ffffff;
+  --blue: #0a66ff;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--black);
+  color: var(--white);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+main { width: min(440px, 90vw); }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 24px; letter-spacing: 0.01em; }
+.status { margin: 0 0 8px; }
+.hint { margin: 0 0 20px; opacity: 0.65; }
+code { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--blue); }
+.row { display: flex; gap: 12px; margin: 16px 0; }
+form { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--blue); }
+label { display: block; margin: 12px 0 6px; font-size: 13px; opacity: 0.65; }
+input, select {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--black);
+  color: var(--white);
+  border: 1px solid var(--white);
+  border-radius: 4px;
+  font: inherit;
+}
+input:focus, select:focus, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+button {
+  padding: 10px 18px;
+  background: var(--blue);
+  color: var(--white);
+  border: 1px solid var(--blue);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { background: var(--white); color: var(--blue); }
+.error { color: var(--white); border-left: 3px solid var(--blue); padding-left: 10px; }
+[hidden] { display: none !important; }
