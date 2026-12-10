@@ -1,0 +1,97 @@
+/* DataTable (doc 07 tables). Colours only through var(--color-*). */
+.ui-table-wrap {
+  overflow: auto;
+  max-height: 100%;
+}
+
+.ui-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12px;
+}
+
+.ui-table th,
+.ui-table td {
+  height: 22px;
+  padding: 0 8px;
+  white-space: nowrap;
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ui-table th.num,
+.ui-table td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  font-weight: bold;
+}
+
+.ui-table__sort {
+  font: inherit;
+  font-weight: bold;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.ui-table__sort:focus-visible {
+  outline: 1px solid var(--color-accent);
+}
+
+.ui-table__arrow {
+  font-size: 8px;
+  display: inline-block;
+  width: 8px;
+}
+
+.ui-table__row {
+  background: var(--color-bg);
+  border-left: 2px solid transparent;
+}
+
+.ui-table__row[tabindex]:hover {
+  background: var(--color-accent-soft);
+  cursor: pointer;
+}
+
+.ui-table__row:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.ui-table__row--selected,
+.ui-table__row--selected:hover {
+  background: var(--color-accent-soft);
+}
+
+.ui-table__row--selected td:first-child {
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.ui-table .muted,
+.ui-table__row.muted {
+  color: var(--color-text-muted);
+}
+
+.ui-table__totals td {
+  font-weight: bold;
+  background: var(--color-bg);
+}
+
+.ui-table__key-total {
+  color: var(--color-accent);
+}

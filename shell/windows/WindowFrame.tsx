@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { WindowStatusContext, type WindowStatus } from "@shared/ui";
+import { ActiveTickerContext, SubpageContext, WindowStatusContext, type WindowStatus } from "@shared/ui";
 import { formatClock } from "@shell/clock";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
@@ -52,6 +52,18 @@ function FrameInner({ win }: { win: WindowState }) {
     });
   }, []);
 
+  // Pages set the active ticker of this window's link group (a row click in PORT).
+  const setTicker = useCallback(
+    (symbol: string) => {
+      const { focusWindow: focus, setActiveTicker } = useWindowsStore.getState();
+      focus(win.id);
+      setActiveTicker(symbol);
+    },
+    [win.id],
+  );
+
+  const openSubpage = useCallback((subpage: string) => setSubpage(win.id, subpage), [setSubpage, win.id]);
+
   const c = win.content;
   const manifest = c.kind === "open" ? registry.resolve(c.command) : undefined;
   const tabs = useMemo(() => (manifest ? Object.entries(manifest.subpages) : []), [manifest]);
@@ -76,69 +88,73 @@ function FrameInner({ win }: { win: WindowState }) {
   const link = win.linkGroup;
   return (
     <WindowStatusContext.Provider value={patchStatus}>
-      <section
-        className={focused ? "win win--focused" : "win"}
-        aria-label={parts.join(" ")}
-        data-window-id={win.id}
-        onMouseDown={() => focusWindow(win.id)}
-      >
-        <header className="win__title">
-          <span className="win__index muted">{index + 1}</span>
-          <h1 className="win__name">{parts.join("  ")}</h1>
-          <button
-            type="button"
-            className="win__link"
-            aria-label={link === 0 ? "No link group. Click to link." : `Link group ${link}. Click to change.`}
-            title="Link group"
-            onClick={() => cycleLinkGroup(win.id)}
+      <ActiveTickerContext.Provider value={setTicker}>
+        <SubpageContext.Provider value={openSubpage}>
+          <section
+            className={focused ? "win win--focused" : "win"}
+            aria-label={parts.join(" ")}
+            data-window-id={win.id}
+            onMouseDown={() => focusWindow(win.id)}
           >
-            <span
-              className={link === 0 ? "win__dot win__dot--none" : "win__dot"}
-              style={link === 0 ? undefined : { background: `var(--color-link${link})` }}
-            />
-            <span className="muted">{link === 0 ? "no link" : `link ${link}`}</span>
-          </button>
-          <span className="win__spacer" />
-          {c.kind === "open" && (
-            <span className="win__updated muted">
-              updated {status.updatedAt ? formatClock(status.updatedAt) : "-"}
-            </span>
-          )}
-          <button type="button" className="win__close" aria-label="Close window" onClick={() => closeWindow(win.id)}>
-            ×
-          </button>
-        </header>
-        {tabs.length > 1 && c.kind === "open" && (
-          <div className="win__tabs" role="tablist">
-            {tabs.map(([key, def]) => (
+            <header className="win__title">
+              <span className="win__index muted">{index + 1}</span>
+              <h1 className="win__name">{parts.join("  ")}</h1>
               <button
-                key={key}
                 type="button"
-                role="tab"
-                aria-selected={key === c.subpage}
-                className={key === c.subpage ? "win__tab win__tab--active" : "win__tab"}
-                onClick={() => setSubpage(win.id, key)}
+                className="win__link"
+                aria-label={link === 0 ? "No link group. Click to link." : `Link group ${link}. Click to change.`}
+                title="Link group"
+                onClick={() => cycleLinkGroup(win.id)}
               >
-                {def.title}
+                <span
+                  className={link === 0 ? "win__dot win__dot--none" : "win__dot"}
+                  style={link === 0 ? undefined : { background: `var(--color-link${link})` }}
+                />
+                <span className="muted">{link === 0 ? "no link" : `link ${link}`}</span>
               </button>
-            ))}
-          </div>
-        )}
-        <div className="win__body">{body}</div>
-        <footer className="win__status muted">
-          {c.kind !== "open" ? (
-            <span>Built-in page</span>
-          ) : (
-            <>
-              <span>{status.source ? `source ${status.source}` : "no data source"}</span>
-              <span className={status.stale ? "stale" : undefined}>
-                {status.dataAgeSeconds != null ? `data ${ageText(status.dataAgeSeconds)}` : "data age -"}
-              </span>
-              <span>{status.rows != null ? `${status.rows} rows` : "- rows"}</span>
-            </>
-          )}
-        </footer>
-      </section>
+              <span className="win__spacer" />
+              {c.kind === "open" && (
+                <span className="win__updated muted">
+                  updated {status.updatedAt ? formatClock(status.updatedAt) : "-"}
+                </span>
+              )}
+              <button type="button" className="win__close" aria-label="Close window" onClick={() => closeWindow(win.id)}>
+                ×
+              </button>
+            </header>
+            {tabs.length > 1 && c.kind === "open" && (
+              <div className="win__tabs" role="tablist">
+                {tabs.map(([key, def]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={key === c.subpage}
+                    className={key === c.subpage ? "win__tab win__tab--active" : "win__tab"}
+                    onClick={() => setSubpage(win.id, key)}
+                  >
+                    {def.title}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="win__body">{body}</div>
+            <footer className="win__status muted">
+              {c.kind !== "open" ? (
+                <span>Built-in page</span>
+              ) : (
+                <>
+                  <span>{status.source ? `source ${status.source}` : "no data source"}</span>
+                  <span className={status.stale ? "stale" : undefined}>
+                    {status.dataAgeSeconds != null ? `data ${ageText(status.dataAgeSeconds)}` : "data age -"}
+                  </span>
+                  <span>{status.rows != null ? `${status.rows} rows` : "- rows"}</span>
+                </>
+              )}
+            </footer>
+          </section>
+        </SubpageContext.Provider>
+      </ActiveTickerContext.Provider>
     </WindowStatusContext.Provider>
   );
 }
