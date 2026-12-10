@@ -85,7 +85,9 @@ describe("SEC PRICE", () => {
     await screen.findByText("9 Dec 2026");
     const dates = bodyRows().map((r) => r.firstElementChild?.textContent);
     expect(dates.slice(0, 3)).toEqual(["9 Dec 2026", "30 Nov 2026", "30 Oct 2026"]);
-    expect(dates).toHaveLength(3);
+    // days counts rows, so 200 trading days give about ten month-end rows.
+    expect(dates.length).toBeGreaterThanOrEqual(9);
+    expect(dates.length).toBeLessThanOrEqual(11);
     cleanup();
     resetMarket();
     mockFetch([
@@ -96,8 +98,9 @@ describe("SEC PRICE", () => {
     ]);
     render(<Price {...props("NVDA", { period: "W", days: "90" })} />);
     await screen.findByText("9 Dec 2026");
-    expect(bodyRows().length).toBeGreaterThanOrEqual(18);
-    expect(bodyRows().length).toBeLessThanOrEqual(20);
+    // 90 rows of weeks is more than the ~41 weeks in 200 trading days, so every week shows.
+    expect(bodyRows().length).toBeGreaterThanOrEqual(40);
+    expect(bodyRows().length).toBeLessThanOrEqual(42);
   });
 
   it("shows the entry form only for a manual listing with a security and the trade role", async () => {

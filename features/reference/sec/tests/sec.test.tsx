@@ -28,7 +28,7 @@ describe("SEC manifest", () => {
       "SEC VOD PRICE", "SEC NVDA PRICE period=M", "SEC ADD", "SEC VOD EDIT",
     ]);
     expect(Object.keys(manifest.options)).toEqual(["range", "bar", "ccy", "vs", "ma", "days", "period"]);
-    expect(manifest.subpages[""]?.title).toBe("Search");
+    expect(manifest.subpages[""]?.title).toBe("Overview");
     expect(manifest.minRole).toBe("view");
   });
 });

@@ -39,7 +39,7 @@ Finds any ticker and gives it a page. SEC <ticker> opens DES, with GP for the pr
 | ccy | GP | GBP (anything else is local) | local |
 | vs | GP | another ticker, both lines rebased to 100 | none |
 | ma | GP | 20, 50, 200 | none |
-| days | PRICE | 30, 90, 250, 1000 trading days | 30 |
+| days | PRICE | 30, 90, 250, 1000 rows (days, weeks or months by period) | 30 |
 | period | PRICE | D, W, M (daily, weekly, month-end) | D |
 
 Examples

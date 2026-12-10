@@ -10,7 +10,7 @@ export default defineFeature({
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {
-    "": { title: "Search", page: () => import("./pages/List") },
+    "": { title: "Overview", page: () => import("./pages/List") },
     DES: { title: "Description", page: () => import("./pages/Des") },
     GP: { title: "Graph", page: () => import("./pages/Graph") },
     PRICE: { title: "Prices", page: () => import("./pages/Price") },

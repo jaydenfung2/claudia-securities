@@ -107,10 +107,11 @@ function PriceBody({ listing, options }: { listing: Listing; options: Record<str
 
   const rows = useMemo<CloseRow[]>(() => {
     const agg = aggregateBars(all, PERIODS[opt.period]);
-    const start = all.length > opt.days ? (all[all.length - opt.days]?.date ?? "") : "";
+    // `days` is the number of rows shown, so W and M look back that many weeks or months.
+    const from = Math.max(0, agg.length - opt.days);
     const out: CloseRow[] = [];
     agg.forEach((b, i) => {
-      if (b.date < start) return;
+      if (i < from) return;
       const prev = agg[i - 1];
       const change = prev ? b.close - prev.close : null;
       out.push({
