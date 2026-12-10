@@ -55,15 +55,7 @@ function defaultHandler(url: URL): unknown {
     const one = (s: string) => ({ symbol: s, rate: 0.8, timestamp: 1700000000 });
     return symbols.length === 1 ? one(symbols[0] as string) : Object.fromEntries(symbols.map((s) => [s, one(s)]));
   }
-  if (url.pathname === "/symbol_search") {
-    return {
-      status: "ok",
-      data: [
-        { symbol: "MSFT", instrument_name: "Microsoft", exchange: "NASDAQ", mic_code: "XNAS", instrument_type: "Common Stock", country: "United States", currency: "USD" },
-        { symbol: "MSFTX", instrument_name: "New", exchange: "NASDAQ", mic_code: "XNAS", instrument_type: "Common Stock", country: "United States", currency: "USD" },
-      ],
-    };
-  }
+
   return { code: 404, status: "error", message: "?" };
 }
 
@@ -241,44 +233,6 @@ describe("quotes", () => {
     handler = () => ({ code: 500, message: `boom ${KEY}`, status: "error" });
     const r = await call("GET", "/api/market/quotes?ids=s_aapl,s_msft", { env: withKey() });
     expect(r.text).not.toContain(KEY);
-  });
-});
-
-describe("search", () => {
-  it("needs q of 2..40 characters", async () => {
-    expect((await call("GET", "/api/market/search?q=a", { env: withKey() })).status).toBe(400);
-    expect((await call("GET", `/api/market/search?q=${"a".repeat(41)}`, { env: withKey() })).status).toBe(400);
-  });
-
-  it("returns 503 without a key", async () => {
-    const r = await call("GET", "/api/market/search?q=msft");
-    expect(r.status).toBe(503);
-    expect(r.json.error.message).toBe("Twelve Data key not set. Add TWELVE_DATA_API_KEY to .dev.vars.");
-  });
-
-  it("sets existingSecurityId, caches per lower-cased query, and costs one credit", async () => {
-    seedSecurities();
-    const r = await call("GET", "/api/market/search?q=MSFT", { as: "view", env: withKey() });
-    expect(r.status).toBe(200);
-    expect(r.json).toEqual([
-      { symbol: "MSFT", name: "Microsoft", exchange: "XNAS", currency: "USD", assetClass: "equity", country: "United States", livePrices: true, existingSecurityId: "s_msft" },
-      { symbol: "MSFTX", name: "New", exchange: "XNAS", currency: "USD", assetClass: "equity", country: "United States", livePrices: true, existingSecurityId: null },
-    ]);
-    await call("GET", "/api/market/search?q=msft", { env: withKey() });
-    expect(calls).toHaveLength(1);
-    expect(usage()).toEqual([{ credits: 1 }]);
-  });
-
-  it("returns 429 when the budget is used up and 502 on a provider error", async () => {
-    ctx.raw.exec(`INSERT INTO provider_usage (provider, day, credits) VALUES ('twelvedata','2026-12-10',800)`);
-    const limited = await call("GET", "/api/market/search?q=msft", { env: withKey() });
-    expect(limited.status).toBe(429);
-    expect(limited.json.error.message).toBe("Price provider limit reached. Try again in a minute.");
-    ctx.raw.exec(`DELETE FROM provider_usage`);
-    handler = () => new Response("nope", { status: 500 });
-    const bad = await call("GET", "/api/market/search?q=msft", { env: withKey() });
-    expect(bad.status).toBe(502);
-    expect(bad.text).not.toContain(KEY);
   });
 });
 

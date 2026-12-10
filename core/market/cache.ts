@@ -82,8 +82,6 @@ export const putStamped = <T>(cache: JsonCache, key: string, value: T, freshSeco
 
 /** Quote of a closed market. */
 export const CLOSED_FRESH_SECONDS = 3600;
-/** Search results: 24 h per lower-cased query. */
-export const SEARCH_FRESH_SECONDS = 24 * 3600;
 
 /**
  * Freshness while a market is open: spread the daily credits over a 390-minute session using 80%

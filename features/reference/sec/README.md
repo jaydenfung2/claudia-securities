@@ -14,7 +14,7 @@
 
 ## What it is for
 
-Lists and maintains the securities table, so every ticker in the terminal has one internal ID. Admins add a security here before its first trade.
+Lists and maintains the securities table, so every ticker in the terminal has one internal ID. US tickers come from the ticker directory and are added automatically on first trade. Admins add anything else (for example London stocks) here by hand.
 
 ## Command line
 
@@ -26,7 +26,7 @@ Lists and maintains the securities table, so every ticker in the terminal has on
 | Sub-page | Shows |
 |---|---|
 | (default) | List and search |
-| NEW | Add-security form (admin) |
+| ADD | Add-by-hand form for securities not in the directory (admin) |
 | EDIT | Edit name, ISIN, asset class, active (admin) |
 | PRICE | Closing prices and a form to type one in, needs a ticker (trade) |
 
@@ -37,7 +37,7 @@ Examples
 ```
 SEC
 SEC VOD
-SEC NEW
+SEC ADD
 SEC VOD EDIT
 SEC VOD PRICE
 ```
@@ -47,7 +47,7 @@ SEC VOD PRICE
 | Reads | From |
 |---|---|
 | securities | /api/securities/search, /api/securities/resolve |
-| market | /api/market/search, /api/market/prices, /api/market/quotes (through the shared price store) |
+| market | /api/market/prices, /api/market/quotes (through the shared price store) |
 
 | Writes | Table | Who can |
 |---|---|---|
@@ -55,7 +55,7 @@ SEC VOD PRICE
 | Edit | securities, audit_log | admin |
 | Type a close | prices_daily, audit_log | trade |
 
-No own tables. NEW has a Find box that searches Twelve Data through /api/market/search and fills the form.
+No own tables. ADD is manual only: the form has no search.
 
 ## Calculations
 

@@ -5,30 +5,19 @@ import {
   type FxRequest,
   type MarketProvider,
   type ProviderFxRate,
-  type ProviderMatch,
   type ProviderQuote,
   type QuoteRequest,
 } from "./types";
 
 const BASE_URL = "https://api.twelvedata.com";
-const MAX_SEARCH_RESULTS = 25;
 
 /** MIC -> Twelve Data exchange name, for the SYMBOL:EXCHANGE form. US listings use the plain symbol. */
 const MIC_TO_EXCHANGE: Readonly<Record<string, string>> = { XLON: "LSE" };
 const US_MICS: ReadonlySet<string> = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS"]);
-/**
- * Market-segment MICs Twelve Data reports, mapped to the operating MIC we store. Nasdaq stocks come
- * back as XNGS (Global Select), XNMS (Global Market) or XNCM (Capital Market), never XNAS.
- */
-const SEGMENT_TO_MIC: Readonly<Record<string, string>> = { XNGS: "XNAS", XNMS: "XNAS", XNCM: "XNAS" };
-export const operatingMic = (mic: string): string => SEGMENT_TO_MIC[mic] ?? mic;
-
 export interface TwelveDataOptions {
   apiKey: string;
   /** Injected in tests. Defaults to globalThis.fetch. */
   fetch?: typeof fetch;
-  /** MICs with live prices on the plan (search livePrices). Search also keeps XLON. */
-  pricedMics?: ReadonlySet<string>;
   now?: () => Date;
 }
 
@@ -122,13 +111,11 @@ function unixToIso(v: unknown): string | null {
 export class TwelveDataProvider implements MarketProvider {
   private readonly apiKey: string;
   private readonly fetchFn: typeof fetch;
-  private readonly pricedMics: ReadonlySet<string>;
   private readonly now: () => Date;
 
   constructor(opts: TwelveDataOptions) {
     this.apiKey = opts.apiKey;
     this.fetchFn = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
-    this.pricedMics = opts.pricedMics ?? US_MICS;
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -152,39 +139,6 @@ export class TwelveDataProvider implements MarketProvider {
     }
     if (!res.ok && !(isObject(body) && isErrorBody(body))) throw failure(res.status);
     return body;
-  }
-
-  async search(query: string): Promise<{ matches: ProviderMatch[]; credits: number }> {
-    const body = await this.get("/symbol_search", { symbol: query, outputsize: "30", show_plan: "true" });
-    if (!isObject(body)) throw new ProviderError("failed", "Twelve Data sent an unreadable answer.");
-    if (isErrorBody(body)) throw failure(errorCode(body));
-    const rows = Array.isArray(body["data"]) ? body["data"] : [];
-    const keep = new Set([...this.pricedMics, "XLON"]);
-    const seen = new Set<string>();
-    const matches: ProviderMatch[] = [];
-    for (const row of rows) {
-      if (!isObject(row)) continue;
-      const type = row["instrument_type"];
-      const assetClass = type === "Common Stock" ? "equity" : type === "ETF" ? "etf" : null;
-      const mic = operatingMic(typeof row["mic_code"] === "string" ? row["mic_code"].trim().toUpperCase() : "");
-      const symbol = typeof row["symbol"] === "string" ? row["symbol"].trim().toUpperCase() : "";
-      const currency = normaliseCurrency(row["currency"]);
-      if (!assetClass || !keep.has(mic) || !symbol || !currency) continue;
-      const dedupe = `${symbol}|${mic}`;
-      if (seen.has(dedupe)) continue;
-      seen.add(dedupe);
-      matches.push({
-        symbol,
-        name: typeof row["instrument_name"] === "string" ? row["instrument_name"] : symbol,
-        exchange: mic,
-        currency,
-        assetClass,
-        country: typeof row["country"] === "string" && row["country"] !== "" ? row["country"] : null,
-        livePrices: this.pricedMics.has(mic),
-      });
-      if (matches.length >= MAX_SEARCH_RESULTS) break;
-    }
-    return { matches, credits: 1 };
   }
 
   async quotes(requests: QuoteRequest[]): Promise<BatchResult<ProviderQuote>> {

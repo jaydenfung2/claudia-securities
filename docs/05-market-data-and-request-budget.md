@@ -19,15 +19,15 @@ All outside data is fetched by the API layer, never by the browser, so keys stay
 
 ### One adapter per provider
 
-Each provider sits behind an adapter in `core/market/providers/`, with the same functions (`quotes`, `history`, `fx`, `search`). Features never know which provider is in use. Swapping or adding a provider touches one file plus its rows in `security_aliases`.
+Each provider sits behind an adapter in `core/market/providers/`, with the same functions (`quotes`, `history`, `fx`). Features never know which provider is in use. Swapping or adding a provider touches one file plus its rows in `security_aliases`.
 
 ### First provider: Twelve Data (chosen 10 Dec 2026)
 
 Adapter `core/market/providers/twelvedata.ts`, key in the `TWELVE_DATA_API_KEY` secret.
 
-- Free Basic plan: 8 credits a minute, 800 a day (UTC). One credit per symbol for quotes and FX, one per symbol search. Its terms say Basic is not licensed for commercial use.
+- Free Basic plan: 8 credits a minute, 800 a day (UTC). One credit per symbol for quotes and FX. Its terms say Basic is not licensed for commercial use.
 - Basic prices US listings and FX only. London (XLON) needs the Grow plan and is end of day only. Until then London holdings use closes typed in with `SEC <SYMBOL> PRICE` (stored in `prices_daily`, source `manual`). Upgrading needs no code change, only `TWELVE_DATA_PRICED_MICS` to include `XLON`.
-- Symbol search (`/api/market/search`, used by `SEC NEW`) covers US and London listings on every plan.
+- Ticker search no longer uses Twelve Data. The US ticker directory (table `security_directory`, loaded from the Nasdaq Trader symbol files by `npm run directory:import`) is searched locally through `/api/directory/search`, so searching costs no provider credits.
 - London prices are in pence. London securities use currency `GBX`, converted to GBP at exactly 0.01.
 
 ### Credit guard
@@ -70,7 +70,6 @@ Windows ──► shared price store (browser)
 | Price batches | 5 people × 1 a minute × 600 minutes open | 3,000 |
 | Page data loads | 5 people × 200 | 1,000 |
 | Writes | 5 people × 50 | 250 |
-| Ticker search | 5 people × 100 | 500 |
 | News and other | | 1,000 |
 | Total | | about 6,000 |
 
