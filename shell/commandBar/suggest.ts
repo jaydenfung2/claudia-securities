@@ -118,3 +118,23 @@ export function tickerPrefixOf(input: string, registry: Registry): string | null
   }
   return null;
 }
+
+/**
+ * Merge for the dropdown, in the order of doc 02: commands, then tickers, then
+ * sub-pages. `base` holds commands (first word) or sub-pages and options (later
+ * words), so tickers go after it for the first word and before it otherwise.
+ * When the first group would use every slot, tickers still keep up to
+ * `reserveForTickers` of them, so a short prefix like "M" shows both.
+ */
+export function mergeSuggestions(
+  base: Suggestion[],
+  tickers: Suggestion[],
+  firstWord: boolean,
+  max: number,
+  reserveForTickers = 3,
+): Suggestion[] {
+  if (!firstWord) return [...tickers, ...base].slice(0, max);
+  const tickerSlots = Math.min(tickers.length, reserveForTickers);
+  const commands = base.slice(0, Math.max(0, max - tickerSlots));
+  return [...commands, ...tickers.slice(0, max - commands.length)];
+}

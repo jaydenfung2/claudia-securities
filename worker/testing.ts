@@ -1,6 +1,6 @@
 // Test helpers only: an in-memory D1 fake backed by node:sqlite, running the real migration.
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT, type JWTVerifyGetKey } from "jose";
 import type { Env } from "./types";
@@ -35,7 +35,11 @@ class FakeStatement {
 
 export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
   const raw = new DatabaseSync(":memory:");
-  raw.exec(readFileSync(resolve(import.meta.dirname, "../core/migrations/0001_core_users_audit.sql"), "utf8"));
+  // The real core migrations, in order (the build gathers them the same way).
+  const dir = resolve(import.meta.dirname, "../core/migrations");
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    raw.exec(readFileSync(resolve(dir, file), "utf8"));
+  }
   const d1 = {
     prepare: (sql: string) => new FakeStatement(raw, sql),
     async batch(stmts: FakeStatement[]) {

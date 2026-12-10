@@ -48,3 +48,24 @@ describe("pushHistory", () => {
     expect(pushHistory(["a"], "b")).toEqual(["a", "b"]);
   });
 });
+
+import { mergeSuggestions, type Suggestion } from "./suggest";
+const sg = (...labels: string[]): Suggestion[] => labels.map((l) => ({ insert: l, label: l, detail: "" }));
+const names = (s: Suggestion[]) => s.map((x) => x.label);
+
+describe("mergeSuggestions", () => {
+  it("first word: commands, then tickers", () => {
+    expect(names(mergeSuggestions(sg("A", "B"), sg("T1"), true, 8))).toEqual(["A", "B", "T1"]);
+  });
+  it("later words: tickers, then sub-pages", () => {
+    expect(names(mergeSuggestions(sg("CHAIN"), sg("T1", "T2"), false, 8))).toEqual(["T1", "T2", "CHAIN"]);
+  });
+  it("many commands still leave up to three slots for tickers", () => {
+    const cmds = sg("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9");
+    expect(names(mergeSuggestions(cmds, sg("T1", "T2", "T3", "T4"), true, 8))).toEqual(["C1", "C2", "C3", "C4", "C5", "T1", "T2", "T3"]);
+    expect(names(mergeSuggestions(cmds, sg("T1"), true, 8))).toEqual(["C1", "C2", "C3", "C4", "C5", "C6", "C7", "T1"]);
+  });
+  it("respects the maximum", () => {
+    expect(mergeSuggestions(sg("A"), sg("1", "2", "3"), false, 2)).toHaveLength(2);
+  });
+});
