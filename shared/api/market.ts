@@ -20,6 +20,8 @@ export interface Quote {
   marketOpen: boolean | null;
   /** True when this is an older copy kept because a fresh one could not be fetched. */
   stale: boolean;
+  /** Open, high, low, volume and 52-week range when the provider sent them. Absent for manual prices. */
+  detail?: QuoteDetail | null;
 }
 
 /** One currency's rate into the base currency: 1 unit of the currency = rate units of base. */
@@ -38,7 +40,11 @@ export type NoQuoteReason =
   | "provider_error" // the provider failed or did not know the symbol, and nothing cached or manual
   | "no_key"; // TWELVE_DATA_API_KEY is not set, and no manual price exists
 
-/** GET /api/market/quotes?ids=sec_1,sec_2&base=GBP  (ids: up to 100 securityIds; base defaults to GBP) */
+/**
+ * GET /api/market/quotes?ids=sec_1,XNAS:NVDA&base=GBP  (up to 100 ids; base defaults to GBP).
+ * An id is a securityId, or a listingId "<MIC>:<SYMBOL>" (contains a colon) for a listing that may
+ * be only in the ticker directory. Results are keyed by the id as sent.
+ */
 export interface QuotesResponse {
   base: string;
   /** Every requested id appears exactly once, either here or in `missing`. Unknown ids go to missing as provider_error. */
@@ -70,4 +76,58 @@ export interface DailyPrice {
  */
 export interface ManualPriceBody {
   close: string;
+}
+
+/**
+ * Extra fields from the provider's quote, when it sent them (Twelve Data /quote on any plan).
+ * Decimal strings in the security's currency, volumes as whole-number strings. Each may be null.
+ */
+export interface QuoteDetail {
+  open: string | null;
+  high: string | null;
+  low: string | null;
+  volume: string | null;
+  averageVolume: string | null;
+  week52Low: string | null;
+  week52High: string | null;
+}
+
+/** One daily bar. Prices are numbers (chart data, never used for booking or valuation). */
+export interface Bar {
+  /** YYYY-MM-DD */
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  /** null when unknown (manual closes, FX). */
+  volume: number | null;
+}
+
+/**
+ * GET /api/market/history/:listingId  (listingId "<MIC>:<SYMBOL>", or "FX:<FROM><TO>" e.g. "FX:GBPUSD")
+ * Full daily history in one answer, oldest first. Priced listings come from the provider
+ * (Twelve Data /time_series, 1day, outputsize 5000, 1 credit), stored in R2 and refetched at most
+ * once after each US close. Listings the plan does not price come from prices_daily (manual).
+ */
+export interface HistoryResponse {
+  listingId: string;
+  /** Currency of the prices (GBX for London). For FX, the quote currency (USD for FX:GBPUSD). */
+  currency: string;
+  /** Oldest first. Empty when nothing is available yet. */
+  bars: Bar[];
+  source: "twelvedata" | "manual";
+  /** ISO UTC when the provider data was fetched, null for manual. */
+  fetchedAt: string | null;
+  /** True when an older copy is served because a fresh one could not be fetched. */
+  stale: boolean;
+  /** Why bars are empty or stale. null when fresh. */
+  reason: NoQuoteReason | null;
+  /** Set with reason "budget": seconds until the minute window has room. The browser retries then. */
+  retryAfterSeconds: number | null;
+}
+
+/** GET /api/market/logo/:listingId  (1 credit, kept 30 days). url null when the provider has none. */
+export interface LogoResponse {
+  url: string | null;
 }
