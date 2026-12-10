@@ -18,3 +18,12 @@ export const SubpageContext = createContext<SetSubpage>(() => undefined);
 export function useSetSubpage(): SetSubpage {
   return useContext(SubpageContext);
 }
+
+/** Changes this window's options (the key=value words after the command). null removes a key. */
+export type SetOptions = (patch: Record<string, string | null>) => void;
+
+export const OptionsContext = createContext<SetOptions>(() => undefined);
+
+export function useSetOptions(): SetOptions {
+  return useContext(OptionsContext);
+}
