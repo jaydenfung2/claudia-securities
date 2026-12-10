@@ -8,3 +8,4 @@ dist
 exports/
 .idea/
 .DS_Store
+migrations/

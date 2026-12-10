@@ -1,0 +1,88 @@
+// Test helpers only: an in-memory D1 fake backed by node:sqlite, running the real migration.
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT, type JWTVerifyGetKey } from "jose";
+import type { Env } from "./types";
+
+type Bind = string | number | null;
+
+class FakeStatement {
+  constructor(
+    readonly db: DatabaseSync,
+    readonly sql: string,
+    readonly params: Bind[] = [],
+  ) {}
+  bind(...params: Bind[]) {
+    return new FakeStatement(this.db, this.sql, params);
+  }
+  run() {
+    const r = this.db.prepare(this.sql).run(...this.params);
+    return {
+      success: true,
+      results: [],
+      meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) },
+    };
+  }
+  async first<T>(): Promise<T | null> {
+    return (this.db.prepare(this.sql).get(...this.params) as T | undefined) ?? null;
+  }
+  async all<T>() {
+    const results = this.db.prepare(this.sql).all(...this.params) as T[];
+    return { success: true, results, meta: { changes: 0 } };
+  }
+}
+
+export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(readFileSync(resolve(import.meta.dirname, "../core/migrations/0001_core_users_audit.sql"), "utf8"));
+  const d1 = {
+    prepare: (sql: string) => new FakeStatement(raw, sql),
+    async batch(stmts: FakeStatement[]) {
+      raw.exec("BEGIN");
+      try {
+        const out = stmts.map((s) => s.run());
+        raw.exec("COMMIT");
+        return out;
+      } catch (e) {
+        raw.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  } as unknown as D1Database;
+  return { d1, raw };
+}
+
+export const TEAM = "pmtest.cloudflareaccess.com";
+export const AUD = "test-aud-tag";
+
+export async function createKeys() {
+  const { publicKey, privateKey } = await generateKeyPair("ES256");
+  const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "ES256", use: "sig" };
+  const jwks: JWTVerifyGetKey = createLocalJWKSet({ keys: [jwk] });
+  const sign = (
+    claims: { email?: string; aud?: string; iss?: string; exp?: string | number } = {},
+    key = privateKey,
+  ) =>
+    new SignJWT({ email: claims.email ?? "jaydenfung1@gmail.com" })
+      .setProtectedHeader({ alg: "ES256", kid: "k1" })
+      .setIssuer(claims.iss ?? `https://${TEAM}`)
+      .setAudience(claims.aud ?? AUD)
+      .setIssuedAt()
+      .setExpirationTime(claims.exp ?? "5m")
+      .sign(key);
+  return { jwks, sign };
+}
+
+export function makeEnv(db: D1Database, extra: Partial<Env> = {}): Env {
+  return { DB: db, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ...extra };
+}
+
+export function seedUsers(raw: DatabaseSync) {
+  raw.exec(`
+    INSERT INTO users (user_id, email, username, initials, role, active) VALUES
+      ('u_admin', 'Jaydenfung1@Gmail.com', 'jayden', 'JF', 'admin', 1),
+      ('u_view', 'view@example.com', 'viewer', 'VW', 'view', 1),
+      ('u_off', 'off@example.com', 'gone', 'OF', 'trade', 0);
+  `);
+}

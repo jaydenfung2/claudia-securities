@@ -1,0 +1,16 @@
+.auth-screen {
+  padding: 16px;
+  font-size: 13px;
+}
+
+.auth-screen p {
+  margin: 0;
+}
+
+.auth-banner {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  border-bottom: 1px solid var(--color-accent);
+  padding: 2px 8px;
+  font-size: 12px;
+}

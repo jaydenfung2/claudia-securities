@@ -1,0 +1,95 @@
+.cmdbar {
+  position: relative;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex: none;
+}
+
+.cmdbar__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  height: 30px;
+}
+
+.cmdbar__prompt {
+  color: var(--color-accent);
+  font-weight: bold;
+}
+
+.cmdbar__input {
+  flex: none;
+  width: 360px;
+  max-width: 50%;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 2px 6px;
+  height: 22px;
+  caret-color: var(--color-accent);
+}
+
+.cmdbar__input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.cmdbar__feedback {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.cmdbar__feedback--error {
+  color: var(--color-down);
+}
+
+.cmdbar__suggestions {
+  position: absolute;
+  left: 24px;
+  top: 100%;
+  z-index: 10;
+  width: 460px;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.cmdbar__suggestion {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 2px 8px;
+  height: 22px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.cmdbar__suggestion:hover,
+.cmdbar__suggestion--top {
+  background: var(--color-accent-soft);
+}
+
+.cmdbar__suggestion-label {
+  font-weight: bold;
+  min-width: 90px;
+}
+
+.cmdbar__suggestion-detail {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

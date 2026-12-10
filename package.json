@@ -5,19 +5,29 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "deploy": "npm run build && wrangler deploy --config dist/pm_terminal/wrangler.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:gather": "node scripts/gather-migrations.mjs",
+    "db:migrate:local": "npm run db:gather && wrangler d1 migrations apply DB --local",
+    "db:migrate:preview": "npm run db:gather && wrangler d1 migrations apply DB --env preview --remote",
+    "db:migrate:prod": "npm run db:gather && wrangler d1 migrations apply DB --remote",
+    "db:seed:local": "wrangler d1 execute DB --local --file core/seed/local-seed.sql"
   },
   "dependencies": {
     "dockview": "^8.11.1",
+    "hono": "^5.0.1",
+    "jose": "^6.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.1",
+    "@cloudflare/workers-types": "^5.20261208.1",
     "@eslint/js": "^10.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
@@ -31,6 +41,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.172.1"
   }
 }

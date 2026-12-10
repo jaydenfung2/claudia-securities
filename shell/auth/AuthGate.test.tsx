@@ -1,0 +1,72 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { AuthGate } from "./AuthGate";
+import { useAuthStore } from "./authStore";
+
+function respond(status: number, body: unknown) {
+  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status }))));
+}
+
+const user = { userId: "u1", email: "a@b.c", username: "ab", initials: "AB", role: "trade" };
+
+beforeEach(() => useAuthStore.setState({ phase: "loading", user: null, devFallback: false }));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("AuthGate", () => {
+  it("renders nothing of the terminal while loading", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(screen.queryByText("terminal")).toBeNull();
+    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
+  });
+
+  it("renders the terminal and stores the user on 200", async () => {
+    respond(200, { user });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(await screen.findByText("terminal")).toBeTruthy();
+    expect(useAuthStore.getState().user).toEqual(user);
+    expect(screen.queryByText(/API not running/)).toBeNull();
+  });
+
+  it("shows the sign-in line on 401", async () => {
+    respond(401, { error: { code: "unauthenticated", message: "no" } });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(await screen.findByText("Not signed in. Reload to sign in.")).toBeTruthy();
+    expect(screen.queryByText("terminal")).toBeNull();
+  });
+
+  it("shows the not-set-up line on 403", async () => {
+    respond(403, { error: { code: "forbidden", message: "no" } });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(
+      await screen.findByText("Your account is not set up for this terminal. Ask an admin."),
+    ).toBeTruthy();
+    expect(screen.queryByText("terminal")).toBeNull();
+  });
+
+  it("shows an error with Retry on a server error", async () => {
+    respond(500, { error: { code: "internal", message: "boom" } });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText("terminal")).toBeNull();
+  });
+
+  it("uses the labelled dev user when the API is down (dev builds only)", async () => {
+    expect(import.meta.env.DEV).toBe(true);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("down"))));
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(await screen.findByText("terminal")).toBeTruthy();
+    expect(screen.getByText("API not running, using local dev user")).toBeTruthy();
+    expect(useAuthStore.getState().user?.role).toBe("admin");
+  });
+
+  it("never falls back for a real 401 even in dev", async () => {
+    respond(401, { error: { code: "unauthenticated", message: "no" } });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    await screen.findByText("Not signed in. Reload to sign in.");
+    expect(useAuthStore.getState().devFallback).toBe(false);
+  });
+});

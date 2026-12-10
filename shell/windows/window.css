@@ -1,0 +1,140 @@
+.win {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  position: relative;
+}
+
+.win--focused {
+  border-color: var(--color-accent);
+}
+
+.win__title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.win__index {
+  font-size: 12px;
+}
+
+.win__name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: bold;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.win__spacer {
+  flex: 1;
+}
+
+.win__updated {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.win__link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 12px;
+  background: none;
+  border: none;
+  padding: 0 2px;
+  cursor: pointer;
+  color: var(--color-text);
+}
+
+.win__dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.win__dot--none {
+  border: 1px solid var(--color-text-muted);
+}
+
+.win__close {
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  background: none;
+  border: none;
+  color: var(--color-text);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 2px;
+}
+
+.win__close:hover,
+.win__link:hover,
+.win__close:focus-visible,
+.win__link:focus-visible {
+  background: var(--color-accent-soft);
+  outline: none;
+}
+
+.win__tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.win__tab {
+  font: inherit;
+  font-size: 13px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.win__tab--active {
+  color: var(--color-text);
+  border-bottom-color: var(--color-accent);
+  font-weight: bold;
+}
+
+.win__tab:hover,
+.win__tab:focus-visible {
+  background: var(--color-accent-soft);
+  outline: none;
+}
+
+.win__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.win__status {
+  display: flex;
+  gap: 16px;
+  flex: none;
+  height: 22px;
+  align-items: center;
+  padding: 0 8px;
+  font-size: 12px;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}

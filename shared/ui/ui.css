@@ -1,0 +1,43 @@
+/* Shared UI kit styles. Colours only through var(--color-*). */
+.ui-loading-rows {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ui-loading-row {
+  height: 22px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ui-state {
+  padding: 12px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ui-state--error {
+  color: var(--color-down);
+}
+
+.ui-button {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.ui-button:hover,
+.ui-button:focus-visible {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  outline: none;
+}

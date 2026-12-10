@@ -1,0 +1,60 @@
+.dock {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.dock__host {
+  position: absolute;
+  inset: 0;
+}
+
+.dock__empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.dock__panel {
+  height: 100%;
+  width: 100%;
+}
+
+/* Dockview theme built from our tokens. Tab headers are hidden, so only the
+   group background, separators and drop overlays matter. No shadows, no
+   animation beyond a 100 ms fade. */
+.dockview-theme-pm {
+  --dv-group-view-background-color: var(--color-bg);
+  --dv-tabs-and-actions-container-background-color: var(--color-surface);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--color-bg);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--color-surface);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--color-bg);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--color-surface);
+  --dv-activegroup-visiblepanel-tab-color: var(--color-text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--color-text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--color-text);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--color-text-muted);
+  --dv-tab-divider-color: var(--color-border);
+  --dv-separator-border: var(--color-border);
+  --dv-paneview-header-border-color: var(--color-border);
+  --dv-paneview-active-outline-color: var(--color-accent);
+  --dv-sash-color: var(--color-border);
+  --dv-active-sash-color: var(--color-accent);
+  --dv-active-sash-transition-duration: 0s;
+  --dv-active-sash-transition-delay: 0s;
+  --dv-transition-duration: 100ms;
+  --dv-drag-over-background-color: var(--color-accent-soft);
+  --dv-drag-over-border-color: var(--color-accent);
+  --dv-border-radius: 2px;
+  --dv-tab-border-radius: 2px;
+  --dv-floating-box-shadow: none;
+  --dv-icon-hover-background-color: var(--color-accent-soft);
+  --dv-overlay-z-index: 5;
+  --dv-spacing-padding: 0px;
+  background: var(--color-border);
+}
+
+.dockview-theme-pm * {
+  transition-duration: 0s !important;
+  animation: none !important;
+}

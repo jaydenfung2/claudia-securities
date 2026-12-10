@@ -1,0 +1,15 @@
+.statusline {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}
+
+.statusline__spacer {
+  flex: 1;
+}
