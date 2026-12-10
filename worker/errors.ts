@@ -6,6 +6,9 @@ export type ErrorCode =
   | "conflict"
   | "bad_request"
   | "not_found"
+  | "rate_limited"
+  | "bad_gateway"
+  | "unavailable"
   | "internal";
 
 const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
@@ -14,6 +17,9 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   conflict: 409,
   bad_request: 400,
   not_found: 404,
+  rate_limited: 429,
+  bad_gateway: 502,
+  unavailable: 503,
   internal: 500,
 };
 

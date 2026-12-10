@@ -21,7 +21,21 @@ All outside data is fetched by the API layer, never by the browser, so keys stay
 
 Each provider sits behind an adapter in `core/market/providers/`, with the same functions (`quotes`, `history`, `fx`, `search`). Features never know which provider is in use. Swapping or adding a provider touches one file plus its rows in `security_aliases`.
 
-The first price provider is still an open question. Candidates should be checked for current free limits, licence terms for a small fund and exchange coverage (UK and US at least) before choosing.
+### First provider: Twelve Data (chosen 10 Dec 2026)
+
+Adapter `core/market/providers/twelvedata.ts`, key in the `TWELVE_DATA_API_KEY` secret.
+
+- Free Basic plan: 8 credits a minute, 800 a day (UTC). One credit per symbol for quotes and FX, one per symbol search. Its terms say Basic is not licensed for commercial use.
+- Basic prices US listings and FX only. London (XLON) needs the Grow plan and is end of day only. Until then London holdings use closes typed in with `SEC <SYMBOL> PRICE` (stored in `prices_daily`, source `manual`). Upgrading needs no code change, only `TWELVE_DATA_PRICED_MICS` to include `XLON`.
+- Symbol search (`/api/market/search`, used by `SEC NEW`) covers US and London listings on every plan.
+- London prices are in pence. London securities use currency `GBX`, converted to GBP at exactly 0.01.
+
+### Credit guard
+
+- `provider_usage` counts credits per provider per UTC day. Calls stop at 95% of the daily limit.
+- An in-Worker minute window never spends more than the minute limit. Symbols that do not fit wait for the next poll and show their last price as stale.
+- While a market is open a quote stays fresh for `390 min × symbols ÷ (80% of the daily limit)`, at least 60 s and at most 30 min, so the day's credits last a full US session. Closed-market quotes stay fresh for an hour.
+- When no live price is available the API falls back to the last stored close, then reports why (`not_covered`, `budget`, `provider_error`, `no_key`).
 
 ## Flow of a price
 

@@ -14,7 +14,7 @@
 
 ## What it is for
 
-Shows what the fund holds right now. Anyone opening the terminal uses it first to see positions, cost and realised P&L, and later live value and unrealised P&L once prices arrive in step 3.
+Shows what the fund holds right now. Anyone opening the terminal uses it first to see positions, cost, realised P&L, live price, market value and unrealised P&L.
 
 ## Command line
 
@@ -31,7 +31,7 @@ Shows what the fund holds right now. Anyone opening the terminal uses it first t
 
 | Option | Values | Default |
 |---|---|---|
-| sort | symbol, qty, cost, pnl | symbol |
+| sort | symbol, qty, cost, pnl, value, upnl | symbol |
 
 Examples
 
@@ -41,6 +41,7 @@ PORT MSFT
 PORT TRADES
 PORT MSFT TRADES
 PORT CLOSED sort=pnl
+PORT sort=value
 ```
 
 ## Data
@@ -55,15 +56,15 @@ PORT CLOSED sort=pnl
 |---|---|---|
 | none | | |
 
-No own tables. No outside data until step 3.
+No own tables. Prices come from the shared price store (/api/market/quotes), never fetched by PORT itself.
 
 ## Calculations
 
-Cost of each holding is quantity times average cost, in the security's currency. Totals are only shown per currency until FX arrives in step 3. All in the browser.
+Cost of each holding is quantity times average cost, in the security's currency. Market value is quantity times price. Unrealised P&L is (price minus average cost) times signed quantity, so shorts work. GBP figures multiply the local figure by the FX rate (GBX to GBP is 0.01). The GBP total adds only rows with both a price and a rate and is marked * when rows are left out. All in the browser, exact decimals.
 
 ## Screens
 
-Default page is one table with columns Symbol, Exchange, Name, Currency, Quantity, Avg cost, Cost, Realised P&L. A totals row per currency. Clicking a row sets the active ticker. The status bar shows the row count and "no prices yet".
+Default page is one table with columns Symbol, Exchange, Name, Currency, Quantity, Avg cost, Price, Mkt value, Unrealised P&L, Mkt value GBP, Unrealised GBP, Cost, Realised P&L. A totals row per currency and a Total GBP row. A missing price shows "–" with the reason on hover; a typed-in close shows "M". Clicking a row sets the active ticker. The status bar shows the price source and age, or "book · no prices".
 
 ## Edge cases
 
@@ -71,7 +72,7 @@ No positions shows "No holdings yet. Book a trade with TRADE." Unknown ticker sh
 
 ## Out of scope
 
-Prices, market value, unrealised P&L and NAV (step 3). Booking or editing trades (TRADE).
+NAV. Booking or editing trades (TRADE).
 
 ## Open questions
 
