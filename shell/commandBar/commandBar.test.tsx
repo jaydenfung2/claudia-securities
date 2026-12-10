@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { fixtureRegistry, lookupTicker } from "@shell/commands/fixtures";
@@ -19,12 +20,14 @@ function memoryHistory(initial: string[] = []): HistoryStore & { saved: string[]
   return h;
 }
 
-function setup(history = memoryHistory()) {
+const noTickers = () => Promise.resolve([]);
+
+function setup(history = memoryHistory(), suggestTickers: ComponentProps<typeof CommandBar>["suggestTickers"] = noTickers) {
   const user = userEvent.setup();
   render(
     <RegistryContext.Provider value={fixtureRegistry()}>
       <button>elsewhere</button>
-      <CommandBar historyStore={history} lookupTicker={lookupTicker} navigate={vi.fn()} />
+      <CommandBar historyStore={history} lookupTicker={lookupTicker} suggestTickers={suggestTickers} navigate={vi.fn()} />
     </RegistryContext.Provider>,
   );
   const input = screen.getByLabelText("Command") as HTMLInputElement;
@@ -145,5 +148,40 @@ describe("CommandBar", () => {
     await user.type(input, "msft{Enter}");
     expect(useWindowsStore.getState().tickers[0]).toBe("MSFT");
     expect(await screen.findByText("Active ticker MSFT")).toBeTruthy();
+  });
+  it("shows ticker suggestions from search after commands, and a sub-page after the ticker (doc 02 order)", async () => {
+    const suggestTickers = vi.fn(() => Promise.resolve([{ symbol: "MSFT", name: "Microsoft Corporation", exchange: "XNAS" }]));
+    const { user, input } = setup(memoryHistory(), suggestTickers);
+    await user.type(input, "ms");
+    const options = await screen.findAllByRole("option");
+    expect(suggestTickers).toHaveBeenCalledWith("ms");
+    expect(options.map((o) => o.querySelector(".cmdbar__suggestion-label")?.textContent)).toEqual(["MSFT"]);
+    expect(screen.getByText("Microsoft Corporation (XNAS)")).toBeTruthy();
+
+    // After "opts " the typed word is a ticker slot; tickers come before sub-pages.
+    await user.clear(input);
+    await user.type(input, "opts c");
+    await screen.findByText("Microsoft Corporation (XNAS)");
+    const labels = screen.getAllByRole("option").map((o) => o.querySelector(".cmdbar__suggestion-label")?.textContent);
+    expect(labels).toEqual(["MSFT", "CHAIN"]);
+  });
+
+  it("puts commands first but still leaves room for tickers", async () => {
+    const tickers = ["HAL", "HD", "HON"].map((symbol) => ({ symbol, name: `${symbol} Inc` }));
+    const { user, input } = setup(memoryHistory(), () => Promise.resolve(tickers));
+    await user.type(input, "h");
+    await screen.findByText("HAL Inc");
+    const labels = screen.getAllByRole("option").map((o) => o.querySelector(".cmdbar__suggestion-label")?.textContent);
+    expect(labels.slice(0, 2)).toEqual(["HDG", "HELP"]);
+    expect(labels.slice(-3)).toEqual(["HAL", "HD", "HON"]);
+  });
+
+  it("debounces ticker search to one call per pause", async () => {
+    const suggestTickers = vi.fn(() => Promise.resolve([]));
+    const { user, input } = setup(memoryHistory(), suggestTickers);
+    await user.type(input, "msf");
+    await new Promise((r) => setTimeout(r, 350));
+    expect(suggestTickers).toHaveBeenCalledTimes(1);
+    expect(suggestTickers).toHaveBeenCalledWith("msf");
   });
 });

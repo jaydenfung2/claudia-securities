@@ -5,7 +5,7 @@ import { useFeedbackStore } from "@shell/feedbackStore";
 import { selectActiveTicker, useWindowsStore } from "@shell/windows/windowsStore";
 import { execute } from "./execute";
 import { localHistoryStore, pushHistory, type HistoryStore } from "./historyStore";
-import { accept, suggest, tickerPrefixOf, type Suggestion } from "./suggest";
+import { accept, mergeSuggestions, suggest, tickerPrefixOf, type Suggestion } from "./suggest";
 import { lookupTicker as defaultLookup, suggestTickers as defaultSuggestTickers } from "./tickerLookup";
 import "./commandBar.css";
 
@@ -59,7 +59,7 @@ export function CommandBar({
   const baseSuggestions = useMemo(() => suggest(text, registry), [text, registry]);
   const prefix = tickerPrefixOf(text, registry);
 
-  // Debounced ticker suggestions. The search endpoint does not exist yet.
+  // Debounced (250 ms) ticker suggestions from /api/securities/search.
   useEffect(() => {
     if (prefix === null) return;
     let cancelled = false;
@@ -69,7 +69,11 @@ export function CommandBar({
         const head = text.slice(0, text.length - prefix.length);
         setTickerHits({
           prefix,
-          items: hits.map((h) => ({ insert: `${head}${h.symbol}`, label: h.symbol, detail: h.name })),
+          items: hits.map((h) => ({
+            insert: `${head}${h.symbol}`,
+            label: h.symbol,
+            detail: h.exchange ? `${h.name} (${h.exchange})` : h.name,
+          })),
         });
       });
     }, TICKER_DEBOUNCE_MS);
@@ -81,8 +85,10 @@ export function CommandBar({
 
   const suggestions = useMemo(() => {
     const extra = prefix !== null && tickerHits.prefix === prefix ? tickerHits.items : [];
-    return [...baseSuggestions, ...extra].slice(0, MAX_SUGGESTIONS);
-  }, [baseSuggestions, tickerHits, prefix]);
+    // Commands, then tickers, then sub-pages (doc 02).
+    const firstWord = text.trim().split(/\s+/).length === 1;
+    return mergeSuggestions(baseSuggestions, extra, firstWord, MAX_SUGGESTIONS);
+  }, [baseSuggestions, tickerHits, prefix, text]);
 
   const showSuggestions = focused && browse === null && suggestions.length > 0;
 

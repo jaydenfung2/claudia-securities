@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { JWTVerifyGetKey } from "jose";
+import { coreMounts } from "../core/api";
 import { authenticate } from "./auth/middleware";
 import { ApiError, errorBody } from "./errors";
 import type { AppEnv } from "./types";
@@ -28,6 +29,8 @@ export function createApp(deps: AppDeps = {}) {
 
   api.get("/health", (c) => c.json({ ok: true }));
   api.get("/me", (c) => c.json({ user: c.var.user }));
+
+  for (const m of coreMounts) api.route(m.path, m.app);
 
   // --- Feature api modules are mounted here (see featureMounts above). ---
   for (const m of featureMounts) api.route(m.path, m.app);

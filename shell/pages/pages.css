@@ -75,3 +75,42 @@
   min-width: 100px;
   font-weight: bold;
 }
+
+.page__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.page__table caption {
+  text-align: left;
+  padding: 2px 0 4px;
+  font-size: 12px;
+}
+
+.page__table th {
+  text-align: left;
+  font-weight: bold;
+  padding: 1px 8px 1px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.page__table td {
+  padding: 1px 8px 1px 0;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.page__row {
+  cursor: pointer;
+}
+
+.page__row:hover,
+.page__row:focus-visible {
+  background: var(--color-accent-soft);
+  outline: none;
+}
+
+.page__symbol {
+  font-weight: bold;
+}

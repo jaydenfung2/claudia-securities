@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useFeedbackStore } from "@shell/feedbackStore";
 import { buildRegistry } from "@shell/commands/registry";
 import { fixture, fixtureRegistry } from "@shell/commands/fixtures";
 import { RegistryContext } from "@shell/registryContext";
@@ -57,10 +59,85 @@ describe("HELP page", () => {
 });
 
 describe("search page", () => {
-  it("says search is not there yet and shows the text", () => {
+  const hit = (symbol: string, exchange: string, name: string, currency = "USD") => ({
+    securityId: `s_${symbol}_${exchange}`, symbol, exchange, name, assetClass: "equity", currency,
+  });
+  const respond = (body: unknown, status = 200) =>
+    vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })));
+
+  beforeEach(() => {
+    useWindowsStore.getState().reset();
+    useFeedbackStore.getState().clear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows grey rows while loading, then a dense table of results", async () => {
+    const fetchMock = respond([hit("MSFT", "XNAS", "Microsoft Corporation"), hit("VOD", "XLON", "Vodafone Group Plc", "GBP")]);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchPage text="MS" />);
+    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
+    expect(await screen.findByText("Microsoft Corporation")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/api/securities/search?q=MS&limit=25", expect.anything());
+    const rows = screen.getAllByRole("row");
+    expect(rows).toHaveLength(3); // header + 2
+    expect(rows[1]?.textContent).toBe("MSFTXNASMicrosoft CorporationUSD");
+    expect(rows[2]?.textContent).toBe("VODXLONVodafone Group PlcGBP");
+    expect(screen.getByText("Searched: MS")).toBeTruthy();
+  });
+
+  it("says when nothing matches", async () => {
+    vi.stubGlobal("fetch", respond([]));
     render(<SearchPage text="ZZZ" />);
-    expect(screen.getByText("No securities yet. Search arrives with the securities table.")).toBeTruthy();
-    expect(screen.getByText("Searched: ZZZ")).toBeTruthy();
+    expect(await screen.findByText('No securities match "ZZZ". Try a symbol, part of a name or an ISIN.')).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("shows an error with Retry, and retry searches again", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "internal", message: "Something went wrong." } }), { status: 500 }))
+      .mockResolvedValue(new Response(JSON.stringify([hit("MSFT", "XNAS", "Microsoft Corporation")]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchPage text="MS" />);
+    expect(await screen.findByText("Search failed.")).toBeTruthy();
+    expect(screen.getByRole("alert").getAttribute("title")).toBe("Something went wrong.");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Microsoft Corporation")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call the server for empty text", () => {
+    const fetchMock = respond([]);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SearchPage text="  " />);
+    expect(screen.getByText("Type a symbol, name or ISIN, e.g. MSFT.")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("clicking a row, or pressing Enter on it, sets the active ticker", async () => {
+    vi.stubGlobal("fetch", respond([hit("MSFT", "XNAS", "Microsoft Corporation"), hit("VOD", "XLON", "Vodafone Group Plc", "GBP")]));
+    const user = userEvent.setup();
+    render(<SearchPage text="M" />);
+    await user.click(await screen.findByText("Microsoft Corporation"));
+    expect(useWindowsStore.getState().tickers[0]).toBe("MSFT");
+    expect(useFeedbackStore.getState().message).toBe("Active ticker MSFT");
+
+    const vodRow = screen.getByText("Vodafone Group Plc").closest("tr") as HTMLElement;
+    vodRow.focus();
+    await user.keyboard("{Enter}");
+    expect(useWindowsStore.getState().tickers[0]).toBe("VOD");
+  });
+
+  it("arrow keys move between rows", async () => {
+    vi.stubGlobal("fetch", respond([hit("MSFT", "XNAS", "Microsoft Corporation"), hit("VOD", "XLON", "Vodafone Group Plc", "GBP")]));
+    const user = userEvent.setup();
+    render(<SearchPage text="M" />);
+    const first = (await screen.findByText("Microsoft Corporation")).closest("tr") as HTMLElement;
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement?.textContent).toContain("VOD");
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(first);
   });
 });
 
