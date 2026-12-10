@@ -1,8 +1,3 @@
-import type { SymbolMatch } from "../../../shared/api/market";
-
-/** A provider's search hit. The route adds existingSecurityId. */
-export type ProviderMatch = Omit<SymbolMatch, "existingSecurityId">;
-
 export type ProviderFailure =
   | "rate_limited" // the provider's per-minute (or daily) limit
   | "auth" // key missing, wrong, or the plan does not allow the request
@@ -55,8 +50,6 @@ export interface BatchResult<T> {
 }
 
 export interface MarketProvider {
-  /** 1 credit. */
-  search(query: string): Promise<{ matches: ProviderMatch[]; credits: number }>;
   /** 1 credit per symbol sent. */
   quotes(requests: QuoteRequest[]): Promise<BatchResult<ProviderQuote>>;
   /** 1 credit per pair. */

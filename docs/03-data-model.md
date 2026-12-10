@@ -42,6 +42,10 @@ These live in `core/migrations` and change only through a reviewed migration.
 | isin | TEXT | Where known |
 | active | INTEGER | |
 
+### security_directory
+
+Read-only lookup of every listed ticker (US only so far, from the Nasdaq Trader symbol files, migration 0005). Separate from `securities`, which holds only what the fund trades or holds. `directory_id` is `<MIC>:<SYMBOL>` (for example `XNAS:NVDA`). Searched with full-text search through `/api/directory/search`. `POST /api/directory/:id/promote` creates the `securities` row on first use (trade or admin role, audited). The importer is re-runnable and marks tickers that disappear from the files inactive, never deleted.
+
 ### security_aliases
 
 Maps each provider's symbol to our ID. Unique on (provider, provider_symbol).

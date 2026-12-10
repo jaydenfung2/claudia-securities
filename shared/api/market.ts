@@ -6,24 +6,6 @@
  * (prices and trade prices in pence) and converts to GBP at exactly 0.01.
  */
 
-/** GET /api/market/search?q=  — one provider match. */
-export interface SymbolMatch {
-  /** Display symbol, upper case, as it would be stored in securities.symbol. */
-  symbol: string;
-  name: string;
-  /** MIC, e.g. XNAS, XNYS, XLON. */
-  exchange: string;
-  /** ISO code, with London pence normalised to "GBX". */
-  currency: string;
-  /** Our asset class: "equity" or "etf". */
-  assetClass: "equity" | "etf";
-  country: string | null;
-  /** True when the provider's free plan has live prices for it. False for London on the free plan. */
-  livePrices: boolean;
-  /** The securityId when this symbol and exchange is already in SEC, else null. */
-  existingSecurityId: string | null;
-}
-
 export type PriceSource = "twelvedata" | "manual";
 
 /** One security's latest price, in the security's own currency (GBX securities in pence). */

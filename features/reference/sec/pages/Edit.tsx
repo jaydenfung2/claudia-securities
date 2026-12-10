@@ -83,9 +83,9 @@ export default function Edit({ ticker }: FeaturePageProps) {
   if (!isAdmin) return <div className="page"><p>{noPermissionText("admin")}</p></div>;
   if (!ticker) return <EmptyState>Edit needs a ticker. Type SEC VOD EDIT.</EmptyState>;
   if (loading && !data) return <LoadingRows rows={6} />;
-  if (error?.status === 404) return <EmptyState>No security {ticker}. Add it with SEC NEW.</EmptyState>;
+  if (error?.status === 404) return <EmptyState>No security {ticker}. Add it with SEC ADD.</EmptyState>;
   if (error && !data) return <ErrorState message="Could not load this security." details={error.message} onRetry={reload} />;
-  if (!data || data.length === 0) return <EmptyState>No security {ticker}. Add it with SEC NEW.</EmptyState>;
+  if (!data || data.length === 0) return <EmptyState>No security {ticker}. Add it with SEC ADD.</EmptyState>;
 
   const picked = data.find((s) => s.securityId === chosen) ?? data[0];
   if (!picked) return null;

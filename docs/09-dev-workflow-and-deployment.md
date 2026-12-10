@@ -80,3 +80,8 @@ Every pull request needs one approving review from an owner of what it changes, 
 - `CONTRIBUTING.md` links to 06 and the feature brief template.
 - `.gitignore` covers local D1 files, `.dev.vars`, `.env` and exports.
 - Secrets live only in Cloudflare secrets and GitHub secrets.
+
+## When we first deploy to Cloudflare (note, 10 Dec 2026)
+
+- Load the US ticker directory into the hosted database with `npm run directory:import -- --remote` after applying migrations. Rerun about weekly.
+- Decide whether to automate the refresh with a Cron Trigger. The free plan's CPU limit per run (about 10 ms) may be too small for roughly 12,000 rows, so it would need chunking and writing only changed rows. Untested.

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { DailyPrice, FxRate, NoQuoteReason, Quote, QuotesResponse, SymbolMatch } from "../../shared/api/market";
+import type { DailyPrice, FxRate, NoQuoteReason, Quote, QuotesResponse } from "../../shared/api/market";
 import { formatDecimal, parseDecimal, sign } from "../../shared/decimal";
 import { requireRole } from "../../worker/auth/middleware";
 import { writeWithAudit } from "../../worker/db/audit";
@@ -9,7 +9,6 @@ import type { AppEnv } from "../../worker/types";
 import { BudgetExhausted, remainingCredits, spendCredits, usedToday } from "../market/budget";
 import {
   CLOSED_FRESH_SECONDS,
-  SEARCH_FRESH_SECONDS,
   getStamped,
   isFresh,
   openFreshSeconds,
@@ -21,7 +20,6 @@ import {
   ProviderError,
   type MarketProvider,
   type ProviderFxRate,
-  type ProviderMatch,
   type ProviderQuote,
 } from "../market/providers/types";
 import { TwelveDataProvider } from "../market/providers/twelvedata";
@@ -30,61 +28,12 @@ import { isIsoDate, ukToday } from "./trades";
 
 export const marketApp = new Hono<AppEnv>();
 
-const NO_KEY_MESSAGE = "Twelve Data key not set. Add TWELVE_DATA_API_KEY to .dev.vars.";
-const LIMIT_MESSAGE = "Price provider limit reached. Try again in a minute.";
-const PROVIDER_MESSAGE = "Price provider failed. Try again shortly.";
-
 function makeProvider(cfg: MarketConfig & { apiKey: string }): MarketProvider {
   const deps = getMarketDeps();
-  return new TwelveDataProvider({ apiKey: cfg.apiKey, fetch: deps.fetch, pricedMics: cfg.pricedMics, now: deps.now });
+  return new TwelveDataProvider({ apiKey: cfg.apiKey, fetch: deps.fetch, now: deps.now });
 }
 
 const isLimit = (e: unknown): boolean => e instanceof BudgetExhausted || (e instanceof ProviderError && e.kind === "rate_limited");
-
-// ---------------------------------------------------------------------- search
-
-// GET /api/market/search?q=
-marketApp.get("/search", async (c) => {
-  const q = (c.req.query("q") ?? "").trim();
-  if (q.length < 2 || q.length > 40) throw new ApiError("bad_request", "q must be 2 to 40 characters.");
-  const cfg = marketConfig(c.env);
-  if (!cfg.apiKey) throw new ApiError("unavailable", NO_KEY_MESSAGE);
-  const provider = makeProvider({ ...cfg, apiKey: cfg.apiKey });
-  const { cache, now: clock } = getMarketDeps();
-  const now = clock();
-  const key = `search:${q.toLowerCase()}`;
-
-  const stamped = await getStamped<ProviderMatch[]>(cache, key);
-  let matches: ProviderMatch[];
-  if (stamped && isFresh(stamped, now.getTime())) {
-    matches = stamped.value;
-  } else {
-    try {
-      matches = await spendCredits(c.env.DB, cfg, now, 1, async () => {
-        const r = await provider.search(q);
-        return { value: r.matches, credits: r.credits };
-      });
-      await putStamped(cache, key, matches, SEARCH_FRESH_SECONDS, now.getTime());
-    } catch (e) {
-      if (stamped) matches = stamped.value;
-      else if (isLimit(e)) throw new ApiError("rate_limited", LIMIT_MESSAGE);
-      else throw new ApiError("bad_gateway", PROVIDER_MESSAGE);
-    }
-  }
-
-  const existing = new Map<string, string>();
-  if (matches.length > 0) {
-    const where = matches.map(() => "(symbol = ? AND exchange = ?)").join(" OR ");
-    const { results } = await c.env.DB
-      .prepare(`SELECT security_id, symbol, exchange FROM securities WHERE ${where}`)
-      .bind(...matches.flatMap((m) => [m.symbol, m.exchange]))
-      .all<{ security_id: string; symbol: string; exchange: string }>();
-    for (const r of results) existing.set(`${r.symbol}|${r.exchange}`, r.security_id);
-  }
-  return c.json(
-    matches.map((m): SymbolMatch => ({ ...m, existingSecurityId: existing.get(`${m.symbol}|${m.exchange}`) ?? null })),
-  );
-});
 
 // ---------------------------------------------------------------------- quotes
 

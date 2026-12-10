@@ -5,6 +5,7 @@ import { useState } from "react";
 import { todayUk } from "@shared/format";
 import { mockFetch } from "@shared/testing/mockFetch";
 import type { SecurityHit } from "@shell/commandBar/tickerLookup";
+import type { DirectoryHit } from "@shared/api";
 import { Button, DateField, FormMessage, NumberField, sanitiseDecimal, SecurityPicker, Select, TextField } from "./forms";
 import { Amount, amountText } from "./Amount";
 
@@ -124,8 +125,7 @@ describe("SecurityPicker", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(260);
     });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.path).toBe("/api/securities/search?q=MS&limit=8");
+    expect(calls.map((c) => c.path).sort()).toEqual(["/api/directory/search?q=MS&limit=8", "/api/securities/search?q=MS&limit=8"]);
     expect(screen.getAllByRole("option")).toHaveLength(2);
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -151,5 +151,100 @@ describe("SecurityPicker", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(screen.getByText("No match.")).toBeTruthy();
+  });
+
+  describe("directory", () => {
+    const nvda: DirectoryHit = { directoryId: "XNAS:NVDA", symbol: "NVDA", exchange: "XNAS", name: "NVIDIA", assetClass: "equity", currency: "USD", securityId: null };
+    const dupe: DirectoryHit = { ...nvda, directoryId: "XNAS:MSFT", symbol: "MSFT", name: "Microsoft", securityId: "s1" };
+    const promoted = { securityId: "s9", symbol: "NVDA", exchange: "XNAS", name: "NVIDIA", assetClass: "equity", currency: "USD", isin: null, active: true, version: 1 };
+    const type = async (q = "N") => {
+      const input = screen.getByRole("combobox");
+      fireEvent.change(input, { target: { value: q } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      return input;
+    };
+
+    it("lists securities first, then directory tickers not in the book, and drops duplicates", async () => {
+      mockFetch([
+        ["GET /api/securities/search", [msft]],
+        ["GET /api/directory/search", [nvda, dupe]],
+      ]);
+      render(<SecurityPicker value={null} onChange={() => undefined} debounceMs={0} />);
+      await type();
+      const rows = screen.getAllByRole("option");
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.textContent).toContain("MSFT");
+      expect(rows[0]?.textContent).not.toContain("new");
+      expect(rows[1]?.textContent).toContain("NVDA");
+      expect(rows[1]?.textContent).toContain("new");
+    });
+
+    it("promotes a picked directory ticker, then calls onChange with the new security", async () => {
+      const { calls } = mockFetch([
+        ["GET /api/securities/search", []],
+        ["GET /api/directory/search", [nvda]],
+        ["POST /api/directory/XNAS%3ANVDA/promote", () => ({ status: 201, body: promoted })],
+      ]);
+      const onChange = vi.fn();
+      render(<SecurityPicker value={null} onChange={onChange} debounceMs={0} />);
+      const input = await type();
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(calls.some((c) => c.method === "POST" && c.path === "/api/directory/XNAS%3ANVDA/promote")).toBe(true);
+      expect(onChange).toHaveBeenCalledWith({ securityId: "s9", symbol: "NVDA", exchange: "XNAS", name: "NVIDIA", assetClass: "equity", currency: "USD" });
+      expect((input as HTMLInputElement).value).toContain("NVDA");
+    });
+
+    it("shows the error and does not call onChange when promote fails", async () => {
+      mockFetch([
+        ["GET /api/securities/search", []],
+        ["GET /api/directory/search", [nvda]],
+        ["POST /api/directory/", () => ({ status: 404, body: { error: { code: "not_found", message: "Ticker not found." } } })],
+      ]);
+      const onChange = vi.fn();
+      render(<SecurityPicker value={null} onChange={onChange} debounceMs={0} />);
+      const input = await type();
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(screen.getByRole("alert").textContent).toBe("Ticker not found.");
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("still shows securities when the directory search fails, and the reverse", async () => {
+      mockFetch([
+        ["GET /api/securities/search", [msft]],
+        ["GET /api/directory/search", () => ({ status: 500, body: { error: { code: "x", message: "boom" } } })],
+      ]);
+      const first = render(<SecurityPicker value={null} onChange={() => undefined} debounceMs={0} />);
+      await type();
+      expect(screen.getAllByRole("option")).toHaveLength(1);
+      expect(screen.getByText(/MSFT/)).toBeTruthy();
+      first.unmount();
+
+      mockFetch([
+        ["GET /api/securities/search", () => ({ status: 500, body: { error: { code: "x", message: "boom" } } })],
+        ["GET /api/directory/search", [nvda]],
+      ]);
+      render(<SecurityPicker value={null} onChange={() => undefined} debounceMs={0} />);
+      await type();
+      expect(screen.getByText("NVDA")).toBeTruthy();
+      expect(screen.queryByText(/Search failed/)).toBeNull();
+    });
+
+    it("says the search failed only when both searches fail", async () => {
+      mockFetch([
+        ["GET /api/securities/search", () => ({ status: 500, body: { error: { code: "x", message: "boom" } } })],
+        ["GET /api/directory/search", () => ({ status: 500, body: { error: { code: "x", message: "boom" } } })],
+      ]);
+      render(<SecurityPicker value={null} onChange={() => undefined} debounceMs={0} />);
+      await type();
+      expect(screen.getByText(/Search failed/)).toBeTruthy();
+    });
   });
 });
