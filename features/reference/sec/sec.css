@@ -1,0 +1,40 @@
+/* SEC pages. Colours only through var(--color-*) set by the theme. */
+.sec-gate { padding-bottom: 0; }
+.sec-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sec-logo {
+  width: 28px; height: 28px; border-radius: 50%; flex: none; object-fit: contain;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+}
+.sec-logo--letter {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: bold; color: var(--color-accent);
+}
+.sec-head__symbol { font-size: 16px; font-weight: bold; margin: 0; }
+.sec-head__sub { color: var(--color-text-muted); }
+.sec-tag {
+  font-size: 11px; padding: 0 6px; border: 1px solid var(--color-border); border-radius: 2px; color: var(--color-text-muted);
+}
+.sec-tag--held { color: var(--color-accent); border-color: var(--color-accent); }
+.sec-strip { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 10px 0; }
+.sec-cell { display: flex; flex-direction: column; min-width: 70px; }
+.sec-cell__label { font-size: 11px; color: var(--color-text-muted); }
+.sec-cell__value { font-variant-numeric: tabular-nums; }
+.sec-range { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 11px; color: var(--color-text-muted); max-width: 420px; }
+.sec-range__bar { position: relative; flex: 1; height: 4px; background: var(--color-border); border-radius: 2px; }
+.sec-range__mark {
+  position: absolute; top: -3px; width: 2px; height: 10px; background: var(--color-accent); transform: translateX(-1px);
+}
+.sec-block { margin: 12px 0; }
+.sec-dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 6px 0; }
+.sec-dl dt { color: var(--color-text-muted); }
+.sec-dl dd { margin: 0; font-variant-numeric: tabular-nums; }
+.sec-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.sec-ids { margin-top: 14px; font-size: 11px; color: var(--color-text-muted); }
+.sec-controls { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 6px 0; }
+.sec-group { display: inline-flex; gap: 2px; align-items: center; }
+.sec-group__label { font-size: 11px; color: var(--color-text-muted); margin-right: 4px; }
+.sec-on { border-color: var(--color-accent); color: var(--color-accent); background: var(--color-accent-soft); }
+.sec-dim { color: var(--color-text-muted); opacity: 0.6; }
+.sec-summary { margin: 6px 0; font-variant-numeric: tabular-nums; }
+.sec-note { margin: 6px 0; font-size: 12px; color: var(--color-text-muted); }
+.sec-warn { color: var(--color-accent); }

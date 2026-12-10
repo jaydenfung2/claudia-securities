@@ -1,11 +1,10 @@
-import { useState, type FormEvent } from "react";
-import { api, errorText, useApi, type DailyPrice, type ManualPriceBody } from "@shared/api";
+import { useMemo, useState, type FormEvent } from "react";
+import { api, errorText, priceKeyOf, type DailyPrice, type Listing, type ManualPriceBody } from "@shared/api";
 import { noPermissionText, useHasRole } from "@shared/auth";
 import { cmp, parseDecimal, ZERO } from "@shared/decimal";
-import { formatDay, formatTimestamp, todayUk } from "@shared/format";
-import { usePrices } from "@shared/market";
+import { formatDay, todayUk } from "@shared/format";
+import { aggregateBars, useHistory, usePrices } from "@shared/market";
 import {
-  Amount,
   Button,
   DataTable,
   DateField,
@@ -14,18 +13,14 @@ import {
   FormMessage,
   LoadingRows,
   NumberField,
-  Select,
   useWindowStatus,
   type Column,
 } from "@shared/ui";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import type { Security } from "../types";
-
-const columns: Column<DailyPrice>[] = [
-  { key: "date", header: "Date", render: (r) => formatDay(r.date), sortValue: (r) => r.date },
-  { key: "close", header: "Close", numeric: true, render: (r) => <Amount kind="price" value={r.close} />, sortValue: (r) => Number(r.close) },
-  { key: "source", header: "Source", render: (r) => r.source, sortValue: (r) => r.source },
-];
+import { QuoteStrip } from "../QuoteStrip";
+import { fmtPx, signedPct } from "../calc";
+import { useGbp } from "../gbp";
+import { ListingGate } from "./ListingGate";
 
 /** Validation message for a typed close, or null when it is fine. */
 export function priceProblem(date: string, close: string, today: string): string | null {
@@ -41,30 +36,133 @@ export function priceProblem(date: string, close: string, today: string): string
   return null;
 }
 
-function PriceBody({ security }: { security: Security }) {
+/** How far a typed close is from the previous close, in whole percent, when it is over `limit` percent. */
+export function farFromLast(close: string, previous: number | null, limit = 15): number | null {
+  const c = Number(close);
+  if (previous === null || previous <= 0 || !Number.isFinite(c)) return null;
+  const pct = (Math.abs(c - previous) / previous) * 100;
+  return pct > limit ? Math.round(pct) : null;
+}
+
+export interface CloseRow {
+  date: string;
+  close: number;
+  change: number | null;
+  changePct: number | null;
+  gbp: number | null;
+  source: string;
+}
+
+const DAYS = [30, 90, 250, 1000] as const;
+const PERIODS = { D: "1D", W: "1W", M: "1M" } as const;
+
+export function readPriceOptions(o: Record<string, string>) {
+  const days = DAYS.find((d) => String(d) === o["days"]) ?? 30;
+  const p = (o["period"] ?? "").toUpperCase();
+  const period: keyof typeof PERIODS = p === "W" || p === "M" ? p : "D";
+  return { days, period };
+}
+
+const plain = (n: number): string => String(Number(n.toFixed(4)));
+
+/** The visible table as tab-separated text for a spreadsheet. */
+export function buildTsv(rows: CloseRow[], withGbp: boolean): string {
+  const head = ["Date", "Close", "Change", "Change %", ...(withGbp ? ["GBP"] : []), "Source"];
+  const lines = rows.map((r) =>
+    [
+      r.date,
+      plain(r.close),
+      r.change === null ? "" : plain(r.change),
+      r.changePct === null ? "" : r.changePct.toFixed(2),
+      ...(withGbp ? [r.gbp === null ? "" : plain(r.gbp)] : []),
+      r.source,
+    ].join("\t"),
+  );
+  return [head.join("\t"), ...lines].join("\n");
+}
+
+function Delta({ n, text }: { n: number | null; text: string }) {
+  if (n === null) return <span className="muted">-</span>;
+  return <span className={n < 0 ? "down" : n > 0 ? "up" : undefined}>{text}</span>;
+}
+
+function PriceBody({ listing, options }: { listing: Listing; options: Record<string, string> }) {
+  const opt = readPriceOptions(options);
   const canWrite = useHasRole("trade");
-  const history = useApi<DailyPrice[]>(`/api/market/prices/${encodeURIComponent(security.securityId)}?limit=90`);
-  const prices = usePrices([security.securityId]);
+  const key = priceKeyOf(listing);
+  const history = useHistory(listing.listingId);
+  const prices = usePrices([key]);
+  const quote = prices.quotes[key];
+  const gbp = useGbp(listing.currency, true);
+  const withGbp = gbp.supported && listing.currency !== "GBP";
   const [date, setDate] = useState(todayUk());
   const [close, setClose] = useState("");
+  const [warned, setWarned] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  useWindowStatus({ source: "prices", rows: history.data?.length ?? null, updatedAt: history.updatedAt });
+  const [copied, setCopied] = useState<string | null>(null);
 
-  const quote = prices.quotes[security.securityId];
-  const closeLabel = security.currency === "GBX" ? "Close (GBX, pence)" : `Close (${security.currency})`;
+  const source = history.data?.source ?? null;
+  const all = history.data?.bars ?? [];
+
+  const rows = useMemo<CloseRow[]>(() => {
+    const agg = aggregateBars(all, PERIODS[opt.period]);
+    const start = all.length > opt.days ? (all[all.length - opt.days]?.date ?? "") : "";
+    const out: CloseRow[] = [];
+    agg.forEach((b, i) => {
+      if (b.date < start) return;
+      const prev = agg[i - 1];
+      const change = prev ? b.close - prev.close : null;
+      out.push({
+        date: b.date,
+        close: b.close,
+        change,
+        changePct: prev && prev.close !== 0 && change !== null ? (change / prev.close) * 100 : null,
+        gbp: withGbp ? gbp.value(b.close, b.date) : null,
+        source: source ?? "",
+      });
+    });
+    return out.reverse();
+  }, [all, opt.days, opt.period, source, withGbp, gbp]);
+
+  useWindowStatus({
+    source: source === "manual" ? "typed-in closes" : source === "twelvedata" ? "Twelve Data daily closes" : "provider",
+    rows: history.data ? rows.length : null,
+    updatedAt: history.data?.fetchedAt ?? null,
+    stale: history.data?.stale ?? false,
+  });
+
+  const isManual = history.data ? history.data.source === "manual" : quote?.source === "manual";
+  const showForm = listing.securityId !== null && isManual;
+
+  const previousFor = (d: string): number | null => {
+    const before = [...all].reverse().find((b) => b.date < d);
+    return before ? before.close : (all[all.length - 1]?.close ?? null);
+  };
+  const formKey = `${date}|${close}`;
+  const away = farFromLast(close, previousFor(date));
+  const warning =
+    warned === formKey && away !== null
+      ? `This is ${away}% away from the last close. ${listing.currency === "GBX" ? "Check it is in pence." : "Check the number."}`
+      : null;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !listing.securityId) return;
     const problem = priceProblem(date, close, todayUk());
     if (problem) return setMessage({ kind: "error", text: problem });
+    if (away !== null && warned !== formKey) {
+      setMessage(null);
+      setWarned(formKey);
+      return;
+    }
     setBusy(true);
     try {
       const body: ManualPriceBody = { close };
-      await api.put<DailyPrice>(`/api/market/prices/${encodeURIComponent(security.securityId)}/${date}`, body);
-      setMessage({ kind: "success", text: `Saved ${security.symbol} close for ${formatDay(date)}.` });
+      await api.put<DailyPrice>(`/api/market/prices/${encodeURIComponent(listing.securityId)}/${date}`, body);
+      setMessage({ kind: "success", text: `Saved ${listing.symbol} close for ${formatDay(date)}.` });
       setClose("");
+      setWarned(null);
       history.reload();
       prices.refresh();
     } catch (err) {
@@ -74,75 +172,69 @@ function PriceBody({ security }: { security: Security }) {
     }
   };
 
+  const copy = async () => {
+    const text = buildTsv(rows, withGbp);
+    try {
+      if (!navigator.clipboard) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(text);
+      setCopied(`Copied ${rows.length} rows.`);
+    } catch {
+      setCopied("Copy is not available in this browser.");
+    }
+  };
+
+  const columns: Column<CloseRow>[] = [
+    { key: "date", header: "Date", render: (r) => formatDay(r.date), sortValue: (r) => r.date },
+    { key: "close", header: "Close", numeric: true, render: (r) => fmtPx(r.close), sortValue: (r) => r.close },
+    { key: "change", header: "Change", numeric: true, render: (r) => <Delta n={r.change} text={r.change === null ? "" : `${r.change > 0 ? "+" : ""}${fmtPx(r.change)}`} />, sortValue: (r) => r.change },
+    { key: "pct", header: "Change %", numeric: true, render: (r) => <Delta n={r.changePct} text={r.changePct === null ? "" : signedPct(r.changePct, 2)} />, sortValue: (r) => r.changePct },
+    ...(withGbp
+      ? [{ key: "gbp", header: "GBP", numeric: true, render: (r: CloseRow) => (r.gbp === null ? "" : fmtPx(r.gbp)), sortValue: (r: CloseRow) => r.gbp }]
+      : []),
+    { key: "source", header: "Source", render: (r) => r.source, sortValue: (r) => r.source },
+  ];
+
+  const closeLabel = listing.currency === "GBX" ? "Close (GBX, pence)" : `Close (${listing.currency})`;
+
+  let table;
+  if (history.error && !history.data) {
+    table = <ErrorState message="Could not load prices." details={history.error.message} onRetry={history.reload} />;
+  } else if (!history.data) table = <LoadingRows rows={4} />;
+  else if (rows.length === 0) table = <EmptyState>No closing prices for {listing.symbol} yet.</EmptyState>;
+  else table = <DataTable label={`Closing prices for ${listing.symbol}`} columns={columns} rows={rows} rowKey={(r) => r.date} />;
+
   return (
     <div className="page">
-      <p>
-        {quote ? (
-          <>
-            Latest price <Amount kind="price" value={quote.price} /> {quote.currency},{" "}
-            {quote.source === "manual" ? `typed-in close, ${formatDay(quote.asOf.slice(0, 10))}` : `Twelve Data, ${formatTimestamp(quote.asOf)}`}
-            {quote.stale ? " (old)" : ""}
-          </>
-        ) : (
-          <span className="muted">{prices.loaded ? "No latest price." : "Loading the latest price."}</span>
-        )}
-      </p>
-      {canWrite ? (
-        <form className="ui-form" noValidate onSubmit={(e) => void submit(e)}>
-          <DateField label="Date" value={date} onChange={setDate} max={todayUk()} />
-          <NumberField label={closeLabel} value={close} onChange={setClose} autoFocus />
-          <div className="ui-form-actions">
-            <Button type="submit" primary disabled={busy}>Save close</Button>
-          </div>
-          <FormMessage kind={message?.kind ?? "info"}>{message?.text ?? ""}</FormMessage>
-        </form>
-      ) : (
-        <p className="muted">{noPermissionText("trade")}</p>
-      )}
+      <QuoteStrip listing={listing} quote={quote} missing={prices.missing[key]} loaded={prices.loaded || prices.error !== null} full />
+      {history.data?.reason === "budget" && <p className="sec-note">Provider limit reached, so stored closes may be missing for now.</p>}
       <h2 className="page__subheading">Closing prices</h2>
-      {history.error && !history.data ? (
-        <ErrorState message="Could not load prices." details={history.error.message} onRetry={history.reload} />
-      ) : !history.data ? (
-        <LoadingRows rows={4} />
-      ) : history.data.length === 0 ? (
-        <EmptyState>No closing prices for {security.symbol} yet.</EmptyState>
-      ) : (
-        <DataTable label={`Closing prices for ${security.symbol}`} columns={columns} rows={history.data} rowKey={(r) => r.date} />
-      )}
+      <div className="sec-actions">
+        <Button onClick={() => void copy()} disabled={rows.length === 0}>Copy</Button>
+        {copied && <span className="muted" role="status">{copied}</span>}
+      </div>
+      {table}
+      {showForm &&
+        (canWrite ? (
+          <form className="ui-form" noValidate onSubmit={(e) => void submit(e)}>
+            <DateField label="Date" value={date} onChange={setDate} max={todayUk()} />
+            <NumberField label={closeLabel} value={close} onChange={setClose} autoFocus />
+            <div className="ui-form-actions">
+              <Button type="submit" primary disabled={busy}>{warning ? "Save anyway" : "Save close"}</Button>
+            </div>
+            {warning && <p className="sec-warn" role="status">{warning}</p>}
+            <FormMessage kind={message?.kind ?? "info"}>{message?.text ?? ""}</FormMessage>
+          </form>
+        ) : (
+          <p className="muted">{noPermissionText("trade")}</p>
+        ))}
     </div>
   );
 }
 
-export default function Price({ ticker }: FeaturePageProps) {
-  const { data, updatedAt, loading, error, reload } = useApi<Security[]>(
-    ticker ? `/api/securities/resolve/${encodeURIComponent(ticker)}` : null,
-  );
-  const [chosen, setChosen] = useState<string | null>(null);
-  useWindowStatus({ source: "securities", rows: data?.length ?? null, updatedAt });
-
-  if (!ticker) return <EmptyState>Type SEC &lt;SYMBOL&gt; PRICE.</EmptyState>;
-  if (loading && !data) return <LoadingRows rows={6} />;
-  if (error?.status === 404) return <EmptyState>No security {ticker}. Add it with SEC ADD.</EmptyState>;
-  if (error && !data) return <ErrorState message="Could not load this security." details={error.message} onRetry={reload} />;
-  if (!data || data.length === 0) return <EmptyState>No security {ticker}. Add it with SEC ADD.</EmptyState>;
-
-  const picked = data.find((s) => s.securityId === chosen) ?? data.find((s) => s.active) ?? data[0];
-  if (!picked) return null;
+export default function Price({ ticker, options }: FeaturePageProps) {
   return (
-    <>
-      {data.length > 1 && (
-        <div className="page">
-          <div className="ui-form">
-            <Select
-              label="Exchange"
-              value={picked.securityId}
-              onChange={setChosen}
-              options={data.map((s) => ({ value: s.securityId, label: `${s.symbol} ${s.exchange}` }))}
-            />
-          </div>
-        </div>
-      )}
-      <PriceBody key={picked.securityId} security={picked} />
-    </>
+    <ListingGate ticker={ticker} usage="SEC <SYMBOL> PRICE">
+      {(listing) => <PriceBody listing={listing} options={options} />}
+    </ListingGate>
   );
 }

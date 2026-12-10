@@ -14,40 +14,58 @@
 
 ## What it is for
 
-Lists and maintains the securities table, so every ticker in the terminal has one internal ID. US tickers come from the ticker directory and are added automatically on first trade. Admins add anything else (for example London stocks) here by hand.
+Finds any ticker and gives it a page. SEC <ticker> opens DES, with GP for the price graph and PRICE for daily closes. Any US ticker in the directory can be looked at without becoming a security. Admins add anything else (for example London stocks) by hand. Traders type in closes for London stocks on PRICE.
 
 ## Command line
 
 | Part | Rule |
 |---|---|
-| Ticker | optional. With a ticker it shows that security's details |
-| Default page | Search box and list of all active securities |
+| Ticker | optional. With a ticker and no sub-page it opens DES. Use EXCHANGE:SYMBOL (for example XNAS:NVDA) to pick an exchange |
+| Default page | One search box over the securities table and the ticker directory |
 
 | Sub-page | Shows |
 |---|---|
-| (default) | List and search |
+| (default) | Search. Click a row to make it the active ticker and open DES |
+| DES | Header with logo, quote strip, 52-week range, our position, identifiers |
+| GP | Daily price chart with volume, trade markers, comparison and moving average |
+| PRICE | Quote panel, table of daily closes, entry form for hand-priced securities (trade) |
 | ADD | Add-by-hand form for securities not in the directory (admin) |
 | EDIT | Edit name, ISIN, asset class, active (admin) |
-| PRICE | Closing prices and a form to type one in, needs a ticker (trade) |
 
-No options.
+| Option | Page | Values | Default |
+|---|---|---|---|
+| range | GP | 1W, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, 10Y, 20Y, MAX | 1Y |
+| bar | GP | 1D, 1W, 1M, 3M | 1D |
+| ccy | GP | GBP (anything else is local) | local |
+| vs | GP | another ticker, both lines rebased to 100 | none |
+| ma | GP | 20, 50, 200 | none |
+| days | PRICE | 30, 90, 250, 1000 trading days | 30 |
+| period | PRICE | D, W, M (daily, weekly, month-end) | D |
 
 Examples
 
 ```
 SEC
-SEC VOD
+SEC NVDA
+SEC NVDA DES
+SEC NVDA GP range=5Y bar=1W
+SEC NVDA GP vs=SPY
+SEC NVDA GP ccy=GBP
+SEC VOD PRICE
+SEC NVDA PRICE period=M
 SEC ADD
 SEC VOD EDIT
-SEC VOD PRICE
 ```
+
+Daily data only for now. Intraday charts, the EDGAR company block on DES, the HP alias and admin overrides of provider closes are not built yet.
 
 ## Data
 
 | Reads | From |
 |---|---|
-| securities | /api/securities/search, /api/securities/resolve |
-| market | /api/market/prices, /api/market/quotes (through the shared price store) |
+| securities | /api/securities/search, /api/directory/search, /api/listings/resolve |
+| market | /api/market/quotes (through the shared price store), /api/market/history, /api/market/logo, /api/market/prices |
+| portfolio | positions and trades of the one fund, for DES and the GP trade markers |
 
 | Writes | Table | Who can |
 |---|---|---|
