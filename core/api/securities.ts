@@ -110,6 +110,26 @@ export function ftsQuery(q: string): string | null {
 
 export const securitiesApp = new Hono<AppEnv>();
 
+// GET /api/securities?includeInactive=1&limit=&offset=  (default limit 200, max 1000)
+// Full rows ordered by symbol, exchange. Active securities only unless includeInactive=1.
+securitiesApp.get("/", async (c) => {
+  const limit = parseLimit(c.req.query("limit"), 200, 1000);
+  const rawOffset = c.req.query("offset");
+  if (rawOffset !== undefined && rawOffset !== "" && !/^\d+$/.test(rawOffset)) {
+    throw new ApiError("bad_request", "offset must be a whole number from 0.");
+  }
+  const offset = rawOffset ? Number(rawOffset) : 0;
+  const includeInactive = c.req.query("includeInactive") === "1";
+  const { results } = await c.env.DB
+    .prepare(
+      `SELECT ${COLUMNS} FROM securities ${includeInactive ? "" : "WHERE active = 1"}
+        ORDER BY symbol, exchange LIMIT ? OFFSET ?`,
+    )
+    .bind(limit, offset)
+    .all<SecurityRow>();
+  return c.json(results.map(detail));
+});
+
 // GET /api/securities/search?q=&limit=  (default 10, max 25)
 // Symbol prefix matches first (exact symbol, then shorter, then alphabetical),
 // then FTS5 matches on symbol, name and ISIN ranked by bm25. Active securities only.

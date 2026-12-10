@@ -47,15 +47,25 @@ export async function loadTrades(db: D1Database, portfolioId: string): Promise<T
  * so the derived rows already include them. Pass them with the same ids that the
  * insert statement uses. Trades that are already stored are not repeated: a trade
  * in `extraTrades` replaces a stored one with the same id.
+ *
+ * `statusOverrides` maps a stored trade id to the status it will have after the
+ * same batch (amend: old trade -> "amended"; cancel: trade -> "cancelled"), so the
+ * derived rows reflect status changes that are not in the table yet.
  */
 export async function rebuildPositionStatements(
   db: D1Database,
   portfolioId: string,
   extraTrades: readonly TradeInput[] = [],
+  statusOverrides: ReadonlyMap<string, TradeStatus> = new Map(),
 ): Promise<D1PreparedStatement[]> {
   const stored = await loadTrades(db, portfolioId);
   const extraIds = new Set(extraTrades.map((t) => t.tradeId));
-  const trades = [...stored.filter((t) => !extraIds.has(t.tradeId)), ...extraTrades];
+  const trades = [
+    ...stored
+      .filter((t) => !extraIds.has(t.tradeId))
+      .map((t) => ({ ...t, status: statusOverrides.get(t.tradeId) ?? t.status })),
+    ...extraTrades,
+  ];
   const positions = derivePositions(trades);
   const now = new Date().toISOString();
   return [
