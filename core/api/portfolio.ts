@@ -5,6 +5,7 @@ import { writeWithAudit } from "../../worker/db/audit";
 import { ApiError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
 import { isUniqueViolation, newId, parseBody, parseLimit } from "./http";
+import { isIsoDate, TRADE_SELECT, tradeJson, tradesWriteApp, type TradeListRow } from "./trades";
 
 interface PortfolioRow {
   portfolio_id: string;
@@ -133,39 +134,37 @@ portfolioApp.get("/:id/positions", async (c) => {
   );
 });
 
-interface TradeListRow {
-  trade_id: string;
-  security_id: string;
-  symbol: string;
-  exchange: string;
-  name: string;
-  currency: string;
-  side: string;
-  quantity: string;
-  price: string;
-  fees: string;
-  trade_date: string;
-  settle_date: string | null;
-  status: string;
-  supersedes: string | null;
-  note: string | null;
-  created_by: string;
-  initials: string | null;
-  created_at: string;
-  version: number;
-}
-
-// GET /api/portfolio/:id/trades?limit=&before=   newest first (trade date, then booking time).
-// `before` is the tradeId of the last row of the previous page. Every status is listed.
+// GET /api/portfolio/:id/trades?limit=&before=&securityId=&date=&status=
+// Newest first (trade date, then booking time). `before` is the tradeId of the last row of the
+// previous page. Every status is listed unless status= is given. date= is an exact trade date.
 portfolioApp.get("/:id/trades", async (c) => {
   const id = c.req.param("id");
   const db = c.env.DB;
   await requirePortfolio(db, id);
   const limit = parseLimit(c.req.query("limit"), 50, 200);
   const before = c.req.query("before");
+  const securityId = c.req.query("securityId");
+  const date = c.req.query("date");
+  const status = c.req.query("status");
+  if (date !== undefined && date !== "" && !isIsoDate(date)) throw new ApiError("bad_request", "date must be YYYY-MM-DD.");
+  if (status !== undefined && status !== "" && !["booked", "cancelled", "amended"].includes(status)) {
+    throw new ApiError("bad_request", "status must be booked, cancelled or amended.");
+  }
 
-  let cursor: string[] = [];
   let where = "t.portfolio_id = ?";
+  const params: (string | number)[] = [id];
+  if (securityId) {
+    where += " AND t.security_id = ?";
+    params.push(securityId);
+  }
+  if (date) {
+    where += " AND t.trade_date = ?";
+    params.push(date);
+  }
+  if (status) {
+    where += " AND t.status = ?";
+    params.push(status);
+  }
   if (before) {
     const ref = await db
       .prepare("SELECT trade_date, created_at, trade_id FROM trades WHERE trade_id = ? AND portfolio_id = ?")
@@ -173,42 +172,18 @@ portfolioApp.get("/:id/trades", async (c) => {
       .first<{ trade_date: string; created_at: string; trade_id: string }>();
     if (!ref) throw new ApiError("bad_request", "before is not a trade in this portfolio.");
     where += " AND (t.trade_date, t.created_at, t.trade_id) < (?, ?, ?)";
-    cursor = [ref.trade_date, ref.created_at, ref.trade_id];
+    params.push(ref.trade_date, ref.created_at, ref.trade_id);
   }
   const { results } = await db
     .prepare(
-      `SELECT t.trade_id, t.security_id, s.symbol, s.exchange, s.name, s.currency, t.side, t.quantity,
-              t.price, t.fees, t.trade_date, t.settle_date, t.status, t.supersedes, t.note,
-              t.created_by, u.initials, t.created_at, t.version
-         FROM trades t
-         JOIN securities s ON s.security_id = t.security_id
-         LEFT JOIN users u ON u.user_id = t.created_by
+      `${TRADE_SELECT}
         WHERE ${where}
         ORDER BY t.trade_date DESC, t.created_at DESC, t.trade_id DESC
         LIMIT ?`,
     )
-    .bind(id, ...cursor, limit)
+    .bind(...params, limit)
     .all<TradeListRow>();
-  return c.json(
-    results.map((r) => ({
-      tradeId: r.trade_id,
-      securityId: r.security_id,
-      symbol: r.symbol,
-      exchange: r.exchange,
-      name: r.name,
-      currency: r.currency,
-      side: r.side,
-      quantity: r.quantity,
-      price: r.price,
-      fees: r.fees,
-      tradeDate: r.trade_date,
-      settleDate: r.settle_date,
-      status: r.status,
-      supersedes: r.supersedes,
-      note: r.note,
-      createdBy: r.initials ?? r.created_by,
-      createdAt: r.created_at,
-      version: r.version,
-    })),
-  );
+  return c.json(results.map(tradeJson));
 });
+
+portfolioApp.route("/", tradesWriteApp);

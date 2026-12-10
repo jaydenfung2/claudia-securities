@@ -351,10 +351,6 @@ describe("portfolio API", () => {
     expect((await call("GET", "/api/portfolio/nope/trades")).status).toBe(404);
   });
 
-  it("there is no way to book a trade yet (read-only)", async () => {
-    expect((await call("POST", "/api/portfolio/p1/trades", { body: {} })).status).toBe(404);
-  });
-
   it("POST /api/portfolio: admin only, defaults to GBP, audited, unique names", async () => {
     const ok = await call("POST", "/api/portfolio", { body: { name: " Alpha ", strategy: "Test" } });
     expect(ok.status).toBe(201);
