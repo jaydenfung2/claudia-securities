@@ -1,0 +1,140 @@
+/* Form controls. Colours only through var(--color-*). */
+.ui-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 560px;
+}
+
+.ui-form-row {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.ui-form-row__label {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.ui-form-row__hint {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.ui-input {
+  font: inherit;
+  font-size: 12px;
+  height: 22px;
+  width: 100%;
+  padding: 0 6px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.ui-input--num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-input:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.ui-input:disabled {
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+}
+
+.ui-picker {
+  position: relative;
+}
+
+.ui-picker__list {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 176px;
+  overflow: auto;
+  background: var(--color-bg);
+  border: 1px solid var(--color-accent);
+  border-radius: 2px;
+}
+
+.ui-picker__item {
+  display: flex;
+  gap: 8px;
+  height: 22px;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ui-picker__item[aria-selected="true"],
+.ui-picker__item:hover {
+  background: var(--color-accent-soft);
+}
+
+.ui-picker__sub {
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-button--primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+}
+
+.ui-button--primary:hover,
+.ui-button--primary:focus-visible {
+  background: var(--color-accent);
+  outline: 1px solid var(--color-text);
+}
+
+.ui-button:disabled {
+  color: var(--color-stale);
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  cursor: default;
+}
+
+.ui-form-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: 118px;
+}
+
+.ui-message {
+  font-size: 12px;
+  min-height: 18px;
+  line-height: 18px;
+  margin: 2px 0;
+}
+
+.ui-message--error {
+  color: var(--color-down);
+}
+
+.ui-message--success {
+  color: var(--color-text);
+}
+
+.ui-message--info {
+  color: var(--color-text-muted);
+}

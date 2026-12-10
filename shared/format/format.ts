@@ -115,3 +115,16 @@ export function formatTime(isoUtc: string): string {
 export function formatTimestamp(isoUtc: string): string {
   return `${datePart(isoUtc)} ${timePart(isoUtc, true)} UK`;
 }
+
+/** Today's date in the UK as YYYY-MM-DD (the form for trade dates). */
+export function todayUk(now: Date = new Date()): string {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(now)
+    .reduce<Record<string, string>>((acc, x) => ({ ...acc, [x.type]: x.value }), {});
+  return `${p["year"]}-${p["month"]}-${p["day"]}`;
+}
+
+/** A plain calendar date (YYYY-MM-DD) as "10 Dec 2026". Anything else comes back unchanged. */
+export function formatDay(day: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? datePart(`${day}T12:00:00Z`) : day;
+}

@@ -1,0 +1,39 @@
+import type { ReactNode } from "react";
+import { formatDay, formatTime } from "@shared/format";
+import type { Trade } from "@shared/api";
+import { Amount, DataTable, type Column } from "@shared/ui";
+
+/** Trades table. `actions` adds a last column (Amend and Cancel on the blotter). Non-booked rows are muted. */
+export function TradeGrid({
+  trades,
+  label,
+  actions,
+}: {
+  trades: Trade[];
+  label: string;
+  actions?: (t: Trade) => ReactNode;
+}) {
+  const columns: Column<Trade>[] = [
+    { key: "tradeDate", header: "Trade date", render: (t) => formatDay(t.tradeDate), sortValue: (t) => t.tradeDate },
+    { key: "createdAt", header: "Time", render: (t) => formatTime(t.createdAt), sortValue: (t) => t.createdAt },
+    { key: "side", header: "Side", render: (t) => t.side, sortValue: (t) => t.side },
+    { key: "symbol", header: "Symbol", render: (t) => t.symbol, sortValue: (t) => t.symbol },
+    { key: "quantity", header: "Quantity", numeric: true, render: (t) => <Amount kind="qty" value={t.quantity} />, sortValue: (t) => Number(t.quantity) },
+    { key: "price", header: "Price", numeric: true, render: (t) => <Amount kind="price" value={t.price} />, sortValue: (t) => Number(t.price) },
+    { key: "fees", header: "Fees", numeric: true, render: (t) => <Amount kind="money" value={t.fees} />, sortValue: (t) => Number(t.fees) },
+    { key: "currency", header: "Ccy", render: (t) => t.currency },
+    { key: "settleDate", header: "Settle", render: (t) => (t.settleDate ? formatDay(t.settleDate) : ""), sortValue: (t) => t.settleDate ?? "" },
+    { key: "status", header: "Status", render: (t) => t.status, sortValue: (t) => t.status },
+    { key: "createdBy", header: "By", render: (t) => t.createdBy },
+    ...(actions ? [{ key: "actions", header: "", render: actions }] : []),
+  ];
+  return (
+    <DataTable
+      label={label}
+      columns={columns}
+      rows={trades}
+      rowKey={(t) => t.tradeId}
+      rowClassName={(t) => (t.status === "booked" ? undefined : "muted")}
+    />
+  );
+}

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   formatDate,
+  formatDay,
+  todayUk,
   formatMoney,
   formatMoneyShort,
   formatPct,
@@ -75,5 +77,17 @@ describe("dates (Europe/London)", () => {
   });
   it("September is abbreviated to three letters", () => {
     expect(formatDate("2026-09-15T12:00:00Z")).toBe("15 Sep 2026");
+  });
+});
+
+describe("todayUk and formatDay", () => {
+  it("gives the UK calendar date, across the midnight BST shift", () => {
+    expect(todayUk(new Date("2026-12-10T23:30:00Z"))).toBe("2026-12-10");
+    expect(todayUk(new Date("2026-07-10T23:30:00Z"))).toBe("2026-07-11");
+  });
+  it("formats a plain date", () => {
+    expect(formatDay("2026-12-10")).toBe("10 Dec 2026");
+    expect(formatDay("2026-09-01")).toBe("1 Sep 2026");
+    expect(formatDay("garbage")).toBe("garbage");
   });
 });
