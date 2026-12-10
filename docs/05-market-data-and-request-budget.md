@@ -1,0 +1,74 @@
+# 05 Market data and request budget
+
+Draft v0.1, 10 Dec 2026
+
+The terminal must stay inside Cloudflare's free daily request allowance and each outside provider's free limits, however many windows people open. It does this with one shared price store in the browser, one batched request a minute and a cache in the Worker.
+
+## Outside data
+
+All outside data is fetched by the API layer, never by the browser, so keys stay in Cloudflare secrets.
+
+| Data | Route | Refresh | Stored in D1? |
+|---|---|---|---|
+| Latest prices | `/api/market/quotes` | Once a minute while a market is open | No, Worker cache only |
+| Daily closes | `/api/market/history` | Snapshot at UK close by Cron Trigger | Yes, `prices_daily` |
+| FX rates | `/api/market/fx` | Once a minute, daily close snapshot | Daily close only, `fx_daily` |
+| Options chains | `/api/market/options` | On request, cached 5 minutes | No |
+| News | `/api/news` | Every 5 minutes | Headlines only, 30 days |
+| Macro series (e.g. FRED) | `/api/market/macro` | Daily | Yes |
+
+### One adapter per provider
+
+Each provider sits behind an adapter in `core/market/providers/`, with the same functions (`quotes`, `history`, `fx`, `search`). Features never know which provider is in use. Swapping or adding a provider touches one file plus its rows in `security_aliases`.
+
+The first price provider is still an open question. Candidates should be checked for current free limits, licence terms for a small fund and exchange coverage (UK and US at least) before choosing.
+
+## Flow of a price
+
+```
+Windows ──► shared price store (browser)
+              │  one batched request a minute, all tickers on screen
+              ▼
+            /api/market/quotes (Worker)
+              │  answers from cache if under 60 s old
+              ▼  only misses
+            Provider adapter ──► price provider
+```
+
+1. Every window asks the shared price store in the browser for the tickers it shows. No window fetches prices itself.
+2. The store collects every ticker on screen and sends one batched request a minute.
+3. The Worker answers from the Cloudflare Cache API when the price is under 60 seconds old.
+4. Only cache misses call the provider, batched into as few calls as the provider allows.
+5. Because the cache is shared, five people watching the same names cost one provider call a minute, not five.
+
+## Saving requests
+
+- Polling pauses when the browser tab is hidden.
+- Polling slows to every 15 minutes when both UK and US markets are closed (exchange calendars in `core/calendar`).
+- Opening more windows costs nothing extra, because they share the batch.
+- Static pages and bundles do not count towards the Workers request limit.
+- Reads of slow-moving data (positions, log, tasks) are cached in the browser and refreshed only after a write or every 5 minutes.
+
+## Rough daily budget
+
+| Source | Calculation | Requests a day |
+|---|---|---|
+| Price batches | 5 people × 1 a minute × 600 minutes open | 3,000 |
+| Page data loads | 5 people × 200 | 1,000 |
+| Writes | 5 people × 50 | 250 |
+| Ticker search | 5 people × 100 | 500 |
+| News and other | | 1,000 |
+| Total | | about 6,000 |
+
+This leaves a wide margin under 100,000. The risk is a bug that polls in a loop, which the counter below catches.
+
+## Usage counter
+
+- The API adds one to a per-day counter for each request (batched, written to D1 at most once a minute to save writes).
+- The status bar shows today's count.
+- At 80% of the daily limit every user sees a warning, and polling slows to every 5 minutes.
+- At 95% polling stops and pages show their last data with its age.
+
+## Data age on screen
+
+Every window's status bar shows the source and the age of its prices ("prices up to 1 min old"). Prices older than 5 minutes during market hours are shown in grey.
