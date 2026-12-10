@@ -5,7 +5,7 @@ export default defineFeature({
   aliases: [],
   title: "Portfolio holdings",
   description:
-    "Shows what the fund holds right now: positions, cost and realised P&L. Live value and unrealised P&L come once prices arrive.",
+    "Shows what the fund holds right now: positions, cost, realised P&L, and live price, market value and unrealised P&L in local currency and GBP.",
   group: "reference",
   owner: "@jaydenfung2",
   ticker: "optional",
@@ -15,8 +15,8 @@ export default defineFeature({
     TRADES: { title: "Trades", page: () => import("./pages/Trades") },
   },
   options: { sort: "string" },
-  examples: ["PORT", "PORT MSFT", "PORT TRADES", "PORT MSFT TRADES", "PORT CLOSED sort=pnl"],
-  reads: ["positions", "trades", "securities"],
+  examples: ["PORT", "PORT MSFT", "PORT TRADES", "PORT MSFT TRADES", "PORT CLOSED sort=pnl", "PORT sort=value"],
+  reads: ["positions", "trades", "securities", "market"],
   writes: [],
   minRole: "view",
 });

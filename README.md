@@ -9,6 +9,15 @@ A command-driven portfolio management terminal on Cloudflare Workers (static ass
 3. `npm run db:migrate:local && npm run db:seed:local`
 4. `npm run dev` and open the URL Vite prints. Type `HELP`.
 
+### Prices (Twelve Data)
+
+Optional. Without a key the terminal runs on typed-in closes only. With one:
+
+1. Sign up at twelvedata.com (free Basic plan), then copy the key from the account's API keys page.
+2. Add `TWELVE_DATA_API_KEY=<key>` to `.dev.vars` and restart `npm run dev`. Never commit it. In Cloudflare it becomes a Worker secret (`wrangler secret put TWELVE_DATA_API_KEY`).
+
+The free plan prices US listings and FX only (8 credits a minute, 800 a day). London listings are stored in pence (currency `GBX`) and priced from closes typed in with `SEC <SYMBOL> PRICE`. See `docs/05-market-data-and-request-budget.md`.
+
 ## Checks
 
 `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.

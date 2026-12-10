@@ -28,6 +28,7 @@ Lists and maintains the securities table, so every ticker in the terminal has on
 | (default) | List and search |
 | NEW | Add-security form (admin) |
 | EDIT | Edit name, ISIN, asset class, active (admin) |
+| PRICE | Closing prices and a form to type one in, needs a ticker (trade) |
 
 No options.
 
@@ -38,6 +39,7 @@ SEC
 SEC VOD
 SEC NEW
 SEC VOD EDIT
+SEC VOD PRICE
 ```
 
 ## Data
@@ -45,13 +47,15 @@ SEC VOD EDIT
 | Reads | From |
 |---|---|
 | securities | /api/securities/search, /api/securities/resolve |
+| market | /api/market/search, /api/market/prices, /api/market/quotes (through the shared price store) |
 
 | Writes | Table | Who can |
 |---|---|---|
 | Add | securities, audit_log | admin |
 | Edit | securities, audit_log | admin |
+| Type a close | prices_daily, audit_log | trade |
 
-No own tables. No outside data for now (later the price provider's search can pre-fill the form).
+No own tables. NEW has a Find box that searches Twelve Data through /api/market/search and fills the form.
 
 ## Calculations
 

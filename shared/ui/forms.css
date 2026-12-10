@@ -72,6 +72,15 @@
   border-radius: 2px;
 }
 
+.ui-picker__list--inline {
+  position: static;
+}
+
+.ui-picker__item--off {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
 .ui-picker__item {
   display: flex;
   gap: 8px;

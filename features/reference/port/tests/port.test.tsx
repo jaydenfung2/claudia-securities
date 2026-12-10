@@ -7,6 +7,7 @@ import manifest from "../manifest";
 import Holdings from "../pages/Holdings";
 import Closed from "../pages/Closed";
 import Trades from "../pages/Trades";
+import { resetPriceStore } from "@shared/market";
 import { costOf, sortFromOption, totalsByCurrency } from "../holdings";
 
 const pos = (o: Record<string, string>) => ({
@@ -32,8 +33,24 @@ const props = (over: { ticker?: string | null; options?: Record<string, string> 
 const bodyRows = () => screen.getAllByRole("row").filter((r) => r.hasAttribute("data-row"));
 const first = (r: HTMLElement) => within(r).getAllByRole("cell")[0]?.textContent;
 
-beforeEach(() => signIn("view"));
+const noQuotes = {
+  base: "GBP",
+  quotes: {},
+  missing: {},
+  fx: {},
+  budget: { usedToday: 0, dailyLimit: 800, noKey: false },
+};
+const quote = (price: string, o: Record<string, unknown> = {}) => ({
+  price, previousClose: null, currency: "USD", asOf: new Date().toISOString(), source: "twelvedata", marketOpen: true, stale: false, ...o,
+});
+const fx = (rate: string) => ({ rate, asOf: "2026-12-10T10:00:00Z", source: "twelvedata", stale: false });
+
+beforeEach(() => {
+  resetPriceStore();
+  signIn("view");
+});
 afterEach(() => {
+  resetPriceStore();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -53,6 +70,8 @@ describe("PORT manifest and maths", () => {
 
   it("maps the sort option", () => {
     expect(sortFromOption("pnl")).toEqual({ key: "realisedPnl", dir: "desc" });
+    expect(sortFromOption("value")).toEqual({ key: "mktValueGbp", dir: "desc" });
+    expect(sortFromOption("upnl")).toEqual({ key: "upnlGbp", dir: "desc" });
     expect(sortFromOption("nonsense")).toEqual({ key: "symbol", dir: "asc" });
   });
 });
@@ -60,6 +79,7 @@ describe("PORT manifest and maths", () => {
 describe("PORT holdings", () => {
   const routes: Parameters<typeof mockFetch>[0] = [
     ["GET /api/portfolio/p1/positions", [msft, vod, aapl, shortPos]],
+    ["GET /api/market/quotes", noQuotes],
     ["GET /api/portfolio", PORTFOLIO],
   ];
 
@@ -73,7 +93,10 @@ describe("PORT holdings", () => {
     );
     await screen.findByText("Vodafone");
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent?.replace(/[▲▼]/g, ""));
-    expect(headers).toEqual(["Symbol", "Exchange", "Name", "Ccy", "Quantity", "Avg cost", "Cost", "Realised P&L"]);
+    expect(headers).toEqual([
+      "Symbol", "Exchange", "Name", "Ccy", "Quantity", "Avg cost", "Price", "Mkt value", "Unrealised P&L",
+      "Mkt value GBP", "Unrealised GBP", "Cost", "Realised P&L",
+    ]);
     expect(bodyRows().map(first)).toEqual(["AAPL", "MSFT", "TSLA", "VOD"]);
     expect(screen.getByText("40,050.00")).toBeTruthy(); // MSFT 100 x 400.5
     expect(within(screen.getByText("Vodafone").closest("tr")!).getByText("720.00")).toBeTruthy(); // VOD 1000 x 0.72
@@ -86,7 +109,96 @@ describe("PORT holdings", () => {
     expect(within(usd).getByText("39,050.00").closest("td")?.className).toContain("ui-table__key-total");
     expect(within(usd).getByText("+55.00")).toBeTruthy();
     expect(screen.getByText("Total GBP")).toBeTruthy();
-    expect(status).toMatchObject({ source: "book · no prices yet", rows: 4 });
+    expect(status).toMatchObject({ source: "book · no prices", rows: 4 });
+  });
+
+  it("shows market value, unrealised P&L, GBP figures and a partial GBP total", async () => {
+    const vodx = pos({ securityId: "s6", symbol: "VODX", exchange: "XLON", name: "Vodafone pence", currency: "GBX", quantity: "1000", avgCost: "70" });
+    const { calls } = mockFetch([
+      ["GET /api/portfolio/p1/positions", [msft, vodx, shortPos, aapl]],
+      [
+        "GET /api/market/quotes",
+        {
+          base: "GBP",
+          quotes: {
+            s1: quote("410"),
+            s3: quote("190"),
+            s6: quote("72.5", { currency: "GBX", source: "manual", marketOpen: null, asOf: "2026-12-09T00:00:00Z" }),
+          },
+          missing: { s4: "not_covered" },
+          fx: { USD: fx("0.8"), GBX: { ...fx("0.01"), source: "fixed" } },
+          budget: { usedToday: 3, dailyLimit: 800, noKey: false },
+        },
+      ],
+      ["GET /api/portfolio", PORTFOLIO],
+    ]);
+    let status: WindowStatus = {};
+    render(
+      <WindowStatusContext.Provider value={(p) => (status = { ...status, ...p })}>
+        <Holdings {...props()} />
+      </WindowStatusContext.Provider>,
+    );
+    await screen.findByText("Microsoft");
+    await screen.findByText("32,800.00"); // MSFT 41,000 USD x 0.8
+    const msftRow = within(screen.getByText("Microsoft").closest("tr")!);
+    expect(msftRow.getByText("41,000.00")).toBeTruthy(); // 100 x 410
+    expect(msftRow.getByText("+950.00").className).toBe("up"); // (410 - 400.5) x 100
+    expect(msftRow.getByText("+760.00")).toBeTruthy();
+    // GBX: pence, then x 0.01 into pounds
+    const gbx = within(screen.getByText("Vodafone pence").closest("tr")!);
+    expect(gbx.getByText("72,500.00")).toBeTruthy();
+    expect(gbx.getByText("+2,500.00")).toBeTruthy();
+    expect(gbx.getByText("725.00")).toBeTruthy();
+    expect(gbx.getByText("+25.00")).toBeTruthy();
+    expect(gbx.getByText("M").getAttribute("title")).toBe("Typed-in close, 9 Dec 2026");
+    // Short: negative value, positive P&L when the price fell
+    const tsla = within(screen.getByText("Tesla").closest("tr")!);
+    expect(tsla.getByText("−1,900.00").className).toBe("down");
+    expect(tsla.getByText("+100.00")).toBeTruthy();
+    expect(tsla.getByText("−1,520.00")).toBeTruthy();
+    // Missing price
+    const apple = within(screen.getByText("Apple").closest("tr")!);
+    expect(apple.getAllByText("–")[0]?.getAttribute("title")).toBe("No live price on the free plan. Type a close with SEC AAPL PRICE.");
+    // GBP total: 32,800 + 725 - 1,520 = 32,005 and 760 + 25 + 80 = 865, leaving AAPL out
+    const total = screen.getByText("Total GBP*").closest("tr")!;
+    expect(within(total).getByText("32,005.00").closest("td")?.className).toContain("ui-table__key-total");
+    expect(within(total).getByText("+865.00")).toBeTruthy();
+    expect(screen.getByText("Total GBP*").getAttribute("title")).toBe("Excludes 1 holding with no price");
+    expect(screen.getByText("* Excludes 1 holding with no price")).toBeTruthy();
+    expect(screen.getByText("Total USD")).toBeTruthy();
+    expect(status.source).toMatch(/^Twelve Data · prices up to \d+ min old \+ typed-in closes$/);
+    const q = calls.filter((c) => c.path.startsWith("/api/market/quotes"));
+    expect(q).toHaveLength(1);
+    expect(q[0]?.path).toBe("/api/market/quotes?ids=s1,s3,s4,s6&base=GBP");
+  });
+
+  it("marks stale prices and the status, and sorts by value", async () => {
+    mockFetch([
+      ["GET /api/portfolio/p1/positions", [msft, aapl]],
+      [
+        "GET /api/market/quotes",
+        {
+          base: "GBP",
+          quotes: { s1: quote("410", { stale: true }), s4: quote("120") },
+          missing: {},
+          fx: { USD: fx("0.8") },
+          budget: { usedToday: 0, dailyLimit: 800, noKey: false },
+        },
+      ],
+      ["GET /api/portfolio", PORTFOLIO],
+    ]);
+    let status: WindowStatus = {};
+    render(
+      <WindowStatusContext.Provider value={(p) => (status = { ...status, ...p })}>
+        <Holdings {...props({ options: { sort: "value" } })} />
+      </WindowStatusContext.Provider>,
+    );
+    await screen.findByText("32,800.00");
+    expect(bodyRows().map(first)).toEqual(["MSFT", "AAPL"]);
+    expect(within(screen.getByText("Microsoft").closest("tr")!).getByText("410.00").closest(".stale")).toBeTruthy();
+    expect(status.stale).toBe(true);
+    expect(screen.queryByText(/Excludes/)).toBeNull();
+    expect(screen.getByText("Total GBP")).toBeTruthy();
   });
 
   it("sorts by the sort option", async () => {
@@ -138,6 +250,7 @@ describe("PORT with a ticker", () => {
     ["GET /api/portfolio/p1/positions?all=1", [msft, closed]],
     ["GET /api/portfolio/p1/trades", [trade({}), trade({ tradeId: "t0", status: "cancelled" })]],
     ["GET /api/securities/resolve/MSFT", [{ ...msft, active: true }]],
+    ["GET /api/market/quotes", noQuotes],
     ["GET /api/portfolio", PORTFOLIO],
   ];
 

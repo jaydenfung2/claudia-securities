@@ -1,6 +1,8 @@
 import { useApi, usePortfolio, type Position, type Trade } from "@shared/api";
 import { DataTable, EmptyState, ErrorState, LoadingRows, useWindowStatus } from "@shared/ui";
-import { holdingColumns, totalsByCurrency } from "../holdings";
+import { useMemo } from "react";
+import { usePrices } from "@shared/market";
+import { holdingColumns, partialNote, priceStatus, pricedColumns, totalsByCurrency, totalsWithPrices, type PriceView } from "../holdings";
 import { TradesTable } from "../TradesTable";
 import { useSecurity } from "../useSecurity";
 
@@ -14,8 +16,17 @@ export function TickerView({ ticker }: { ticker: string }) {
     base && sec.security ? `${base}/trades?limit=200&securityId=${encodeURIComponent(sec.security.securityId)}` : null,
   );
   const position = positions.data?.find((p) => p.symbol.toUpperCase() === ticker.toUpperCase()) ?? null;
+  const held = position !== null && Number(position.quantity) !== 0;
+  const prices = usePrices(position && held ? [position.securityId] : []);
+  const view: PriceView = useMemo(
+    () => ({ quotes: prices.quotes, missing: prices.missing, fx: prices.fx, loaded: prices.loaded || prices.error !== null }),
+    [prices.quotes, prices.missing, prices.fx, prices.loaded, prices.error],
+  );
+  const columns = useMemo(() => (held ? pricedColumns(view) : holdingColumns), [held, view]);
+  const status = held && position ? priceStatus([position], view, prices.fetchedAt) : { source: "book", dataAgeSeconds: null, stale: false };
+  const note = held && position ? partialNote([position], view) : null;
   useWindowStatus({
-    source: "book · no prices yet",
+    ...status,
     rows: positions.data ? (position ? 1 : 0) : null,
     updatedAt: positions.updatedAt,
   });
@@ -28,18 +39,18 @@ export function TickerView({ ticker }: { ticker: string }) {
   if (sec.error && !position) return <ErrorState message="Could not look up this security." details={sec.error.message} onRetry={sec.reload} />;
   if (!positions.data || (sec.loading && !position)) return <LoadingRows />;
 
-  const held = position !== null && Number(position.quantity) !== 0;
   return (
     <div className="page">
       {position ? (
         <DataTable
           label={`Holding in ${ticker}`}
-          columns={holdingColumns}
+          columns={columns}
           rows={[position]}
           rowKey={(p) => p.securityId}
-          totals={totalsByCurrency([position])}
+          totals={held ? totalsWithPrices([position], view) : totalsByCurrency([position])}
         />
       ) : null}
+      {note && <p className="muted">{note}</p>}
       {!held && <p className="muted">{position ? `Closed. ${ticker} is held at zero.` : `Not held. ${ticker} has no position.`}</p>}
       <h2 className="page__subheading">Trades</h2>
       {trades.error && !trades.data ? (
