@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ActiveTickerContext } from "@shared/ui";
 import { conflict, mockFetch, signIn, type Call } from "@shared/testing/mockFetch";
 import manifest from "../manifest";
 import List from "../pages/List";
-import New from "../pages/New";
+import Add from "../pages/Add";
 import Edit from "../pages/Edit";
 import Price, { priceProblem } from "../pages/Price";
 import { resetPriceStore } from "@shared/market";
@@ -24,7 +24,7 @@ describe("SEC manifest", () => {
   it("declares the brief", () => {
     expect(manifest.command).toBe("SEC");
     expect(manifest.group).toBe("reference");
-    expect(Object.keys(manifest.subpages)).toEqual(["", "NEW", "EDIT", "PRICE"]);
+    expect(Object.keys(manifest.subpages)).toEqual(["", "ADD", "EDIT", "PRICE"]);
     expect(manifest.writes).toEqual(["securities", "market"]);
     expect(manifest.examples).toContain("SEC VOD PRICE");
     expect(manifest.minRole).toBe("view");
@@ -86,17 +86,17 @@ describe("SEC list", () => {
   });
 });
 
-describe("SEC new", () => {
+describe("SEC add", () => {
   it("shows the no-permission line to non-admins", () => {
     signIn("trade");
-    render(<New />);
+    render(<Add />);
     expect(screen.getByText("Your role cannot do this. Needs admin.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add security" })).toBeNull();
   });
 
   it("posts the new security and clears the form", async () => {
     const { calls } = mockFetch([["POST /api/securities", () => ({ status: 201, body: { ...vod } })]]);
-    render(<New />);
+    render(<Add />);
     await userEvent.type(screen.getByLabelText("Symbol"), "vod");
     await userEvent.selectOptions(screen.getByLabelText("Exchange"), "XLON");
     await userEvent.type(screen.getByLabelText("Name"), "Vodafone Group");
@@ -107,9 +107,15 @@ describe("SEC new", () => {
     expect((screen.getByLabelText("Symbol") as HTMLInputElement).value).toBe("");
   });
 
+  it("explains when to use it and has no Find box", () => {
+    render(<Add />);
+    expect(screen.getByText(/US tickers are already in the directory/)).toBeTruthy();
+    expect(screen.queryByLabelText("Find")).toBeNull();
+  });
+
   it("validates before sending", async () => {
     const { calls } = mockFetch([]);
-    render(<New />);
+    render(<Add />);
     await userEvent.type(screen.getByLabelText("Symbol"), "VOD");
     await userEvent.type(screen.getByLabelText("Name"), "Vodafone{Enter}");
     expect((await screen.findByRole("alert")).textContent).toMatch(/Currency/);
@@ -118,7 +124,7 @@ describe("SEC new", () => {
 
   it("shows a duplicate as one line and keeps the input", async () => {
     mockFetch([["POST /api/securities", () => conflict("VOD already exists on XLON.")]]);
-    render(<New />);
+    render(<Add />);
     await userEvent.type(screen.getByLabelText("Symbol"), "VOD");
     await userEvent.type(screen.getByLabelText("Name"), "Vodafone");
     await userEvent.type(screen.getByLabelText("Currency"), "GBP{Enter}");
@@ -169,77 +175,6 @@ describe("SEC edit", () => {
     mockFetch([]);
     render(<Edit {...props()} />);
     expect(screen.getByText(/Edit needs a ticker/)).toBeTruthy();
-  });
-});
-
-
-const match = (o: Record<string, unknown>) => ({
-  symbol: "AAPL", name: "Apple Inc", exchange: "XNAS", currency: "USD", assetClass: "equity", country: "United States",
-  livePrices: true, existingSecurityId: null, ...o,
-});
-
-describe("SEC new search", () => {
-  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
-  afterEach(() => vi.useRealTimers());
-
-  const type = (text: string) => userEvent.type(screen.getByLabelText("Find"), text, { advanceTimers: vi.advanceTimersByTime });
-
-  it("waits for a pause, calls once, and fills the form from a picked result", async () => {
-    const results = [
-      match({}),
-      match({ symbol: "VOD", name: "Vodafone Group", exchange: "XLON", currency: "GBX", livePrices: false }),
-      match({ symbol: "MSFT", name: "Microsoft", existingSecurityId: "s2" }),
-    ];
-    const f = mockFetch([["GET /api/market/search?q=", results]]);
-    render(<New />);
-    await type("a");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(f.calls).toHaveLength(0); // under 2 characters
-    await type("pp");
-    await vi.advanceTimersByTimeAsync(400);
-    expect(f.calls).toHaveLength(0); // still inside the pause
-    await vi.advanceTimersByTimeAsync(200);
-    expect(f.calls.map((c) => c.path)).toEqual(["/api/market/search?q=app"]);
-    const rows = await within(await screen.findByRole("listbox", { name: "Search results" })).findAllByRole("option");
-    expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toContain("Apple Inc");
-    expect(rows[1]?.textContent).toContain("Typed prices");
-    expect(rows[2]?.textContent).toContain("In SEC");
-    // A row already in SEC is not selectable
-    await userEvent.click(rows[2]!, { advanceTimers: vi.advanceTimersByTime });
-    expect((screen.getByLabelText("Symbol") as HTMLInputElement).value).toBe("");
-    // Keyboard: down, enter picks the London one
-    await userEvent.keyboard("{ArrowDown}{Enter}", { advanceTimers: vi.advanceTimersByTime });
-    expect((screen.getByLabelText("Symbol") as HTMLInputElement).value).toBe("VOD");
-    expect((screen.getByLabelText("Exchange") as HTMLSelectElement).value).toBe("XLON");
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Vodafone Group");
-    expect((screen.getByLabelText("Currency") as HTMLInputElement).value).toBe("GBX");
-    expect(screen.queryByRole("listbox", { name: "Search results" })).toBeNull();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(f.calls).toHaveLength(1); // picking does not search again
-  });
-
-  it("adds an unknown MIC to the exchange list when picked by click", async () => {
-    mockFetch([["GET /api/market/search?q=", [match({ symbol: "SAP", name: "SAP SE", exchange: "XPAR", currency: "EUR" })]]]);
-    render(<New />);
-    await type("sap");
-    await vi.advanceTimersByTimeAsync(600);
-    await userEvent.click(await within(await screen.findByRole("listbox", { name: "Search results" })).findByRole("option"), { advanceTimers: vi.advanceTimersByTime });
-    expect((screen.getByLabelText("Exchange") as HTMLSelectElement).value).toBe("XPAR");
-    expect(screen.getByRole("option", { name: "XPAR" })).toBeTruthy();
-  });
-
-  it("shows the API error under Find and leaves manual entry working", async () => {
-    mockFetch([
-      ["GET /api/market/search?q=", () => ({ status: 503, body: { error: { code: "no_key", message: "Add TWELVE_DATA_API_KEY to .dev.vars to search." } } })],
-    ]);
-    render(<New />);
-    await type("vod");
-    await vi.advanceTimersByTimeAsync(600);
-    await screen.findByText("Add TWELVE_DATA_API_KEY to .dev.vars to search.");
-    await userEvent.type(screen.getByLabelText("Symbol"), "vod", { advanceTimers: vi.advanceTimersByTime });
-    expect((screen.getByLabelText("Symbol") as HTMLInputElement).value).toBe("VOD");
-    expect(screen.getByText("London prices are in pence: use GBX")).toBeTruthy();
   });
 });
 

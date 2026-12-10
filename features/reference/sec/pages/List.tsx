@@ -41,9 +41,9 @@ function Detail({ ticker }: { ticker: string }) {
   useWindowStatus({ source: "securities", rows: data?.length ?? null, updatedAt });
 
   if (loading && !data) return <LoadingRows rows={3} />;
-  if (error?.status === 404) return <EmptyState>No security {ticker}. Admins add it with SEC NEW.</EmptyState>;
+  if (error?.status === 404) return <EmptyState>No security {ticker}. Admins add it with SEC ADD.</EmptyState>;
   if (error) return <ErrorState message="Could not load this security." details={error.message} onRetry={reload} />;
-  if (!data || data.length === 0) return <EmptyState>No security {ticker}. Admins add it with SEC NEW.</EmptyState>;
+  if (!data || data.length === 0) return <EmptyState>No security {ticker}. Admins add it with SEC ADD.</EmptyState>;
   return (
     <div className="page">
       <h2 className="page__heading">{ticker}</h2>
@@ -72,7 +72,7 @@ function Browse() {
   if (loading && !data) body = <LoadingRows />;
   else if (error && !data) body = <ErrorState message="Could not load securities." details={error.message} onRetry={reload} />;
   else if (data && data.length === 0) {
-    body = <EmptyState>No securities yet. An admin adds one with SEC NEW.</EmptyState>;
+    body = <EmptyState>No securities yet. An admin adds one with SEC ADD.</EmptyState>;
   } else if (rows.length === 0) body = <EmptyState>No security matches "{query.trim()}".</EmptyState>;
   else {
     body = (
@@ -96,7 +96,7 @@ function Browse() {
         </label>
         {isAdmin && (
           <div>
-            <Button onClick={() => openSubpage("NEW")}>Add security</Button>
+            <Button onClick={() => openSubpage("ADD")}>Add security</Button>
           </div>
         )}
       </div>

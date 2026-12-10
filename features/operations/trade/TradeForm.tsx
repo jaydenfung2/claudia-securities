@@ -141,7 +141,7 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
           touchedSecurity.current = true;
           edited(setSecurity)(s);
         }}
-        hint="Not listed? An admin adds it with SEC NEW."
+        hint="Not listed? US tickers appear automatically. For other markets an admin adds it with SEC ADD."
         autoFocus={!security}
       />
       <NumberField label="Quantity" value={quantity} onChange={edited(setQuantity)} autoFocus={!!security} />

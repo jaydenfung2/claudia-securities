@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { searchSecurities, type SecurityHit } from "@shell/commandBar/tickerLookup";
+import { api, errorText, type DirectoryHit, type PromotedSecurity } from "@shared/api";
 import { todayUk } from "@shared/format";
 import "./ui.css";
 import "./forms.css";
@@ -219,12 +220,21 @@ export function FormMessage({
   );
 }
 
+/** One row in the picker: a securities row, or a directory ticker not yet in the book. */
+type PickerRow = { kind: "security"; hit: SecurityHit } | { kind: "directory"; hit: DirectoryHit };
+
+const rowKey = (r: PickerRow): string => (r.kind === "security" ? `s:${r.hit.securityId}` : `d:${r.hit.directoryId}`);
+
 export const pickerLabel = (s: SecurityHit): string => `${s.symbol} ${s.exchange} ${s.name}`;
 
 /**
  * Search-as-you-type security field. Debounced calls to /api/securities/search. Up and Down move
  * through results, Enter picks the highlighted one (and does not submit the form), Esc closes.
  * With nothing open, Enter goes on to submit the form.
+ *
+ * Searches /api/securities/search and /api/directory/search in parallel. Securities come first,
+ * then directory tickers that are not in the book yet (tagged "new"). Picking one of those
+ * promotes it to a securities row first. One search failing still shows the other's results.
  */
 export function SecurityPicker({
   label = "Security",
@@ -239,7 +249,9 @@ export function SecurityPicker({
   const auto = useId();
   const fid = id ?? auto;
   const [text, setText] = useState(value ? pickerLabel(value) : "");
-  const [hits, setHits] = useState<SecurityHit[]>([]);
+  const [hits, setHits] = useState<PickerRow[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -259,15 +271,48 @@ export function SecurityPicker({
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const pick = (hit: SecurityHit) => {
+  const choose = (hit: SecurityHit) => {
     lastValueId.current = hit.securityId;
     setText(pickerLabel(hit));
     setOpen(false);
     onChange(hit);
   };
 
+  const pick = (row: PickerRow) => {
+    if (busy) return;
+    if (row.kind === "security") {
+      choose(row.hit);
+      return;
+    }
+    const d = row.hit;
+    const mine = ++seq.current;
+    setOpen(false);
+    setPickError(null);
+    setBusy(d.symbol);
+    api.post<PromotedSecurity>(`/api/directory/${encodeURIComponent(d.directoryId)}/promote`).then(
+      (p) => {
+        if (mine !== seq.current) return;
+        setBusy(null);
+        choose({
+          securityId: p.securityId,
+          symbol: p.symbol,
+          exchange: p.exchange,
+          name: p.name,
+          assetClass: p.assetClass,
+          currency: p.currency,
+        });
+      },
+      (e: unknown) => {
+        if (mine !== seq.current) return;
+        setBusy(null);
+        setPickError(errorText(e));
+      },
+    );
+  };
+
   const type = (raw: string) => {
     setText(raw);
+    setPickError(null);
     if (value) {
       lastValueId.current = null;
       onChange(null);
@@ -281,21 +326,21 @@ export function SecurityPicker({
     }
     const mine = ++seq.current;
     timer.current = setTimeout(() => {
-      searchSecurities(q, 8).then(
-        (rows) => {
-          if (mine !== seq.current) return;
-          setFailed(false);
-          setHits(rows);
-          setActive(0);
-          setOpen(true);
-        },
-        () => {
-          if (mine !== seq.current) return;
-          setFailed(true);
-          setHits([]);
-          setOpen(true);
-        },
-      );
+      Promise.allSettled([
+        searchSecurities(q, 8),
+        api.get<DirectoryHit[]>(`/api/directory/search?q=${encodeURIComponent(q)}&limit=8`),
+      ]).then(([sec, dir]) => {
+        if (mine !== seq.current) return;
+        const rows: PickerRow[] = [];
+        if (sec.status === "fulfilled") rows.push(...sec.value.map((hit): PickerRow => ({ kind: "security", hit })));
+        if (dir.status === "fulfilled") {
+          rows.push(...dir.value.filter((d) => d.securityId === null).map((hit): PickerRow => ({ kind: "directory", hit })));
+        }
+        setFailed(sec.status === "rejected" && dir.status === "rejected");
+        setHits(rows);
+        setActive(0);
+        setOpen(true);
+      });
     }, debounceMs);
   };
 
@@ -347,25 +392,28 @@ export function SecurityPicker({
                 <span className="ui-picker__sub">{failed ? "Search failed. Keep typing to retry." : "No match."}</span>
               </li>
             ) : (
-              hits.map((h, i) => (
+              hits.map((r, i) => (
                 <li
-                  key={h.securityId}
+                  key={rowKey(r)}
                   className="ui-picker__item"
                   role="option"
                   aria-selected={i === active}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    pick(h);
+                    pick(r);
                   }}
                 >
-                  <strong>{h.symbol}</strong>
-                  <span>{h.exchange}</span>
-                  <span className="ui-picker__sub">{h.name}</span>
+                  <strong>{r.hit.symbol}</strong>
+                  <span>{r.hit.exchange}</span>
+                  <span className="ui-picker__sub">{r.hit.name}</span>
+                  {r.kind === "directory" ? <span className="ui-picker__tag">new</span> : null}
                 </li>
               ))
             )}
           </ul>
         )}
+        {busy ? <FormMessage>Adding {busy} to the book...</FormMessage> : null}
+        {pickError ? <FormMessage kind="error">{pickError}</FormMessage> : null}
       </div>
     </FormRow>
   );
