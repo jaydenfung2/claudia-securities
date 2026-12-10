@@ -1,3 +1,6 @@
+import { getAppInfo } from "../desktop/appInfo";
+import { useConnectivityStore } from "./connectivity";
+
 /** Error thrown for every failed API call. status 0 means the network failed. */
 export class ApiError extends Error {
   readonly status: number;
@@ -9,6 +12,8 @@ export class ApiError extends Error {
     this.code = code;
   }
 }
+
+const OFFLINE_MESSAGE = "You're offline. Changes are switched off until the connection is back.";
 
 function assertApiPath(path: string): void {
   // Relative /api/* only: the browser never calls outside services (doc 06).
@@ -23,20 +28,32 @@ function isErrorBody(v: unknown): v is { error: { code?: unknown; message?: unkn
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   assertApiPath(path);
+  const app = getAppInfo();
   const init: RequestInit = {
     method,
     credentials: "same-origin",
-    headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    headers: {
+      Accept: "application/json",
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(app ? { "X-App-Version": app.version, "X-App-Platform": app.platform } : {}),
+    },
   };
   if (body !== undefined) init.body = JSON.stringify(body);
+
+  // Read-only while offline. Nothing is queued.
+  if (method !== "GET" && !useConnectivityStore.getState().online) {
+    throw new ApiError(0, "offline", OFFLINE_MESSAGE);
+  }
 
   let res: Response;
   try {
     res = await fetch(path, init);
   } catch {
+    useConnectivityStore.getState().markOffline();
     throw new ApiError(0, "network", "Could not reach the server.");
   }
 
+  useConnectivityStore.getState().markOnline();
   const text = await res.text();
   let json: unknown;
   let parsed = false;

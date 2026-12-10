@@ -13,3 +13,7 @@
 .statusline__spacer {
   flex: 1;
 }
+
+.statusline__offline {
+  color: var(--color-text-muted);
+}

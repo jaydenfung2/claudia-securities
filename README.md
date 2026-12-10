@@ -18,6 +18,10 @@ Optional. Without a key the terminal runs on typed-in closes only. With one:
 
 The free plan prices US listings and FX only (8 credits a minute, 800 a day). London listings are stored in pence (currency `GBX`) and priced from closes typed in with `SEC <SYMBOL> PRICE`. See `docs/05-market-data-and-request-budget.md`.
 
+## Desktop app
+
+A Mac and Windows app (Tauri) that opens this terminal in its own window and updates itself. See `desktop/README.md` and `docs/10-desktop-app.md`.
+
 ## Checks
 
 `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
@@ -31,7 +35,8 @@ The free plan prices US listings and FX only (8 credits a minute, 800 a day). Lo
 | `features/<group>/<command>/` | One folder per feature (none yet). See `docs/06-feature-contract.md` |
 | `worker/` | Cloudflare Worker: Access login, roles, audit helpers, API routes |
 | `core/` | Core migrations and local seed data |
-| `scripts/` | Build helpers (migration gathering) |
+| `scripts/` | Build helpers (migration gathering, desktop app build, keys and local publish) |
+| `desktop/` | Tauri desktop app and its bundled connect page |
 
 ## Deploying
 

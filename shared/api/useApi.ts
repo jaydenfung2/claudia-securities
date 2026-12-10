@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./client";
+import { useConnectivityStore } from "./connectivity";
 
 export interface ApiResult<T> {
   data: T | null;
@@ -23,6 +24,8 @@ export function useApi<T>(path: string | null): ApiResult<T> {
     loading: path !== null,
   });
   const [tick, setTick] = useState(0);
+  // Refetch when the connection comes back. Old data stays on screen meanwhile.
+  const reconnects = useConnectivityStore((s) => s.reconnects);
   const lastPath = useRef<string | null>(null);
 
   useEffect(() => {
@@ -48,7 +51,7 @@ export function useApi<T>(path: string | null): ApiResult<T> {
     return () => {
       cancelled = true;
     };
-  }, [path, tick]);
+  }, [path, tick, reconnects]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   return { ...state, reload };

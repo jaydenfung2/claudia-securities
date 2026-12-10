@@ -79,7 +79,8 @@ export async function createKeys() {
 }
 
 export function makeEnv(db: D1Database, extra: Partial<Env> = {}): Env {
-  return { DB: db, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ...extra };
+  // Tests that need R2 pass their own DESKTOP_FILES.
+  return { DB: db, DESKTOP_FILES: {} as R2Bucket, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, ...extra };
 }
 
 export function seedUsers(raw: DatabaseSync) {
