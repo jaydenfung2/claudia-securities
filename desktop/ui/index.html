@@ -3,30 +3,52 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Claudia Securities</title>
+    <title>Settings</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <main>
-      <h1>Claudia Securities</h1>
-      <p id="status" class="status">Connecting...</p>
-      <p id="hint" class="hint" hidden>If this is your own computer, start the server with <code>npm run dev</code>.</p>
-      <div id="actions" class="row" hidden>
-        <button id="retry" type="button">Retry</button>
-      </div>
-      <form id="form" hidden>
+      <h1>Settings</h1>
+
+      <section>
+        <h2>Account</h2>
+        <p id="account" class="status">Checking...</p>
+        <div class="row">
+          <button id="signIn" type="button">Sign in</button>
+          <button id="signOut" type="button" class="secondary">Sign out</button>
+        </div>
+      </section>
+
+      <form id="serverForm">
+        <h2>Server</h2>
         <label for="serverUrl">Server address</label>
         <input id="serverUrl" name="serverUrl" type="text" autocomplete="off" spellcheck="false" placeholder="https://example.com" />
         <label for="channel">Update channel</label>
         <select id="channel" name="channel">
           <option value="stable">Stable</option>
-          <option value="beta">Beta</option>
+          <option value="beta">Beta (experimental server)</option>
         </select>
-        <p id="error" class="error" hidden></p>
+        <p id="serverError" class="error" hidden></p>
         <div class="row">
-          <button type="submit">Save and connect</button>
+          <button type="submit">Save</button>
         </div>
+        <p class="hint">Saving a different server address signs you out of the old one.</p>
       </form>
+
+      <form id="keyForm" autocomplete="off">
+        <h2>Market data</h2>
+        <p id="keyStatus" class="status">Checking...</p>
+        <label for="twelveDataKey">Twelve Data API key</label>
+        <input id="twelveDataKey" name="twelveDataKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" />
+        <p id="keyError" class="error" hidden></p>
+        <div class="row">
+          <button type="submit">Save key</button>
+          <button id="clearKey" type="button" class="secondary">Remove key</button>
+        </div>
+        <p class="hint">The key is kept in your computer's keychain and is sent only to Twelve Data.</p>
+      </form>
+
+      <p id="version" class="hint"></p>
     </main>
     <script src="app.js"></script>
   </body>
