@@ -40,7 +40,7 @@ Every pull request needs one approving review from an owner of what it changes, 
 
 ## Preview links
 
-- Cloudflare Workers Builds builds every pull request and posts a preview URL on it.
+- The `experimental` branch deploys to the experimental Worker (`pm-terminal-preview`) through `.github/workflows/deploy.yml`. Changes go there first when we want to try them before main.
 - Previews sit behind the same Cloudflare Access login as production.
 - Previews use the `pm-preview` database, refreshed nightly from a copy of production, so reviewers see real-looking data but nothing they do touches live trades.
 - Migrations in a pull request are applied to `pm-preview` by a workflow, so the preview runs the new tables.
@@ -56,8 +56,8 @@ Every pull request needs one approving review from an owner of what it changes, 
 
 1. A pull request is approved and CI is green.
 2. It is squash merged to `main`.
-3. Cloudflare Workers Builds builds and deploys `main` to production in a few minutes (or `npm run deploy` by hand).
-4. A GitHub Actions workflow applies new migrations to `pm-prod` with Wrangler, using the Cloudflare API token in GitHub secrets. It runs before the new code serves traffic, or the code must cope with the old schema for a minute.
+3. `.github/workflows/deploy.yml` tests, applies new migrations to `pm-prod`, then builds and deploys `main` to production, in a few minutes. It uses the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` GitHub secrets and is skipped until they exist. It also refuses to deploy while `wrangler.jsonc` still holds placeholder ids (`npm run deploy:check`).
+4. Migrations run before the new code serves traffic. We use GitHub Actions instead of Cloudflare Workers Builds because the repo uses SHA-256 git objects, which most Git integrations cannot fetch.
 5. Because migrations only add, the old code keeps working against the new schema.
 
 ## Rolling back
@@ -83,5 +83,6 @@ Every pull request needs one approving review from an owner of what it changes, 
 
 ## When we first deploy to Cloudflare (note, 10 Dec 2026)
 
+- Add the first admin with `npm run db:seed:prod` (and `npm run db:seed:preview`).
 - Load the US ticker directory into the hosted database with `npm run directory:import -- --remote` after applying migrations. Rerun about weekly.
 - Decide whether to automate the refresh with a Cron Trigger. The free plan's CPU limit per run (about 10 ms) may be too small for roughly 12,000 rows, so it would need chunking and writing only changed rows. Untested.

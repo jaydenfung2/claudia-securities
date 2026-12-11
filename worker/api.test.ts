@@ -109,6 +109,21 @@ describe("dev bypass", () => {
   });
 });
 
+describe("Access not configured", () => {
+  it("503 while wrangler.jsonc still holds placeholders, even with no token", async () => {
+    const app = createApp({ jwks: keys.jwks });
+    for (const env of [
+      { ACCESS_AUD: "REPLACE_ACCESS_APPLICATION_AUD_TAG" },
+      { ACCESS_TEAM_DOMAIN: "REPLACE_TEAM.cloudflareaccess.com" },
+      { ACCESS_AUD: "" },
+    ]) {
+      const res = await call(app, "/api/me", { env });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual(errorBody("unavailable", "Login is not configured yet."));
+    }
+  });
+});
+
 describe("user lookup", () => {
   it("403 when email is not in users", async () => {
     const app = createApp({ jwks: keys.jwks });

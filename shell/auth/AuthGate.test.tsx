@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AuthGate } from "./AuthGate";
+import { useSessionStore } from "@shared/api";
 import { useAuthStore } from "./authStore";
 
 function respond(status: number, body: unknown) {
@@ -9,7 +10,10 @@ function respond(status: number, body: unknown) {
 
 const user = { userId: "u1", email: "a@b.c", username: "ab", initials: "AB", role: "trade" };
 
-beforeEach(() => useAuthStore.setState({ phase: "loading", user: null, devFallback: false }));
+beforeEach(() => {
+  useAuthStore.setState({ phase: "loading", user: null, devFallback: false });
+  useSessionStore.getState().reset();
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -68,5 +72,30 @@ describe("AuthGate", () => {
     render(<AuthGate><div>terminal</div></AuthGate>);
     await screen.findByText("Not signed in. Reload to sign in.");
     expect(useAuthStore.getState().devFallback).toBe(false);
+  });
+
+  it("gives the not-signed-in screen a Sign in button that reloads", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    respond(401, { error: { code: "unauthenticated", message: "no" } });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("blocks the terminal with a Sign in dialog when the session ends", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    respond(200, { user });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    await screen.findByText("terminal");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    act(() => useSessionStore.getState().markSignedOut());
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("Your session has ended. Sign in again.");
+    const btn = screen.getByRole("button", { name: "Sign in" });
+    expect(document.activeElement).toBe(btn);
+    fireEvent.click(btn);
+    expect(reload).toHaveBeenCalled();
   });
 });

@@ -8,7 +8,9 @@ import { runLayoutCommand } from "@shell/windows/layoutCommands";
 import { useWindowsStore, type OpenMode } from "@shell/windows/windowsStore";
 import { THEME_NAMES } from "./suggest";
 
-export const LOGOUT_URL = "/cdn-cgi/access/logout";
+import { LOGOUT_URL } from "@shell/auth/logout";
+
+export { LOGOUT_URL };
 
 export interface ExecuteDeps {
   registry: Registry;
