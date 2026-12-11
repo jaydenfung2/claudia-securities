@@ -2,6 +2,9 @@ import type { ParseResult } from "@shell/commands/parse";
 import type { Registry } from "@shell/commands/registry";
 import { useThemeStore } from "@shared/theme";
 import { useFeedbackStore } from "@shell/feedbackStore";
+import type { LayoutApi } from "@shell/windows/layoutApi";
+import type { DockController } from "@shell/windows/layout";
+import { runLayoutCommand } from "@shell/windows/layoutCommands";
 import { useWindowsStore, type OpenMode } from "@shell/windows/windowsStore";
 import { THEME_NAMES } from "./suggest";
 
@@ -13,6 +16,10 @@ export interface ExecuteDeps {
   navigate?: (url: string) => void;
   /** Where new windows go (Enter split, Shift+Enter replace, Alt+Enter tab). Defaults to split. */
   mode?: OpenMode;
+  /** Layout server calls. Defaults to the real API. Injected by tests. */
+  layoutApi?: LayoutApi;
+  /** The dock. Defaults to the live one. Injected by tests. */
+  controller?: DockController | null;
 }
 
 /** Carry out a parsed command. Everything the user sees goes through the stores. */
@@ -61,7 +68,7 @@ export function execute(result: ParseResult, deps: ExecuteDeps): void {
       windows.openWindow({ content: { kind: "help", command: result.command }, mode });
       return;
     case "shell":
-      runShell(result.command, result.args, navigate);
+      runShell(result.command, result.args, navigate, deps);
       return;
   }
 }
@@ -70,7 +77,7 @@ function notices(list: string[]): void {
   if (list.length > 0) useFeedbackStore.getState().notice(list.join(". "));
 }
 
-function runShell(command: string, args: string[], navigate: (url: string) => void): void {
+function runShell(command: string, args: string[], navigate: (url: string) => void, deps: ExecuteDeps): void {
   const feedback = useFeedbackStore.getState();
   switch (command) {
     case "LOGOUT":
@@ -91,6 +98,15 @@ function runShell(command: string, args: string[], navigate: (url: string) => vo
       feedback.notice(`Theme ${name}`);
       return;
     }
+    case "LAYOUT":
+      // Fire and forget: the result appears on the feedback line.
+      void runLayoutCommand(args, {
+        registry: deps.registry,
+        api: deps.layoutApi,
+        controller: deps.controller,
+        mode: deps.mode,
+      });
+      return;
     default:
       feedback.notice("Not available yet");
   }

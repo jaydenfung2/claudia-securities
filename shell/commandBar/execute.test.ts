@@ -34,7 +34,7 @@ describe("execute shell commands", () => {
     expect(useThemeStore.getState().name).toBe("light");
   });
 
-  it.each(["GO", "MENU", "LAYOUT"])("%s is not available yet", (command) => {
+  it.each(["GO", "MENU"])("%s is not available yet", (command) => {
     execute({ kind: "shell", command, args: [] }, { registry });
     expect(useFeedbackStore.getState().message).toBe("Not available yet");
   });

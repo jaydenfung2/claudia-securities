@@ -1,5 +1,5 @@
 import type { FeatureManifest } from "@shared/feature/defineFeature";
-import { isReserved } from "./reserved";
+import { isReservedForFeature } from "./reserved";
 
 export interface RegistryEntry {
   /** Path of the manifest file when known, used to check the group matches the folder. */
@@ -39,7 +39,7 @@ export function buildRegistry(entries: RegistryEntry[]): BuildResult {
       if (!WORD_RE.test(word)) {
         errors.push(`${label}: ${kind} "${word}" must be 2 to 6 upper-case letters.`);
       }
-      if (isReserved(word)) {
+      if (isReservedForFeature(word)) {
         errors.push(`${label}: ${kind} "${word}" is a reserved shell word.`);
       }
       const owner = words.get(word);

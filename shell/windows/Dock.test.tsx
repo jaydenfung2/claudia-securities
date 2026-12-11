@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { fixtureRegistry } from "@shell/commands/fixtures";
 import { RegistryContext } from "@shell/registryContext";
-import { Dock, LAYOUT_STORAGE_KEY } from "./Dock";
+import { Dock } from "./Dock";
+import { LAYOUT_STORAGE_KEY } from "./layoutSync";
 import { getDockController, isLayoutRecord, onLayoutChange } from "./layout";
 import { useWindowsStore } from "./windowsStore";
 
@@ -189,8 +190,9 @@ describe("Dock", () => {
       act(() => {
         vi.advanceTimersByTime(1);
       });
-      const saved: unknown = JSON.parse(window.localStorage.getItem(LAYOUT_STORAGE_KEY) ?? "null");
-      expect(isLayoutRecord(saved)).toBe(true);
+      const saved = JSON.parse(window.localStorage.getItem(LAYOUT_STORAGE_KEY) ?? "null") as { savedAt: number; record: unknown };
+      expect(typeof saved.savedAt).toBe("number");
+      expect(isLayoutRecord(saved.record)).toBe(true);
     });
 
     it("restores a saved layout on mount, before anything else opens", () => {

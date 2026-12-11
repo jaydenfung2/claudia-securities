@@ -11,15 +11,13 @@ import "dockview/dist/styles/dockview.css";
 import { EmptyState } from "@shared/ui";
 import { useRegistry } from "@shell/registryContext";
 import { WindowFrame, WindowTab } from "./WindowFrame";
-import { isLayoutRecord, onLayoutChange, setDockController, type DockController, type LayoutRecord } from "./layout";
+import { isLayoutRecord, setDockController, type DockController } from "./layout";
+import { restoreLocal, startLayoutSync } from "./layoutSync";
 import { emitLayoutChange } from "./layoutEvents";
 import { dropPosition, findNeighbour, MIN_HEIGHT, MIN_WIDTH, splitDirection, type Direction, type Rect } from "./placement";
 import { takePlacement, useWindowsStore } from "./windowsStore";
 import "./dock.css";
 
-/** localStorage key of the autosaved current layout. */
-export const LAYOUT_STORAGE_KEY = "pm.layout.current";
-const AUTOSAVE_MS = 1000;
 const FLOAT_SIZE = { width: 520, height: 340 };
 const FLOAT_OFFSET = 48;
 
@@ -38,40 +36,6 @@ function groupRects(api: DockviewApi): Rect[] {
     const r = g.element.getBoundingClientRect();
     return { id: g.id, left: r.left, top: r.top, width: r.width, height: r.height };
   });
-}
-
-function readSaved(): LayoutRecord | null {
-  let raw: string | null;
-  try {
-    raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-  if (raw === null) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (isLayoutRecord(parsed)) return parsed;
-  } catch {
-    // fall through to removal
-  }
-  removeSaved();
-  return null;
-}
-
-function removeSaved(): void {
-  try {
-    window.localStorage.removeItem(LAYOUT_STORAGE_KEY);
-  } catch {
-    // storage unavailable: nothing to remove
-  }
-}
-
-function writeSaved(controller: DockController): void {
-  try {
-    window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(controller.capture()));
-  } catch {
-    // storage full, blocked or capture failed: autosave is best effort
-  }
 }
 
 /**
@@ -260,14 +224,7 @@ export function Dock() {
     setDockController(controller);
 
     // Restore the autosaved layout first, so a deep link opens into it (urlSync runs after).
-    const saved = readSaved();
-    if (saved) {
-      try {
-        controller.apply(saved);
-      } catch {
-        removeSaved();
-      }
-    }
+    restoreLocal(controller);
 
     const subs = [
       api.onDidRemovePanel((p) => {
@@ -287,16 +244,11 @@ export function Dock() {
     sync();
     const unsubscribe = useWindowsStore.subscribe(sync);
 
-    // Autosave, debounced.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const offChange = onLayoutChange(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => writeSaved(controller), AUTOSAVE_MS);
-    });
+    // Autosave to the browser and the server, and pick up a newer server copy.
+    const stopSync = startLayoutSync(controller);
 
     return () => {
-      clearTimeout(timer);
-      offChange();
+      stopSync();
       unsubscribe();
       for (const s of subs) s.dispose();
       setDockController(null);

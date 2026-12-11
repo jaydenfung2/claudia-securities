@@ -1,7 +1,8 @@
 import type { FeatureGroup, FeatureManifest } from "@shared/feature/defineFeature";
 import { EmptyState } from "@shared/ui";
 import { SHELL_COMMAND_HELP } from "@shell/commandBar/suggest";
-import { isReserved, RESERVED_WORDS } from "@shell/commands/reserved";
+import { HELP_KEYS_TOPIC, isReserved, RESERVED_WORDS } from "@shell/commands/reserved";
+import { detectPlatform, keyNames, type KeyNames } from "@shell/platform";
 import { useRegistry } from "@shell/registryContext";
 import "./pages.css";
 
@@ -11,16 +12,53 @@ const GROUPS: { key: FeatureGroup; title: string }[] = [
   { key: "reference", title: "Reference" },
 ];
 
-const KEYS: [string, string][] = [
-  ["Any letter", "Focuses the command bar"],
-  ["Enter", "Runs the command"],
-  ["Tab", "Accepts the suggestion"],
-  ["Up, Down", "Command history when the bar is empty"],
-  ["Esc", "Clears the bar, or closes the focused window"],
-  ["Ctrl+1 to 9", "Focuses window 1 to 9"],
-  ["Ctrl+Left, Ctrl+Right", "Previous and next sub-page tab"],
-  ["F1", "Help for the focused window"],
-];
+/** Key rows for the platform. Alt and Ctrl are named as the computer names them. */
+export function keyRows({ alt, ctrl }: KeyNames): [string, string][] {
+  return [
+    ["Any letter", "Focuses the command bar"],
+    ["Enter", "Runs the command in a new window"],
+    ["Shift+Enter", "Runs the command in the focused window, replacing it"],
+    [`${alt}+Enter`, "Runs the command as a new tab in the focused window"],
+    ["Tab", "Accepts the suggestion"],
+    ["Up, Down", "Command history when the bar is empty"],
+    ["Esc", "Clears the bar, or closes the focused window"],
+    [`${ctrl}+1 to 9`, "Focuses window 1 to 9"],
+    [`${ctrl}+Left, ${ctrl}+Right`, "Previous and next sub-page tab"],
+    ["F1", "Help for the focused window"],
+    [`${alt}+Arrow`, "Focuses the window to the left, right, above or below"],
+    [`${alt}+Shift+Arrow`, "Moves the focused window to that side"],
+    [`${alt}+= and ${alt}+−`, "Grows or shrinks the focused window"],
+    [`${alt}+M`, "Maximises or restores the focused window"],
+    [`${alt}+F`, "Floats the focused window, or docks it again"],
+    [`${alt}+[ and ${alt}+]`, "Previous and next tab in the focused group"],
+    ["Drag a title bar", "Moves the window, or stacks it as a tab"],
+    ["Double-click a title bar", "Maximises or restores the window"],
+    ["Drag a divider", "Resizes the windows either side of it"],
+  ];
+}
+
+function KeysSection() {
+  const platform = detectPlatform();
+  const rows = keyRows(keyNames(platform));
+  return (
+    <section data-testid="help-keys">
+      <h3 className="page__subheading">Keys</h3>
+      <dl className="page__list">
+        {rows.map(([k, v]) => (
+          <div key={k} className="page__item">
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="muted">
+        On a Mac, use Control, not Command, for the Ctrl keys. Option is the Mac&apos;s Alt key. Control with Left or
+        Right also switches desktops on a Mac unless turned off in System Settings, Keyboard, Keyboard Shortcuts,
+        Mission Control.
+      </p>
+    </section>
+  );
+}
 
 const TICKER_TEXT = {
   none: "Takes no ticker.",
@@ -75,22 +113,19 @@ function HelpAll() {
           ))}
         </dl>
       </section>
-      <section>
-        <h3 className="page__subheading">Keys</h3>
-        <dl className="page__list">
-          {KEYS.map(([k, v]) => (
-            <div key={k} className="page__item">
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+      <KeysSection />
     </div>
   );
 }
 
 function HelpOne({ command }: { command: string }) {
+  if (command.toUpperCase() === HELP_KEYS_TOPIC) {
+    return (
+      <div className="page">
+        <KeysSection />
+      </div>
+    );
+  }
   const registry = useRegistry();
   const manifest = registry.resolve(command);
   if (manifest) return <ManifestHelp manifest={manifest} />;

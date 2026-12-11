@@ -76,6 +76,8 @@ function isContent(x: unknown): x is WindowContent {
       return isStringOrNull(x.command);
     case "search":
       return typeof x.text === "string";
+    case "layouts":
+      return true;
     default:
       return false;
   }

@@ -26,6 +26,7 @@ describe("buildRegistry", () => {
   });
   it("reports reserved words", () => {
     expect(build({ command: "HELP" }).errors.join()).toMatch(/reserved/);
+    expect(build({ command: "KEYS" }).errors.join()).toMatch(/reserved/);
     expect(build({ command: "ABC", aliases: ["GO"] }).errors.join()).toMatch(/"GO".*reserved/);
   });
   it.each(["A", "ABCDEFG", "abc", "AB1", "AB-C", ""])("rejects bad command %j", (command) => {

@@ -5,6 +5,7 @@ import { formatClock } from "@shell/clock";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
 import { HelpPage } from "@shell/pages/HelpPage";
+import { LayoutsPage } from "@shell/pages/LayoutsPage";
 import { MenuPage } from "@shell/pages/MenuPage";
 import { SearchPage } from "@shell/pages/SearchPage";
 import { getDockController } from "./layout";
@@ -32,6 +33,8 @@ function titleParts(w: WindowState): { main: string[]; detail: string[] } {
       return { main: ["HELP", c.command ?? ""].filter(Boolean), detail: [] };
     case "search":
       return { main: ["SEARCH", c.text], detail: [] };
+    case "layouts":
+      return { main: ["LAYOUT"], detail: [] };
   }
 }
 
@@ -146,6 +149,9 @@ function FrameInner({ win }: { win: WindowState }) {
       break;
     case "search":
       body = <SearchPage text={c.text} />;
+      break;
+    case "layouts":
+      body = <LayoutsPage />;
       break;
   }
 

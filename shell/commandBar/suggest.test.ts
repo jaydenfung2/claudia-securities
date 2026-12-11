@@ -69,3 +69,17 @@ describe("mergeSuggestions", () => {
     expect(mergeSuggestions(sg("A"), sg("1", "2", "3"), false, 2)).toHaveLength(2);
   });
 });
+
+describe("LAYOUT and HELP KEYS suggestions", () => {
+  const empty = buildRegistry([]).registry;
+  const labelsOf = (input: string) => suggest(input, empty).map((s) => s.label);
+  it("suggests SAVE, DELETE, RESET and the presets after LAYOUT", () => {
+    expect(labelsOf("layout ")).toEqual(expect.arrayContaining(["SAVE", "DELETE", "RESET", "BOOK", "REF"]));
+    expect(labelsOf("layout s")).toEqual(["SAVE"]);
+    expect(labelsOf("layout b")).toEqual(["BOOK"]);
+    expect(suggest("layout r", empty).map((s) => s.insert)).toEqual(["layout RESET", "layout REF"]);
+  });
+  it("offers KEYS after HELP", () => {
+    expect(labelsOf("help k")).toEqual(["KEYS"]);
+  });
+});

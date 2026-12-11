@@ -7,7 +7,8 @@ export type WindowContent =
   | { kind: "open"; command: string; subpage: string; options: Record<string, string> }
   | { kind: "menu"; command: string }
   | { kind: "help"; command: string | null }
-  | { kind: "search"; text: string };
+  | { kind: "search"; text: string }
+  | { kind: "layouts" };
 
 export interface WindowState {
   id: string;

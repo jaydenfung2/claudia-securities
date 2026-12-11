@@ -176,3 +176,48 @@ describe("feature page permissions", () => {
     expect(await screen.findByText("secret page")).toBeTruthy();
   });
 });
+
+describe("HELP keys", () => {
+  afterEach(() => {
+    delete window.__CLAUDIA_APP__;
+  });
+  const setPlatform = (platform: "macos" | "windows") => {
+    window.__CLAUDIA_APP__ = { version: "1.0.0", platform };
+  };
+
+  it("names Option and Control on a Mac", () => {
+    setPlatform("macos");
+    render(wrap(emptyRegistry(), <HelpPage command={null} />));
+    expect(screen.getByText("Option (⌥)+Enter")).toBeTruthy();
+    expect(screen.getByText("Option (⌥)+Shift+Arrow")).toBeTruthy();
+    expect(screen.getByText("Option (⌥)+M")).toBeTruthy();
+    expect(screen.getByText("Control (⌃)+1 to 9")).toBeTruthy();
+    expect(screen.queryByText("Alt+M")).toBeNull();
+    expect(screen.getByText(/On a Mac, use Control, not Command, for the Ctrl keys\./)).toBeTruthy();
+  });
+
+  it("names Alt and Ctrl on Windows", () => {
+    setPlatform("windows");
+    render(wrap(emptyRegistry(), <HelpPage command={null} />));
+    expect(screen.getByText("Alt+Enter")).toBeTruthy();
+    expect(screen.getByText("Alt+M")).toBeTruthy();
+    expect(screen.getByText("Alt+[ and Alt+]")).toBeTruthy();
+    expect(screen.getByText("Ctrl+1 to 9")).toBeTruthy();
+    expect(screen.queryByText(/Option \(/)).toBeNull();
+  });
+
+  it("lists the mouse actions", () => {
+    render(wrap(emptyRegistry(), <HelpPage command={null} />));
+    expect(screen.getByText("Drag a title bar")).toBeTruthy();
+    expect(screen.getByText("Double-click a title bar")).toBeTruthy();
+    expect(screen.getByText("Drag a divider")).toBeTruthy();
+  });
+
+  it("HELP KEYS shows only the Keys section", () => {
+    render(wrap(fixtureRegistry(), <HelpPage command="KEYS" />));
+    expect(screen.getByRole("heading", { name: "Keys" })).toBeTruthy();
+    expect(screen.getByTestId("help-keys")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Commands" })).toBeNull();
+    expect(screen.queryByText("HEDGE")).toBeNull();
+  });
+});
