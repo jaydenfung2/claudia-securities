@@ -1,12 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { requireRole } from "../../worker/auth/middleware";
+import { clearUserCache, requireRole } from "../../worker/auth/middleware";
 import { versionedUpdate, writeWithAudit } from "../../worker/db/audit";
 import { ApiError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
 import { isUniqueViolation, newId, parseBody } from "./http";
 
-interface UserRow {
+export interface UserRow {
   user_id: string;
   email: string;
   username: string;
@@ -17,7 +17,7 @@ interface UserRow {
   version: number;
 }
 
-const COLUMNS = "user_id, email, username, initials, role, active, created_at, version";
+export const USER_COLUMNS = "user_id, email, username, initials, role, active, created_at, version";
 
 /** A person who can sign in, as returned by the users routes. */
 export interface UserDetail {
@@ -31,7 +31,7 @@ export interface UserDetail {
   version: number;
 }
 
-const detail = (r: UserRow): UserDetail => ({
+export const detail = (r: UserRow): UserDetail => ({
   userId: r.user_id,
   email: r.email,
   username: r.username,
@@ -84,7 +84,7 @@ usersApp.use("*", requireRole("admin"));
 // GET /api/users -> { users }, active first then username.
 usersApp.get("/", async (c) => {
   const { results } = await c.env.DB
-    .prepare(`SELECT ${COLUMNS} FROM users ORDER BY active DESC, username COLLATE NOCASE`)
+    .prepare(`SELECT ${USER_COLUMNS} FROM users ORDER BY active DESC, username COLLATE NOCASE`)
     .all<UserRow>();
   return c.json({ users: results.map(detail) });
 });
@@ -128,7 +128,8 @@ usersApp.post("/", async (c) => {
     if (isUniqueViolation(e)) throw (await clash()) ?? new ApiError("conflict", "That person already exists.");
     throw e;
   }
-  const created = await db.prepare(`SELECT ${COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
+  clearUserCache(body.email);
+  const created = await db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
   if (!created) throw new ApiError("internal", "Could not read the new user.");
   return c.json({ user: detail(created) }, 201);
 });
@@ -138,7 +139,7 @@ usersApp.patch("/:id", async (c) => {
   const id = c.req.param("id");
   const body = await parseBody(c.req.raw, patchSchema);
   const db = c.env.DB;
-  const before = await db.prepare(`SELECT ${COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
+  const before = await db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
   if (!before) throw new ApiError("not_found", "No such user.");
 
   const roleChanges = body.role !== undefined && body.role !== before.role;
@@ -188,6 +189,7 @@ usersApp.patch("/:id", async (c) => {
     if (isUniqueViolation(e)) throw new ApiError("conflict", "That username is already taken.");
     throw e;
   }
-  const row = await db.prepare(`SELECT ${COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
+  clearUserCache(before.email);
+  const row = await db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
   return c.json({ user: row ? detail(row) : after });
 });

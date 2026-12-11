@@ -3,6 +3,8 @@
   "name": "pm-terminal",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
+  // Run the Worker near D1 (Western Europe) to cut the per-query round trip. Env sections do not inherit this.
+  "placement": { "mode": "smart" },
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
@@ -29,6 +31,7 @@
   "env": {
     "preview": {
       "name": "pm-terminal-preview",
+      "placement": { "mode": "smart" },
       "d1_databases": [
         {
           "binding": "DB",

@@ -20,6 +20,17 @@ interface ReleaseRow {
  */
 export const desktop = new Hono<AppEnv>();
 
+// Sign-in landing page. NOT under the Access bypass paths (/desktop/update/*, /desktop/files/*),
+// so Cloudflare Access makes the visitor sign in before this runs. The desktop app opens it in a
+// sign-in window and reads the Access cookie once the page has loaded. It carries no data.
+desktop.get("/signed-in", (c) =>
+  c.html(
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Signed in</title></head><body><p>Signed in. You can close this window.</p></body></html>',
+    200,
+    { "Cache-Control": "no-store" },
+  ),
+);
+
 desktop.get("/update/:target/:arch/:currentVersion", async (c) => {
   const { target, arch, currentVersion } = c.req.param();
   if (!TARGETS.includes(target)) throw new ApiError("bad_request", "Unknown target.");
