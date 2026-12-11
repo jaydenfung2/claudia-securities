@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createFakeD1 } from "../../worker/testing";
 // @ts-expect-error plain .mjs with JSDoc, no declaration file
-import { buildSql, mergeParsed, parseSymbolFile } from "../../scripts/directory/lib.mjs";
+import { buildSql, mergeParsed, parseSecTickers, parseSymbolFile } from "../../scripts/directory/lib.mjs";
 
 const NASDAQ = [
   "Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares",
@@ -105,5 +105,53 @@ describe("buildSql", () => {
     // BBB comes back on a later run
     raw.exec(buildSql([row("BBB", "Bbb")], "2026-12-15T00:00:00.000Z"));
     expect(raw.prepare("SELECT active FROM security_directory WHERE directory_id = 'XNAS:BBB'").get()).toEqual({ active: 1 });
+  });
+});
+
+describe("parseSecTickers", () => {
+  const json = {
+    fields: ["cik", "name", "ticker", "exchange"],
+    data: [
+      [320193, "Apple Inc.", "AAPL", "Nasdaq"],
+      [1067983, "BERKSHIRE HATHAWAY INC", "BRK-B", "NYSE"],
+      [1067983, "BERKSHIRE HATHAWAY INC", "BRK-A", "NYSE"],
+      ["bad", "Bad", "BAD", "NYSE"],
+      [5, "No ticker", "", "NYSE"],
+    ],
+  };
+
+  it("pads the cik to 10 digits and keys by the normalised ticker", () => {
+    const m: Map<string, string> = parseSecTickers(json);
+    expect(m.get("AAPL")).toBe("0000320193");
+    expect(m.get("BRKB")).toBe("0001067983");
+    expect(m.has("BAD")).toBe(false);
+    expect(m.size).toBe(3);
+  });
+
+  it("throws on a document of the wrong shape", () => {
+    expect(() => parseSecTickers({})).toThrow();
+    expect(() => parseSecTickers({ fields: ["x"], data: [] })).toThrow();
+  });
+});
+
+describe("buildSql with ciks", () => {
+  it("writes the cik on insert and update, matching BRK.B to SEC's BRK-B, and NULL when unlisted", () => {
+    const { raw } = createFakeD1();
+    const row = (ex: string, sym: string) => ({ directoryId: `${ex}:${sym}`, symbol: sym, exchange: ex, name: sym, assetClass: "equity" });
+    const rows = [row("XNYS", "BRK.B"), row("XNAS", "AAPL"), row("ARCX", "SPY")];
+    const ciks = parseSecTickers({ fields: ["cik", "name", "ticker", "exchange"], data: [[1067983, "B", "BRK-B", "NYSE"], [320193, "A", "AAPL", "Nasdaq"]] });
+    raw.exec(buildSql(rows, "2026-12-01T00:00:00.000Z", ciks));
+    const read = () => raw.prepare("SELECT symbol, cik FROM security_directory ORDER BY symbol").all();
+    expect(read()).toEqual([
+      { symbol: "AAPL", cik: "0000320193" },
+      { symbol: "BRK.B", cik: "0001067983" },
+      { symbol: "SPY", cik: null },
+    ]);
+    // Without a map, existing ciks are kept.
+    raw.exec(buildSql(rows, "2026-12-02T00:00:00.000Z"));
+    expect(read()[0]).toEqual({ symbol: "AAPL", cik: "0000320193" });
+    // With a map that no longer lists AAPL, the cik is cleared.
+    raw.exec(buildSql(rows, "2026-12-03T00:00:00.000Z", new Map()));
+    expect(read()[0]).toEqual({ symbol: "AAPL", cik: null });
   });
 });
