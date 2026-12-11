@@ -21,7 +21,7 @@ rows are parsed, and prints a summary before touching the database.
 
 The import also stores each US ticker's SEC CIK (10 digits) in `security_directory.cik`, taken from
 `https://www.sec.gov/files/company_tickers_exchange.json`. SEC asks automated clients to identify
-themselves, so give a contact address with `SEC_CONTACT_EMAIL=you@example.com` or `--sec-email <addr>`
+themselves, so give a contact address with `SEC_CONTACT_EMAIL=you@example.com` or `--sec-email <addr>` (by default it uses `DEV_USER_EMAIL` from `.dev.vars` when set)
 (sent as `User-Agent: Claudia Securities directory import <addr>`). Without an address, or if the
 download fails, the import warns and carries on without CIKs (existing CIKs are left untouched).
 `--sec-file <path>` reads a saved copy of the JSON instead of downloading.

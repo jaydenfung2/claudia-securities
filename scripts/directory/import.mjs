@@ -17,7 +17,16 @@ let remote = false;
 let nasdaqFile = null;
 let otherFile = null;
 let secFile = null;
-let secEmail = process.env["SEC_CONTACT_EMAIL"]?.trim() || null;
+// The SEC asks for a contact email. Default to the local dev user's email in .dev.vars.
+function devEmail() {
+  try {
+    const m = /^DEV_USER_EMAIL\s*=\s*"?([^"\s]+)"?/m.exec(readFileSync(".dev.vars", "utf8"));
+    return m?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+let secEmail = process.env["SEC_CONTACT_EMAIL"]?.trim() || devEmail();
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--remote") remote = true;
@@ -41,7 +50,7 @@ async function loadCiks() {
   try {
     if (secFile !== null) return parseSecTickers(JSON.parse(readFileSync(secFile, "utf8")));
     if (!secEmail) {
-      console.warn("Warning: no SEC_CONTACT_EMAIL or --sec-email given; importing without CIKs.");
+      console.warn("Warning: no SEC_CONTACT_EMAIL, --sec-email or DEV_USER_EMAIL in .dev.vars; importing without CIKs.");
       return null;
     }
     const res = await fetch(SEC_TICKERS_URL, {
