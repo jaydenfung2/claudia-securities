@@ -18,6 +18,7 @@
     "db:seed:prod": "wrangler d1 execute DB --remote --file core/seed/local-seed.sql",
     "db:seed:preview": "wrangler d1 execute DB --env preview --remote --file core/seed/local-seed.sql",
     "deploy:check": "node scripts/check-deploy-config.mjs",
+    "deploy:experimental": "CLOUDFLARE_ENV=preview npm run build && env -u CLOUDFLARE_ENV wrangler deploy --config dist/pm_terminal/wrangler.json",
     "directory:import": "node scripts/directory/import.mjs",
     "db:seed:demo": "wrangler d1 execute DB --local --file core/seed/demo-seed.sql",
     "app:dev": "cd desktop && tauri dev",
