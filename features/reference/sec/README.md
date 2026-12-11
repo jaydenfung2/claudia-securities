@@ -14,7 +14,7 @@
 
 ## What it is for
 
-Finds any ticker and gives it a page. SEC <ticker> opens DES, with GP for the price graph and PRICE for daily closes. Any US ticker in the directory can be looked at without becoming a security. Admins add anything else (for example London stocks) by hand. Traders type in closes for London stocks on PRICE.
+Finds any ticker and gives it a page. SEC <ticker> opens DES, with GP for the price graph PRICE for daily closes, FA for US company financials and FIL for SEC filings. Any US ticker in the directory can be looked at without becoming a security. Admins add anything else (for example London stocks) by hand. Traders type in closes for London stocks on PRICE.
 
 ## Command line
 
@@ -26,9 +26,11 @@ Finds any ticker and gives it a page. SEC <ticker> opens DES, with GP for the pr
 | Sub-page | Shows |
 |---|---|
 | (default) | Search. Click a row to make it the active ticker and open DES |
-| DES | Header with logo, quote strip, 52-week range, our position, identifiers |
+| DES | Header with logo, quote strip, 52-week range, Company block (US only), our position, identifiers |
 | GP | Daily price chart with volume, trade markers, comparison and moving average |
 | PRICE | Quote panel, table of daily closes, entry form for hand-priced securities (trade) |
+| FA | US company financials from SEC filings. Valuation strip at today's price, then a table of periods across the top (oldest left) |
+| FIL | SEC filings list with form filters and links to the documents on sec.gov |
 | ADD | Add-by-hand form for securities not in the directory (admin) |
 | EDIT | Edit name, ISIN, asset class, active (admin) |
 
@@ -41,6 +43,9 @@ Finds any ticker and gives it a page. SEC <ticker> opens DES, with GP for the pr
 | ma | GP | 20, 50, 200 | none |
 | days | PRICE | 30, 90, 250, 1000 rows (days, weeks or months by period) | 30 |
 | period | PRICE | D, W, M (daily, weekly, month-end) | D |
+| view | FA | SUM, IS, BS, CF, RATIO | SUM |
+| period | FA | A (annual), Q (quarterly, up to 12) | A |
+| years | FA | 5, 10 (annual only) | 5 |
 
 Examples
 
@@ -53,11 +58,15 @@ SEC NVDA GP vs=SPY
 SEC NVDA GP ccy=GBP
 SEC VOD PRICE
 SEC NVDA PRICE period=M
+SEC NVDA FA
+SEC NVDA FA view=IS period=Q
+SEC NVDA FA view=RATIO
+SEC NVDA FIL
 SEC ADD
 SEC VOD EDIT
 ```
 
-Daily data only for now. Intraday charts, the EDGAR company block on DES, the HP alias and admin overrides of provider closes are not built yet.
+Daily data only for now. Intraday charts, the HP alias and admin overrides of provider closes are not built yet.
 
 ## Data
 
@@ -65,6 +74,7 @@ Daily data only for now. Intraday charts, the EDGAR company block on DES, the HP
 |---|---|
 | securities | /api/securities/search, /api/directory/search, /api/listings/resolve |
 | market | /api/market/quotes (through the shared price store), /api/market/history, /api/market/logo, /api/market/prices |
+| fundamentals | /api/fundamentals/:listing and /api/fundamentals/:listing/filings (SEC EDGAR, US filers only), for FA, FIL and the DES Company block |
 | portfolio | positions and trades of the one fund, for DES and the GP trade markers |
 
 | Writes | Table | Who can |
@@ -77,7 +87,7 @@ No own tables. ADD is manual only: the form has no search.
 
 ## Calculations
 
-None.
+In the browser, in fa.ts. TTM is the last four quarters (flows summed, balance items from the latest quarter), shown on annual SUM when all four exist. Valuation at today's price when the quote currency matches the report currency. Market cap is price times shares outstanding, P/E uses TTM diluted EPS (else the last year), P/B uses the latest equity, EV/Sales is market cap plus long-term debt minus cash over TTM revenue, dividend yield and FCF yield use TTM (else the last year). Anything that cannot be worked out shows n/a. Free cash flow is operating cash flow minus capex.
 
 ## Screens
 

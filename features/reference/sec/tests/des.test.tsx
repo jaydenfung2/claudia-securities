@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { SubpageContext } from "@shared/ui";
 import { mockFetch, PORTFOLIO, signIn } from "@shared/testing/mockFetch";
 import Des from "../pages/Des";
-import { aapl, detail, nvda, POSITION, quote, quotes, resetMarket, trade, vod } from "./fixtures";
+import { aapl, detail, filingsResponse, fundamentals, nvda, POSITION, quote, quotes, resetMarket, trade, vod } from "./fixtures";
 
 const props = (ticker: string | null) => ({ ticker, subpage: "DES", options: {} });
 const fx = { USD: { rate: "0.8", asOf: "2026-12-09T21:00:00Z", source: "twelvedata", stale: false } };
@@ -16,6 +16,8 @@ const heldRoutes = (): Parameters<typeof mockFetch>[0] => [
   ["GET /api/portfolio/p1/positions", [POSITION]],
   ["GET /api/portfolio/p1/trades", [trade({ tradeDate: "2026-06-01" }), trade({ tradeId: "t2", tradeDate: "2026-09-15", side: "sell" }), trade({ tradeId: "t3", tradeDate: "2020-01-01", status: "cancelled" })]],
   ["GET /api/portfolio", PORTFOLIO],
+  ["GET /api/fundamentals/XNAS%3ANVDA/filings", filingsResponse()],
+  ["GET /api/fundamentals/XNAS%3ANVDA", fundamentals()],
 ];
 
 beforeEach(() => {
@@ -56,7 +58,6 @@ describe("SEC DES", () => {
     expect(strip.textContent).toContain("Volume1,500,000 vs avg 2,000,000");
     expect(screen.getByTestId("range-mark").style.left).toBe("50%");
     expect(screen.getByRole("img", { name: /52-week range 300 to 700/ })).toBeTruthy();
-    expect(screen.getByText("Company facts from SEC filings are coming with FA.")).toBeTruthy();
     expect(screen.getByText(/XNAS:NVDA · security s1/)).toBeTruthy();
   });
 
@@ -97,7 +98,7 @@ describe("SEC DES", () => {
   });
 
   it("shows the typed-in close for a London security and no company facts line", async () => {
-    mockFetch([
+    const { calls } = mockFetch([
       ["GET /api/listings/resolve/VOD", [vod]],
       ["GET /api/market/logo/", { url: null }],
       ["GET /api/market/quotes", quotes({ s9: quote("72.5", { currency: "GBX", source: "manual", marketOpen: null, asOf: "2026-12-09T00:00:00Z" }) })],
@@ -106,8 +107,51 @@ describe("SEC DES", () => {
     ]);
     render(<Des {...props("VOD")} />);
     await screen.findByText(/Typed-in close, 9 Dec 2026/);
-    expect(screen.queryByText(/Company facts/)).toBeNull();
+    expect(screen.queryByText("Company")).toBeNull();
+    expect(calls.some((c) => c.path.includes("fundamentals"))).toBe(false);
     await screen.findByText("Not held", { selector: ".sec-tag" });
+  });
+
+  it("fills the Company block from the filings and fundamentals", async () => {
+    mockFetch(heldRoutes());
+    render(<Des {...props("NVDA")} />);
+    const dd = async (label: string, want: string) => {
+      const term = await screen.findByText(label);
+      await waitFor(() => expect(term.nextElementSibling?.textContent).toBe(want));
+    };
+    await dd("Industry", "Semiconductors & Related Devices");
+    await dd("Fiscal year end", "26 Jan");
+    await dd("Shares outstanding", "100.0m as at 15 Nov 2026");
+    await dd("Market cap (approx.)", "50.0B USD");
+  });
+
+  it("shows dots while the company data loads and links to FA and FIL", async () => {
+    const { fn } = mockFetch(heldRoutes());
+    const real = fn.getMockImplementation();
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/api/fundamentals") ? new Promise<Response>(() => undefined) : real?.(input, init),
+    );
+    const setSubpage = vi.fn();
+    render(
+      <SubpageContext.Provider value={setSubpage}>
+        <Des {...props("NVDA")} />
+      </SubpageContext.Provider>,
+    );
+    const term = await screen.findByText("Industry");
+    expect(term.nextElementSibling?.textContent).toBe("...");
+    await userEvent.click(screen.getByRole("button", { name: "Financials" }));
+    await userEvent.click(screen.getByRole("button", { name: "Filings" }));
+    expect(setSubpage.mock.calls).toEqual([["FA"], ["FIL"]]);
+  });
+
+  it("says when there is no SEC filer", async () => {
+    mockFetch([
+      ...heldRoutes().filter((r) => !String(r[0]).includes("fundamentals")),
+      ["GET /api/fundamentals/XNAS%3ANVDA/filings", filingsResponse({ filings: [], reason: "no_filer" })],
+      ["GET /api/fundamentals/XNAS%3ANVDA", fundamentals({ reason: "no_filer" })],
+    ]);
+    render(<Des {...props("NVDA")} />);
+    await screen.findByText("No SEC filer found for this ticker.");
   });
 
   it("opens the Graph and Prices pages with buttons", async () => {

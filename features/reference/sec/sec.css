@@ -38,3 +38,4 @@
 .sec-summary { margin: 6px 0; font-variant-numeric: tabular-nums; }
 .sec-note { margin: 6px 0; font-size: 12px; color: var(--color-text-muted); }
 .sec-warn { color: var(--color-accent); }
+.sec-derived { font-size: 10px; margin-left: 1px; color: var(--color-accent); }

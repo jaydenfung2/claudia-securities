@@ -71,3 +71,53 @@ export function fakeToday(): void {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(`${TODAY}T12:00:00Z`));
 }
+
+const M = 1_000_000;
+
+const period = (label: string, fiscalYear: number, fiscalQuarter: number | null, end: string, values: Record<string, number | null>, derived?: string[]) => ({
+  label, fiscalYear, fiscalQuarter, start: null, end, form: fiscalQuarter ? "10-Q" : "10-K", filed: end, values, ...(derived ? { derived } : {}),
+});
+
+const qv = (revenue: number, extra: Record<string, number | null> = {}) => ({
+  revenue: revenue * M, grossProfit: revenue * 0.5 * M, operatingIncome: revenue * 0.25 * M, netIncome: revenue * 0.2 * M, epsDiluted: 0.5,
+  dilutedShares: 100 * M, cash: 50 * M, totalAssets: 500 * M, totalLiabilities: 300 * M, equity: 200 * M, longTermDebt: 30 * M,
+  operatingCashFlow: 10 * M, capex: 2 * M, dividendsPerShare: 0.2, ...extra,
+});
+
+/** FY2024 revenue 100m, FY2025 revenue 120m. Last four quarters 25, 28, 30, 37 (sum 120m), Q4 derived. */
+export const fundamentals = (over: Record<string, unknown> = {}) => ({
+  listingId: "XNAS:NVDA", cik: "0001045810", entityName: "NVIDIA Corp", currency: "USD", taxonomy: "us-gaap",
+  tags: { revenue: "Revenues", netIncome: "NetIncomeLoss" },
+  annual: [
+    period("FY2023", 2023, null, "2023-01-29", qv(80, { epsDiluted: 1.0, equity: 100 * M })),
+    period("FY2024", 2024, null, "2024-01-28", qv(100, { epsDiluted: 1.5, equity: 150 * M })),
+    period("FY2025", 2025, null, "2025-01-26", qv(120, { epsDiluted: 2.0 })),
+  ],
+  quarterly: [
+    period("Q1 FY2024", 2024, 1, "2024-04-28", qv(20)),
+    period("Q2 FY2024", 2024, 2, "2024-07-28", qv(22)),
+    period("Q3 FY2024", 2024, 3, "2024-10-27", qv(24)),
+    period("Q4 FY2024", 2024, 4, "2025-01-26", qv(25), ["revenue", "netIncome"]),
+    period("Q1 FY2025", 2025, 1, "2025-04-27", qv(28)),
+    period("Q2 FY2025", 2025, 2, "2025-07-27", qv(30)),
+    period("Q3 FY2025", 2025, 3, "2025-10-26", qv(37)),
+  ],
+  sharesOutstanding: { value: 100 * M, asOf: "2026-11-15" },
+  latestFiling: { form: "10-Q", filed: "2026-11-20", accession: "0001-26-000001" },
+  builtAt: "2026-12-09T22:00:00Z", stale: false, reason: null, ...over,
+});
+
+export const emptyFundamentals = (reason: string | null, over: Record<string, unknown> = {}) =>
+  fundamentals({ cik: null, entityName: null, currency: null, annual: [], quarterly: [], sharesOutstanding: null, latestFiling: null, builtAt: null, reason, ...over });
+
+export const filingsResponse = (over: Record<string, unknown> = {}) => ({
+  listingId: "XNAS:NVDA", cik: "0001045810", entityName: "NVIDIA Corp", industry: "Semiconductors & Related Devices", sic: "3674", fiscalYearEnd: "0126",
+  filings: [
+    { form: "10-Q", filed: "2026-11-20", reportDate: "2026-10-26", accession: "a1", description: "10-Q", url: "https://www.sec.gov/Archives/a1.htm" },
+    { form: "8-K", filed: "2026-11-19", reportDate: null, accession: "a2", description: "Results", url: "https://www.sec.gov/Archives/a2.htm" },
+    { form: "4", filed: "2026-11-10", reportDate: "2026-11-08", accession: "a3", description: "Statement of changes", url: "https://www.sec.gov/Archives/a3.htm" },
+    { form: "4/A", filed: "2026-11-11", reportDate: "2026-11-08", accession: "a4", description: "Amended", url: "https://www.sec.gov/Archives/a4.htm" },
+    { form: "10-K", filed: "2026-02-26", reportDate: "2026-01-25", accession: "a5", description: "10-K", url: "https://www.sec.gov/Archives/a5.htm" },
+  ],
+  stale: false, reason: null, ...over,
+});
