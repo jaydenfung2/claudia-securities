@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./client";
+import { useConnectivityStore } from "./connectivity";
+import { useSessionStore } from "./session";
 
 function mockFetch(status: number, body: unknown, raw = false) {
   const fn = vi.fn(() =>
@@ -70,5 +72,40 @@ describe("api client", () => {
     await expect(api.get("//example.com/api/x")).rejects.toThrow();
     await expect(api.get("/other")).rejects.toThrow();
     expect(f).not.toHaveBeenCalled();
+  });
+
+  describe("signed out", () => {
+    beforeEach(() => {
+      useSessionStore.getState().reset();
+      useConnectivityStore.getState().markOnline();
+    });
+
+    it("treats an opaque redirect as signed out, not offline", async () => {
+      const fake = { type: "opaqueredirect", status: 0, ok: false, text: () => Promise.resolve("") };
+      const f = vi.fn(() => Promise.resolve(fake));
+      vi.stubGlobal("fetch", f);
+      const err = (await api.get("/api/x").catch((e: unknown) => e)) as ApiError;
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({ status: 401, code: "signed_out", message: "Your session has ended. Sign in again." });
+      expect(useSessionStore.getState().signedOut).toBe(true);
+      expect(useConnectivityStore.getState().online).toBe(true);
+      expect(f).toHaveBeenCalledWith("/api/x", expect.objectContaining({ redirect: "manual" }));
+    });
+
+    it("treats a 401 JSON response as signed out", async () => {
+      mockFetch(401, { error: { code: "unauthenticated", message: "no" } });
+      const err = (await api.get("/api/x").catch((e: unknown) => e)) as ApiError;
+      expect(err).toMatchObject({ status: 401, code: "signed_out" });
+      expect(useSessionStore.getState().signedOut).toBe(true);
+      expect(useConnectivityStore.getState().online).toBe(true);
+    });
+
+    it("still marks offline when fetch throws", async () => {
+      vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("fail"))));
+      await api.get("/api/x").catch(() => undefined);
+      expect(useConnectivityStore.getState().online).toBe(false);
+      expect(useSessionStore.getState().signedOut).toBe(false);
+      useConnectivityStore.getState().markOnline();
+    });
   });
 });

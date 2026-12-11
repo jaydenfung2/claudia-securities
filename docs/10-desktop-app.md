@@ -229,7 +229,7 @@ shell/version/      new version banner and too-old app block
 
 The remote page gets no access to the computer. The app tells it only its version and platform, through `window.__CLAUDIA_APP__`, and the shell sends these as `X-App-Version` and `X-App-Platform`.
 
-When Cloudflare is set up, Access needs a bypass policy for `/desktop/*` only, so installed apps can fetch updates without signing in.
+When Cloudflare is set up, Access needs a bypass policy for `/desktop/update/*` and `/desktop/files/*` only, so installed apps can fetch updates without signing in. The download page stays behind the login (doc 04, setup step 7).
 
 ## Steps
 
