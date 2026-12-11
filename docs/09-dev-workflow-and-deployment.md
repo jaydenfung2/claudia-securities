@@ -84,5 +84,6 @@ Every pull request needs one approving review from an owner of what it changes, 
 ## When we first deploy to Cloudflare (note, 10 Dec 2026)
 
 - Add the first admin with `npm run db:seed:prod` (and `npm run db:seed:preview`).
-- Load the US ticker directory into the hosted database with `npm run directory:import -- --remote` after applying migrations. Rerun about weekly.
-- Decide whether to automate the refresh with a Cron Trigger. The free plan's CPU limit per run (about 10 ms) may be too small for roughly 12,000 rows, so it would need chunking and writing only changed rows. Untested.
+- Load the US ticker directory into the hosted database with `npm run directory:import -- --remote` after applying migrations (done 11 Dec 2026). Add `--env preview` for the experimental database.
+- The import compares with what is already stored and writes only new, renamed, delisted or CIK-changed listings. A full rewrite (`--full`) costs about 77,000 of the free plan's 100,000 daily row writes, so avoid it. `--dry-run` shows what would change. It refuses to delist more than 10% of listings in one run unless given `--allow-mass-delist`.
+- `.github/workflows/directory-refresh.yml` runs it against `pm-prod` every Monday at 06:00 UTC. Add a `SEC_CONTACT_EMAIL` GitHub secret so CIKs stay current.
