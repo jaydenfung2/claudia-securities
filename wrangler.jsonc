@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "pm-prod",
-      "database_id": "REPLACE_AFTER_CREATING",
+      "database_id": "cd65facc-70d2-491f-a463-1cfedde3fa46",
       "migrations_dir": "migrations"
     }
   ],
@@ -33,7 +33,7 @@
         {
           "binding": "DB",
           "database_name": "pm-preview",
-          "database_id": "REPLACE_AFTER_CREATING",
+          "database_id": "8d396e23-e3bd-4384-8f38-3230fbfe6b6e",
           "migrations_dir": "migrations"
         }
       ],
