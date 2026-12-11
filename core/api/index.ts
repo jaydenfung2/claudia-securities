@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../../worker/types";
 import { directoryApp } from "./directory";
+import { layoutsApp } from "./layouts";
 import { marketApp } from "./market";
 import { portfolioApp } from "./portfolio";
 import { securitiesApp } from "./securities";
@@ -11,4 +12,5 @@ export const coreMounts: { path: string; app: Hono<AppEnv> }[] = [
   { path: "/portfolio", app: portfolioApp },
   { path: "/market", app: marketApp },
   { path: "/directory", app: directoryApp },
+  { path: "/layouts", app: layoutsApp },
 ];

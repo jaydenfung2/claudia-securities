@@ -27,6 +27,21 @@ describe("URL sync", () => {
     expect(window.location.pathname + window.location.search).toBe("/opts/MSFT/chain?exp=Jan27");
   });
 
+  it("opens a deep link into an already restored layout, without duplicating a window that matches", () => {
+    const s = useWindowsStore.getState();
+    s.openWindow({ content: { kind: "help", command: null } });
+    window.history.replaceState(null, "", "/opts/MSFT/chain");
+    const first = render(<Probe />);
+    expect(useWindowsStore.getState().windows).toHaveLength(2);
+    expect(useWindowsStore.getState().focusedId).toBe(useWindowsStore.getState().windows[1]?.id);
+    first.unmount();
+    // A second run (StrictMode, or a restored copy of the same window) focuses it instead.
+    useWindowsStore.getState().focusByIndex(1);
+    render(<Probe />);
+    expect(useWindowsStore.getState().windows).toHaveLength(2);
+    expect(useWindowsStore.getState().focusedId).toBe(useWindowsStore.getState().windows[1]?.id);
+  });
+
   it("follows the focused window and resets to / for built-in pages", () => {
     render(<Probe />);
     const s = useWindowsStore.getState();

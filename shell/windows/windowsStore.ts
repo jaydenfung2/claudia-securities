@@ -19,10 +19,31 @@ export interface WindowState {
   linkGroup: LinkGroup;
 }
 
+/** Where a new window goes: split the focused window, join its tab group, or take its place. */
+export type OpenMode = "split" | "tab" | "replace";
+
 export interface OpenWindowSpec {
   content: WindowContent;
   ticker?: string | null;
   takesTicker?: boolean;
+  /** Placement hint. Defaults to "split". */
+  mode?: OpenMode;
+}
+
+/** What the dock needs to place a freshly opened window. Transient, never persisted. */
+export interface PlacementHint {
+  mode: "split" | "tab";
+  /** The window that was focused when this one opened, or null when there was none. */
+  referenceId: string | null;
+}
+
+const pendingPlacements = new Map<string, PlacementHint>();
+
+/** Read and clear the placement hint of a new window. Called once by the dock. */
+export function takePlacement(id: string): PlacementHint | undefined {
+  const hint = pendingPlacements.get(id);
+  pendingPlacements.delete(id);
+  return hint;
 }
 
 interface WindowsState {
@@ -41,6 +62,8 @@ interface WindowsState {
   navigate: (id: string, content: WindowContent) => void;
   /** Set the active ticker of the focused window's link group. */
   setActiveTicker: (ticker: string) => void;
+  /** Replace every window, e.g. when a saved layout is restored. */
+  load: (windows: WindowState[], tickers: Record<LinkGroup, string | null>, focusedId: string | null) => void;
   reset: () => void;
 }
 
@@ -63,11 +86,27 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
 
   openWindow: (spec) => {
     const { windows, focusedId, tickers } = get();
-    const id = `w${++counter}`;
-    const linkGroup = windows.find((w) => w.id === focusedId)?.linkGroup ?? 0;
+    const focused = windows.find((w) => w.id === focusedId);
+    const linkGroup = focused?.linkGroup ?? 0;
     const takesTicker = spec.takesTicker ?? false;
     const ticker = takesTicker ? (spec.ticker ?? null) : null;
+
+    if (spec.mode === "replace" && focused) {
+      // Same id, position and link group; only the content and ticker change.
+      const replaced: WindowState = { ...focused, content: spec.content, ticker, takesTicker };
+      let next = windows.map((w) => (w.id === focused.id ? replaced : w));
+      const nextTickers = { ...tickers };
+      if (ticker) {
+        nextTickers[linkGroup] = ticker;
+        if (linkGroup !== 0) next = applyTicker(next, linkGroup, ticker, null);
+      }
+      set({ windows: next, tickers: nextTickers });
+      return focused.id;
+    }
+
+    const id = `w${++counter}`;
     const created: WindowState = { id, content: spec.content, ticker, takesTicker, linkGroup };
+    pendingPlacements.set(id, { mode: spec.mode === "tab" ? "tab" : "split", referenceId: focused?.id ?? null });
     let next = [...windows, created];
     const nextTickers = { ...tickers };
     if (ticker) {
@@ -82,6 +121,7 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
     const { windows, focusedId } = get();
     const idx = windows.findIndex((w) => w.id === id);
     if (idx < 0) return;
+    pendingPlacements.delete(id);
     const next = windows.filter((w) => w.id !== id);
     let nextFocus = focusedId;
     if (focusedId === id) nextFocus = (next[idx] ?? next[idx - 1] ?? null)?.id ?? null;
@@ -126,7 +166,21 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
     set({ tickers: { ...tickers, [g]: ticker }, windows: applyTicker(windows, g, ticker, focusedId) });
   },
 
-  reset: () => set({ windows: [], focusedId: null, tickers: { ...NO_TICKERS } }),
+  load: (windows, tickers, focusedId) => {
+    // New ids must never collide with restored ones.
+    for (const w of windows) {
+      const n = /^w(\d+)$/.exec(w.id);
+      if (n) counter = Math.max(counter, Number(n[1]));
+    }
+    pendingPlacements.clear();
+    const focus = windows.some((w) => w.id === focusedId) ? focusedId : (windows[windows.length - 1]?.id ?? null);
+    set({ windows: windows.map((w) => ({ ...w })), tickers: { ...NO_TICKERS, ...tickers }, focusedId: focus });
+  },
+
+  reset: () => {
+    pendingPlacements.clear();
+    set({ windows: [], focusedId: null, tickers: { ...NO_TICKERS } });
+  },
 }));
 
 /** Active ticker of the focused window's link group. */

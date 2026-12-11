@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ParseResult } from "@shell/commands/parse";
 import { fixtureRegistry } from "@shell/commands/fixtures";
 import { useThemeStore } from "@shared/theme";
 import { useFeedbackStore } from "@shell/feedbackStore";
-import { useWindowsStore } from "@shell/windows/windowsStore";
+import { takePlacement, useWindowsStore } from "@shell/windows/windowsStore";
 import { execute, LOGOUT_URL } from "./execute";
 
 const registry = fixtureRegistry();
@@ -43,5 +44,55 @@ describe("execute shell commands", () => {
     execute({ kind: "help", command: "OPTS" }, { registry });
     expect(useWindowsStore.getState().windows.map((w) => w.content.kind)).toEqual(["menu", "help"]);
     expect(useFeedbackStore.getState().message).toBe("Extra word X ignored");
+  });
+
+  describe("open modes", () => {
+    const first = () =>
+      useWindowsStore.getState().openWindow({ content: { kind: "open", command: "OPTS", subpage: "", options: {} }, takesTicker: true });
+
+    it("defaults to a split: a new window is added", () => {
+      first();
+      execute({ kind: "help", command: null }, { registry });
+      expect(useWindowsStore.getState().windows).toHaveLength(2);
+    });
+
+    it("tab adds a window with the tab hint", () => {
+      first();
+      execute({ kind: "search", text: "ZZ" }, { registry, mode: "tab" });
+      const s = useWindowsStore.getState();
+      expect(s.windows).toHaveLength(2);
+      expect(takePlacement(s.windows[1]?.id ?? "")).toMatchObject({ mode: "tab" });
+    });
+
+    const results: [string, ParseResult][] = [
+      ["help", { kind: "help", command: "OPTS" }],
+      ["search", { kind: "search", text: "ZZ" }],
+      ["menu", { kind: "menu", command: "HEDGE", ticker: null, notices: [] }],
+    ];
+    it.each(results)("replace swaps the focused window's content for %s", (kind, result) => {
+      const id = first();
+      execute(result, { registry, mode: "replace" });
+      const { windows, focusedId } = useWindowsStore.getState();
+      expect(windows).toHaveLength(1);
+      expect(windows[0]?.id).toBe(id);
+      expect(windows[0]?.content.kind).toBe(kind);
+      expect(focusedId).toBe(id);
+    });
+
+    it("replace for an open result keeps the id and applies the ticker", () => {
+      const id = first();
+      execute(
+        { kind: "open", command: "OPTS", ticker: "MSFT", subpage: "CHAIN", options: {}, notices: [] },
+        { registry, mode: "replace" },
+      );
+      const w = useWindowsStore.getState().windows;
+      expect(w).toHaveLength(1);
+      expect(w[0]).toMatchObject({ id, ticker: "MSFT", content: { subpage: "CHAIN" } });
+    });
+
+    it("replace with no window opens one", () => {
+      execute({ kind: "help", command: null }, { registry, mode: "replace" });
+      expect(useWindowsStore.getState().windows).toHaveLength(1);
+    });
   });
 });

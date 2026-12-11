@@ -5,23 +5,40 @@
   width: 100%;
   background: var(--color-bg);
   color: var(--color-text);
-  border: 1px solid var(--color-border);
   position: relative;
 }
 
-.win--focused {
-  border-color: var(--color-accent);
-}
+/* The group outline (dock.css) shows focus, so the frame itself has no border. */
 
+/* The title bar is the Dockview tab: the drag handle of the window. */
 .win__title {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex: none;
-  height: 26px;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
   padding: 0 4px 0 8px;
-  background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
+  box-sizing: border-box;
+  cursor: grab;
+}
+
+.win__sub {
+  white-space: pre;
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+/* Inactive tabs keep number, command and ticker only. */
+.dv-tab.dv-inactive-tab .win__extra,
+.dv-tab.dv-inactive-tab .win__sub,
+.dv-tab.dv-inactive-tab .win__spacer {
+  display: none;
+}
+
+.dv-tab.dv-inactive-tab .win__name {
+  font-weight: normal;
+  color: var(--color-text-muted);
 }
 
 .win__index {
@@ -35,6 +52,7 @@
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .win__spacer {

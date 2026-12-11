@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { parseCommand } from "@shell/commands/parse";
 import { useRegistry } from "@shell/registryContext";
 import { useFeedbackStore } from "@shell/feedbackStore";
-import { selectActiveTicker, useWindowsStore } from "@shell/windows/windowsStore";
+import { selectActiveTicker, useWindowsStore, type OpenMode } from "@shell/windows/windowsStore";
 import { execute } from "./execute";
 import { localHistoryStore, pushHistory, type HistoryStore } from "./historyStore";
 import { accept, mergeSuggestions, suggest, tickerPrefixOf, type Suggestion } from "./suggest";
@@ -92,7 +92,7 @@ export function CommandBar({
 
   const showSuggestions = focused && browse === null && suggestions.length > 0;
 
-  async function run() {
+  async function run(mode: OpenMode) {
     const input = text.trim();
     setText("");
     setBrowse(null);
@@ -102,14 +102,15 @@ export function CommandBar({
     useFeedbackStore.getState().clear();
     const ws = useWindowsStore.getState();
     const result = await parseCommand(input, { registry, activeTicker: selectActiveTicker(ws), lookupTicker });
-    execute(result, { registry, navigate });
+    execute(result, { registry, navigate, mode });
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     const list = history.current ?? [];
     if (e.key === "Enter") {
       e.preventDefault();
-      void run();
+      // Enter splits, Shift+Enter replaces the focused window, Alt+Enter opens a tab.
+      void run(e.altKey ? "tab" : e.shiftKey ? "replace" : "split");
     } else if (e.key === "Tab") {
       const top = suggestions[0];
       if (top && !e.shiftKey) {
