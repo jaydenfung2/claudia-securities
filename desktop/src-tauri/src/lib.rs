@@ -1,35 +1,32 @@
 //! Claudia Securities desktop shell.
 //!
-//! A thin native wrapper that opens the hosted web terminal from a configurable
-//! server address. The remote page gets no IPC. Only the bundled connect page
-//! (local origin) can call the commands below.
+//! The terminal screens are bundled in the app. Every network call the screens make goes through
+//! the native commands in `native` (our server, plus SEC, Twelve Data and Nasdaq Trader), so the
+//! sign-in token and keys stay on this side. Only the app's own local windows can call commands.
 
+mod native;
+mod secrets;
 mod settings;
 mod updater;
 
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
-use std::time::Duration;
 
+use serde::Serialize;
 use settings::{Settings, SettingsState};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_opener::OpenerExt;
+use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-const MENU_SETTINGS: &str = "server-settings";
+use native::NativeState;
+
+const MENU_SETTINGS: &str = "settings";
+const MENU_SIGN_IN: &str = "sign-in";
+const MENU_SIGN_OUT: &str = "sign-out";
 const MENU_UPDATES: &str = "check-updates";
+const SETTINGS_LABEL: &str = "settings";
+/// Where the bundled settings page lives (desktop/ui is copied here in the bundle and served by Vite in dev).
+const SETTINGS_PAGE: &str = "desktop-ui/index.html";
 
-/// Base URL of the bundled connect page. Windows serves bundled assets over
-/// http://tauri.localhost, other platforms over tauri://localhost.
-fn local_base() -> &'static str {
-    if cfg!(windows) {
-        "http://tauri.localhost"
-    } else {
-        "tauri://localhost"
-    }
-}
-
-fn platform_name() -> &'static str {
+pub(crate) fn platform_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(windows) {
@@ -39,110 +36,130 @@ fn platform_name() -> &'static str {
     }
 }
 
-#[tauri::command]
-fn get_settings(state: State<'_, SettingsState>) -> Settings {
-    state.0.lock().unwrap().clone()
-}
-
-#[tauri::command]
-fn save_settings(
-    app: AppHandle,
-    state: State<'_, SettingsState>,
-    settings: Settings,
-) -> Result<Settings, String> {
-    let clean = settings.validated()?;
-    settings::write(&app, &clean)?;
-    *state.0.lock().unwrap() = clean.clone();
-    Ok(clean)
-}
-
-/// Checks that the server's host and port accept a TCP connection (3 second limit).
-#[tauri::command]
-async fn check_server(state: State<'_, SettingsState>) -> Result<bool, String> {
-    let url = state.0.lock().unwrap().server_url.clone();
-    tauri::async_runtime::spawn_blocking(move || reachable(&url))
-        .await
-        .map_err(|e| e.to_string())
-}
-
-fn reachable(server_url: &str) -> bool {
-    let Ok(url) = Url::parse(server_url) else {
-        return false;
-    };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let Some(port) = url.port_or_known_default() else {
-        return false;
-    };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    let Ok(addrs) = (host, port).to_socket_addrs() else {
-        return false;
-    };
-    addrs
-        .into_iter()
-        .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
-}
-
-#[tauri::command]
-fn open_server(app: AppHandle, state: State<'_, SettingsState>) -> Result<(), String> {
-    let url = state.0.lock().unwrap().server_url.clone();
-    let url = Url::parse(&url).map_err(|e| e.to_string())?;
-    main_window(&app)?.navigate(url).map_err(|e| e.to_string())
-}
-
-fn main_window(app: &AppHandle) -> Result<WebviewWindow, String> {
-    app.get_webview_window("main")
-        .ok_or_else(|| "main window is missing".to_string())
-}
-
-fn show_connect_page(app: &AppHandle, settings_mode: bool) {
-    let query = if settings_mode { "?settings=1" } else { "" };
-    let Ok(url) = Url::parse(&format!("{}/index.html{}", local_base(), query)) else {
-        return;
-    };
-    if let Ok(w) = main_window(app) {
-        let _ = w.navigate(url);
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-}
-
-/// Navigation policy. Allowed in the window: the app's own local origin, the
-/// configured server and Cloudflare Access sign-in. Other web links go to the
-/// system browser. Everything else is denied.
-fn allow_navigation(app: &AppHandle, url: &Url) -> bool {
+/// True for the app's own bundled origin (and the Vite dev server in debug builds).
+pub(crate) fn is_local_origin(url: &Url, dev_url: Option<&Url>) -> bool {
     let host = url.host_str().unwrap_or("");
     match url.scheme() {
         "tauri" if host == "localhost" => return true,
-        "about" | "blob" => return true,
-        "http" | "https" => {}
-        _ => return false,
+        "http" | "https" if host == "tauri.localhost" => return true,
+        _ => {}
     }
-    if matches!(url.scheme(), "http" | "https") && host == "tauri.localhost" {
+    cfg!(debug_assertions) && dev_url.is_some_and(|d| d.origin() == url.origin())
+}
+
+pub(crate) fn is_access_host(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or("");
+    url.scheme() == "https" && (host == "cloudflareaccess.com" || host.ends_with(".cloudflareaccess.com"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NavKind {
+    /// The main and settings windows: local origin only.
+    Local,
+    /// The sign-in window: our server and Cloudflare Access.
+    SignIn,
+}
+
+/// Pure navigation rule. Anything not allowed is handed to the system browser by the caller.
+pub(crate) fn nav_allowed(kind: NavKind, url: &Url, dev_url: Option<&Url>, server: Option<&Url>) -> bool {
+    if url.as_str() == "about:blank" {
         return true;
     }
-    let server_origin = app
+    match kind {
+        NavKind::Local => is_local_origin(url, dev_url),
+        NavKind::SignIn => server.is_some_and(|s| s.origin() == url.origin()) || is_access_host(url),
+    }
+}
+
+pub(crate) fn allow_navigation(app: &AppHandle, kind: NavKind, url: &Url) -> bool {
+    let server = app
         .state::<SettingsState>()
         .0
         .lock()
         .unwrap()
         .server_url
         .clone();
-    if let Ok(server) = Url::parse(&server_origin) {
-        if server.origin() == url.origin() {
-            return true;
-        }
-    }
-    if url.scheme() == "https" && (host == "cloudflareaccess.com" || host.ends_with(".cloudflareaccess.com")) {
+    let server = Url::parse(&server).ok();
+    if nav_allowed(kind, url, app.config().build.dev_url.as_ref(), server.as_ref()) {
         return true;
     }
-    let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    native::open_external(app, url);
     false
 }
 
+/// What the Settings page sees. The Twelve Data key itself is never included.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsView {
+    #[serde(flatten)]
+    settings: Settings,
+    has_twelve_data_key: bool,
+    signed_in: bool,
+}
+
+fn view(app: &AppHandle) -> SettingsView {
+    let settings = app.state::<SettingsState>().0.lock().unwrap().clone();
+    let native = app.state::<NativeState>();
+    SettingsView {
+        settings,
+        has_twelve_data_key: native.has_twelve_data_key(),
+        signed_in: native.signed_in(),
+    }
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> SettingsView {
+    view(&app)
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, state: State<'_, SettingsState>, settings: Settings) -> Result<SettingsView, String> {
+    let clean = settings.validated()?;
+    let server_changed = state.0.lock().unwrap().server_url != clean.server_url;
+    settings::write(&app, &clean)?;
+    *state.0.lock().unwrap() = clean;
+    if server_changed {
+        // A different server means a different sign-in. Forget the old one and reload the terminal.
+        native::finish_sign_out(&app);
+    }
+    Ok(view(&app))
+}
+
+#[tauri::command]
+async fn set_twelve_data_key(app: AppHandle, native: State<'_, NativeState>, key: String) -> Result<SettingsView, String> {
+    native.set_twelve_data_key(&key)?;
+    Ok(view(&app))
+}
+
+#[tauri::command]
+async fn clear_twelve_data_key(app: AppHandle, native: State<'_, NativeState>) -> Result<SettingsView, String> {
+    native.clear_twelve_data_key()?;
+    Ok(view(&app))
+}
+
+fn open_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(SETTINGS_LABEL) {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let nav_app = app.clone();
+    let result = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App(SETTINGS_PAGE.into()))
+        .title("Settings")
+        .inner_size(520.0, 720.0)
+        .min_inner_size(420.0, 520.0)
+        .initialization_script(init_script(app))
+        .on_navigation(move |url| allow_navigation(&nav_app, NavKind::Local, url))
+        .build();
+    if let Err(e) = result {
+        eprintln!("settings window: {e}");
+    }
+}
+
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let settings = MenuItem::with_id(app, MENU_SETTINGS, "Server settings...", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings...", true, None::<&str>)?;
+    let sign_in = MenuItem::with_id(app, MENU_SIGN_IN, "Sign in", true, None::<&str>)?;
+    let sign_out = MenuItem::with_id(app, MENU_SIGN_OUT, "Sign out", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, MENU_UPDATES, "Check for updates", true, None::<&str>)?;
 
     let app_menu = Submenu::new(app, "Claudia Securities", true)?;
@@ -151,6 +168,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app_menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
     app_menu.append(&settings)?;
+    app_menu.append(&sign_in)?;
+    app_menu.append(&sign_out)?;
     app_menu.append(&updates)?;
     app_menu.append(&PredefinedMenuItem::separator(app)?)?;
     if cfg!(target_os = "macos") {
@@ -191,20 +210,23 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&app_menu, &edit, &window])
 }
 
-fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
+fn init_script(app: &AppHandle) -> String {
     let version = app.package_info().version.to_string();
-    let init = format!(
-        "window.__CLAUDIA_APP__ = Object.freeze({{ version: {}, platform: {} }});",
+    format!(
+        "window.__CLAUDIA_APP__ = Object.freeze({{ version: {}, platform: {}, bundled: true }});",
         serde_json::to_string(&version).unwrap_or_else(|_| "\"\"".into()),
         serde_json::to_string(platform_name()).unwrap_or_else(|_| "\"\"".into()),
-    );
+    )
+}
+
+fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let nav_app = app.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Claudia Securities")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1000.0, 640.0)
-        .initialization_script(init)
-        .on_navigation(move |url| allow_navigation(&nav_app, url))
+        .initialization_script(init_script(app))
+        .on_navigation(move |url| allow_navigation(&nav_app, NavKind::Local, url))
         .build()?;
     Ok(())
 }
@@ -218,15 +240,22 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SettingsState(Mutex::new(Settings::default())))
         .invoke_handler(tauri::generate_handler![
+            native::server_request,
+            native::external_get,
+            native::external_status,
+            native::set_contact_email,
+            native::sign_in,
+            native::sign_out,
             get_settings,
             save_settings,
-            check_server,
-            open_server
+            set_twelve_data_key,
+            clear_twelve_data_key,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
             let loaded = settings::read(&handle);
             *handle.state::<SettingsState>().0.lock().unwrap() = loaded;
+            app.manage(NativeState::load()?);
             let menu = build_menu(&handle)?;
             app.set_menu(menu)?;
             create_main_window(&handle)?;
@@ -234,10 +263,48 @@ pub fn run() {
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
-            MENU_SETTINGS => show_connect_page(app, true),
+            MENU_SETTINGS => open_settings(app),
+            MENU_SIGN_IN => {
+                if let Err(e) = native::start_sign_in(app) {
+                    eprintln!("sign-in: {e}");
+                }
+            }
+            MENU_SIGN_OUT => native::finish_sign_out(app),
             MENU_UPDATES => updater::check_now(app.clone()),
             _ => {}
         })
         .run(tauri::generate_context!())
         .expect("error while running Claudia Securities");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn local_windows_stay_local() {
+        let dev = u("http://localhost:5173");
+        for ok in ["tauri://localhost/index.html", "http://tauri.localhost/x", "about:blank"] {
+            assert!(nav_allowed(NavKind::Local, &u(ok), None, None), "{ok}");
+        }
+        for bad in ["https://pm.example.com/", "https://evil.test/", "https://x.cloudflareaccess.com/", "file:///etc/passwd"] {
+            assert!(!nav_allowed(NavKind::Local, &u(bad), Some(&dev), Some(&u("https://pm.example.com"))), "{bad}");
+        }
+        assert_eq!(cfg!(debug_assertions), nav_allowed(NavKind::Local, &u("http://localhost:5173/x"), Some(&dev), None));
+    }
+
+    #[test]
+    fn sign_in_window_reaches_server_and_access_only() {
+        let server = u("https://pm.example.com");
+        for ok in ["https://pm.example.com/desktop/signed-in", "https://team.cloudflareaccess.com/cdn-cgi/access/login", "https://cloudflareaccess.com/x"] {
+            assert!(nav_allowed(NavKind::SignIn, &u(ok), None, Some(&server)), "{ok}");
+        }
+        for bad in ["https://evil.test/", "https://cloudflareaccess.com.evil.test/", "http://team.cloudflareaccess.com/", "tauri://localhost/index.html", "https://pm.example.com:8443/"] {
+            assert!(!nav_allowed(NavKind::SignIn, &u(bad), None, Some(&server)), "{bad}");
+        }
+    }
 }

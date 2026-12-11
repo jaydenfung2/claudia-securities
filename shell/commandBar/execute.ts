@@ -8,7 +8,7 @@ import { runLayoutCommand } from "@shell/windows/layoutCommands";
 import { useWindowsStore, type OpenMode } from "@shell/windows/windowsStore";
 import { THEME_NAMES } from "./suggest";
 
-import { LOGOUT_URL } from "@shell/auth/logout";
+import { LOGOUT_URL, signOutNow } from "@shell/auth/logout";
 
 export { LOGOUT_URL };
 
@@ -83,7 +83,7 @@ function runShell(command: string, args: string[], navigate: (url: string) => vo
   const feedback = useFeedbackStore.getState();
   switch (command) {
     case "LOGOUT":
-      navigate(LOGOUT_URL);
+      signOutNow(navigate);
       return;
     case "SET": {
       const [what, value] = args;

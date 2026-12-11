@@ -5,9 +5,9 @@ import { writeWithAudit } from "../../worker/db/audit";
 import { ApiError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
 import { isUniqueViolation, newId, parseBody, parseLimit } from "./http";
-import { isIsoDate, TRADE_SELECT, tradeJson, tradesWriteApp, type TradeListRow } from "./trades";
+import { isIsoDate, positionRowJson, TRADE_SELECT, tradeJson, tradesWriteApp, type TradeListRow, type PositionJoinRow } from "./trades";
 
-interface PortfolioRow {
+export interface PortfolioRow {
   portfolio_id: string;
   name: string;
   base_currency: string;
@@ -15,7 +15,7 @@ interface PortfolioRow {
   created_at: string;
   version: number;
 }
-const portfolio = (r: PortfolioRow) => ({
+export const portfolio = (r: PortfolioRow) => ({
   portfolioId: r.portfolio_id,
   name: r.name,
   baseCurrency: r.base_currency,
@@ -37,7 +37,7 @@ const createSchema = z.strictObject({
 
 export const portfolioApp = new Hono<AppEnv>();
 
-const PORTFOLIO_COLUMNS = "portfolio_id, name, base_currency, strategy, created_at, version";
+export const PORTFOLIO_COLUMNS = "portfolio_id, name, base_currency, strategy, created_at, version";
 
 async function requirePortfolio(db: D1Database, id: string): Promise<PortfolioRow> {
   const row = await db
@@ -87,51 +87,28 @@ portfolioApp.post("/", requireRole("admin"), async (c) => {
   return c.json(portfolio(await requirePortfolio(db, id)), 201);
 });
 
-interface PositionRow {
-  security_id: string;
-  symbol: string;
-  exchange: string;
-  name: string;
-  asset_class: string;
-  currency: string;
-  quantity: string;
-  avg_cost: string;
-  realised_pnl: string;
-  updated_at: string;
-}
-
 // GET /api/portfolio/:id/positions[?all=1]
 // Non-zero quantity only unless all=1 (closed positions carry realised P&L).
 // Quantity is stored in canonical form, so a closed position is exactly "0".
 portfolioApp.get("/:id/positions", async (c) => {
   const id = c.req.param("id");
   const db = c.env.DB;
-  await requirePortfolio(db, id);
   const all = c.req.query("all") === "1";
-  const { results } = await db
-    .prepare(
-      `SELECT p.security_id, s.symbol, s.exchange, s.name, s.asset_class, s.currency,
-              p.quantity, p.avg_cost, p.realised_pnl, p.updated_at
-         FROM positions p JOIN securities s ON s.security_id = p.security_id
-        WHERE p.portfolio_id = ? ${all ? "" : "AND p.quantity <> '0'"}
-        ORDER BY s.symbol, s.exchange`,
-    )
-    .bind(id)
-    .all<PositionRow>();
-  return c.json(
-    results.map((r) => ({
-      securityId: r.security_id,
-      symbol: r.symbol,
-      exchange: r.exchange,
-      name: r.name,
-      assetClass: r.asset_class,
-      currency: r.currency,
-      quantity: r.quantity,
-      avgCost: r.avg_cost,
-      realisedPnl: r.realised_pnl,
-      updatedAt: r.updated_at,
-    })),
-  );
+  // One round trip: the existence check and the rows do not depend on each other.
+  const [exists, rows] = await db.batch<PositionJoinRow>([
+    db.prepare(`SELECT ${PORTFOLIO_COLUMNS} FROM portfolios WHERE portfolio_id = ?`).bind(id),
+    db
+      .prepare(
+        `SELECT p.security_id, s.symbol, s.exchange, s.name, s.asset_class, s.currency,
+                p.quantity, p.avg_cost, p.realised_pnl, p.updated_at
+           FROM positions p JOIN securities s ON s.security_id = p.security_id
+          WHERE p.portfolio_id = ? ${all ? "" : "AND p.quantity <> '0'"}
+          ORDER BY s.symbol, s.exchange`,
+      )
+      .bind(id),
+  ]);
+  if (!exists || exists.results.length === 0) throw new ApiError("not_found", "No such portfolio.");
+  return c.json((rows?.results ?? []).map(positionRowJson));
 });
 
 // GET /api/portfolio/:id/trades?limit=&before=&securityId=&date=&status=

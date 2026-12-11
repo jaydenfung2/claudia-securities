@@ -185,7 +185,7 @@ describe("SecurityPicker", () => {
       const { calls } = mockFetch([
         ["GET /api/securities/search", []],
         ["GET /api/directory/search", [nvda]],
-        ["POST /api/directory/XNAS%3ANVDA/promote", () => ({ status: 201, body: promoted })],
+        ["POST /api/securities/promote", () => ({ status: 201, body: promoted })],
       ]);
       const onChange = vi.fn();
       render(<SecurityPicker value={null} onChange={onChange} debounceMs={0} />);
@@ -194,7 +194,7 @@ describe("SecurityPicker", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10);
       });
-      expect(calls.some((c) => c.method === "POST" && c.path === "/api/directory/XNAS%3ANVDA/promote")).toBe(true);
+      expect(calls.some((c) => c.method === "POST" && c.path === "/api/securities/promote")).toBe(true);
       expect(onChange).toHaveBeenCalledWith({ securityId: "s9", symbol: "NVDA", exchange: "XNAS", name: "NVIDIA", assetClass: "equity", currency: "USD" });
       expect((input as HTMLInputElement).value).toContain("NVDA");
     });
@@ -203,7 +203,7 @@ describe("SecurityPicker", () => {
       mockFetch([
         ["GET /api/securities/search", []],
         ["GET /api/directory/search", [nvda]],
-        ["POST /api/directory/", () => ({ status: 404, body: { error: { code: "not_found", message: "Ticker not found." } } })],
+        ["POST /api/securities/promote", () => ({ status: 404, body: { error: { code: "not_found", message: "Ticker not found." } } })],
       ]);
       const onChange = vi.fn();
       render(<SecurityPicker value={null} onChange={onChange} debounceMs={0} />);

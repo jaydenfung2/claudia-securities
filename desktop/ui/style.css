@@ -13,11 +13,12 @@ body {
   font-size: 15px;
   line-height: 1.5;
   display: flex;
-  align-items: center;
   justify-content: center;
 }
-main { width: min(440px, 90vw); }
+main { width: min(440px, 90vw); padding: 32px 0; }
 h1 { font-size: 22px; font-weight: 600; margin: 0 0 24px; letter-spacing: 0.01em; }
+h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+section { margin-bottom: 8px; }
 .status { margin: 0 0 8px; }
 .hint { margin: 0 0 20px; opacity: 0.65; }
 code { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--blue); }
@@ -46,3 +47,5 @@ button {
 button:hover { background: var(--white); color: var(--blue); }
 .error { color: var(--white); border-left: 3px solid var(--blue); padding-left: 10px; }
 [hidden] { display: none !important; }
+button.secondary { background: var(--black); color: var(--white); border-color: var(--white); }
+button.secondary:hover { background: var(--white); color: var(--black); }

@@ -41,7 +41,38 @@ export function candidateTags(line: FaLine): { taxonomy: "us-gaap" | "ifrs-full"
 
 export const DEI_SHARES_TAG = "EntityCommonStockSharesOutstanding";
 
-const FORMS: ReadonlySet<string> = new Set(["10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A", "40-F"]);
+const FORMS: ReadonlySet<string> = new Set(["10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A", "40-F", "40-F/A"]);
+const ANNUAL_FORMS: ReadonlySet<string> = new Set(["10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"]);
+const QUARTER_FORMS: ReadonlySet<string> = new Set(["10-Q", "10-Q/A"]);
+/** Months a shares-outstanding fact may trail the latest period end before it counts as stale. */
+const STALE_SHARES_MONTHS = 18;
+
+const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** Decodes the HTML entities EDGAR leaves in names and descriptions (single pass, so "&amp;lt;" becomes "&lt;"). */
+export function decodeEntities(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(amp|lt|gt|quot|apos));/g, (m, dec?: string, hex?: string, name?: string) => {
+    if (name) return ENTITIES[name] ?? m;
+    const code = dec !== undefined ? Number(dec) : parseInt(hex ?? "", 16);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : m;
+  });
+}
+
+/** The latest report filing named by a dei concept's facts (every 10-K/10-Q/20-F/40-F carries the cover-page share count). */
+export function latestReportFiling(dei: SecConcept | null): { form: string; filed: string; accession: string; end: string } | null {
+  let best: { form: string; filed: string; accession: string; end: string } | null = null;
+  for (const facts of Object.values(dei?.units ?? {})) {
+    if (!Array.isArray(facts)) continue;
+    for (const f of facts) {
+      if (!f || typeof f.form !== "string" || !FORMS.has(f.form)) continue;
+      if (typeof f.filed !== "string" || typeof f.accn !== "string" || typeof f.end !== "string") continue;
+      if (!best || f.filed > best.filed || (f.filed === best.filed && f.end > best.end)) {
+        best = { form: f.form, filed: f.filed, accession: f.accn, end: f.end };
+      }
+    }
+  }
+  return best;
+}
 const DAY_MS = 86_400_000;
 const MAX_ANNUAL = 10;
 const MAX_QUARTERLY = 12;
@@ -74,10 +105,15 @@ export type Reduced = Pick<
   "entityName" | "currency" | "taxonomy" | "tags" | "annual" | "quarterly" | "sharesOutstanding"
 >;
 
-interface Point {
-  val: number;
-  filed: string;
+interface FormFiled {
   form: string;
+  filed: string;
+}
+interface Point extends FormFiled {
+  val: number;
+  /** Latest-filed contributing fact in an annual form / in a 10-Q form (the label of an annual / quarterly period). */
+  pa?: FormFiled;
+  pq?: FormFiled;
 }
 /** Earliest-filed fact for an end date: its fy/fp name the period when it is the filing's own period. */
 interface LabelHint {
@@ -93,6 +129,7 @@ interface Series {
   maxEnd: string;
   annual: Map<string, Point & { start: string }>;
   quarter: Map<string, Point & { start: string }>;
+  ytd6: Map<string, Point & { start: string }>;
   ytd9: Map<string, Point & { start: string }>;
   instant: Map<string, Point>;
 }
@@ -127,9 +164,16 @@ function chooseCurrency(input: ReduceInput): string | null {
   return first;
 }
 
+const later = (a: FormFiled | undefined, b: FormFiled | undefined): FormFiled | undefined => (a && b ? (b.filed >= a.filed ? b : a) : (a ?? b));
+
+/** The latest filed fact supplies the value; the preferred-form facts are tracked separately for the period's form and filed. */
 function put<V extends Point>(map: Map<string, V>, end: string, p: V): void {
   const old = map.get(end);
-  if (!old || p.filed >= old.filed) map.set(end, p);
+  const own = { form: p.form, filed: p.filed };
+  const pa = later(old?.pa, ANNUAL_FORMS.has(p.form) ? own : undefined);
+  const pq = later(old?.pq, QUARTER_FORMS.has(p.form) ? own : undefined);
+  const base = !old || p.filed >= old.filed ? p : old;
+  map.set(end, { ...base, ...(pa ? { pa } : {}), ...(pq ? { pq } : {}) });
 }
 
 function buildSeries(
@@ -141,7 +185,7 @@ function buildSeries(
   const facts = pickUnit(cand.concept.units ?? {}, UNIT_KIND[line], currency);
   if (!facts) return null;
   const flow = FA_KIND[line] === "flow";
-  const s: Series = { tag: cand.tag, taxonomy: cand.taxonomy, maxEnd: "", annual: new Map(), quarter: new Map(), ytd9: new Map(), instant: new Map() };
+  const s: Series = { tag: cand.tag, taxonomy: cand.taxonomy, maxEnd: "", annual: new Map(), quarter: new Map(), ytd6: new Map(), ytd9: new Map(), instant: new Map() };
   for (const f of facts) {
     if (!f || typeof f.end !== "string" || typeof f.val !== "number" || !Number.isFinite(f.val)) continue;
     if (typeof f.form !== "string" || !FORMS.has(f.form)) continue;
@@ -157,7 +201,8 @@ function buildSeries(
       let hintMap: Map<string, LabelHint> | null = null;
       if (days >= 350 && days <= 380) [target, hintMap] = [s.annual, hints.annual];
       else if (days >= 80 && days <= 100) [target, hintMap] = [s.quarter, hints.quarter];
-      else if (days >= 260 && days <= 280) target = s.ytd9;
+      else if (days >= 170 && days <= 190) [target, hintMap] = [s.ytd6, hints.quarter];
+      else if (days >= 260 && days <= 280) [target, hintMap] = [s.ytd9, hints.quarter];
       if (!target) continue;
       put(target, f.end, { ...p, start: f.start });
       if (hintMap) {
@@ -211,6 +256,30 @@ function deriveQ4(s: Series, end: string): Derived | null {
   return null;
 }
 
+/** Lines whose differences are not meaningful (averages and per-share figures), so YTD differences are skipped. */
+const NO_YTD_DERIVE: ReadonlySet<FaLine> = new Set<FaLine>(["epsDiluted", "dilutedShares", "dividendsPerShare"]);
+
+/** Q2 = 6M YTD minus Q1, Q3 = 9M YTD minus 6M YTD, matched on the fiscal year's start date. Null when not computable. */
+function deriveYtd(s: Series, end: string): Derived | null {
+  const six = s.ytd6.get(end);
+  if (six) {
+    const q1End = previousEnd(s.quarter, end);
+    const q1 = q1End ? s.quarter.get(q1End) : undefined;
+    if (q1 && Math.abs(day(q1.start) - day(six.start)) <= 20) {
+      return { val: minus(six.val, q1.val), filed: six.filed > q1.filed ? six.filed : q1.filed, form: six.form };
+    }
+  }
+  const nine = s.ytd9.get(end);
+  if (nine) {
+    const sixEnd = previousEnd(s.ytd6, end);
+    const prior = sixEnd ? s.ytd6.get(sixEnd) : undefined;
+    if (prior && Math.abs(day(prior.start) - day(nine.start)) <= 20) {
+      return { val: minus(nine.val, prior.val), filed: nine.filed > prior.filed ? nine.filed : prior.filed, form: nine.form };
+    }
+  }
+  return null;
+}
+
 const QN = /^Q([1-4])$/;
 
 function labelAnnual(end: string, hint: LabelHint | undefined): { label: string; fiscalYear: number } {
@@ -244,6 +313,7 @@ export function reduceFundamentals(input: ReduceInput): Reduced {
   const annualEnds = new Set<string>();
   const quarterEnds = new Set<string>();
   const q4Ends = new Set<string>();
+  const ytdEnds = new Set<string>();
   for (const [line, s] of chosen) {
     if (FA_KIND[line] !== "flow") continue;
     for (const end of s.annual.keys()) annualEnds.add(end);
@@ -251,8 +321,12 @@ export function reduceFundamentals(input: ReduceInput): Reduced {
     if (line !== "dilutedShares") {
       for (const end of s.annual.keys()) if (!s.quarter.has(end) && deriveQ4(s, end)) q4Ends.add(end);
     }
+    if (!NO_YTD_DERIVE.has(line)) {
+      for (const end of [...s.ytd6.keys(), ...s.ytd9.keys()]) if (!s.quarter.has(end) && deriveYtd(s, end)) ytdEnds.add(end);
+    }
   }
   for (const end of q4Ends) quarterEnds.add(end);
+  for (const end of ytdEnds) quarterEnds.add(end);
 
   const annualSorted = [...annualEnds].sort().slice(-MAX_ANNUAL);
   const quarterSorted = [...quarterEnds].sort().slice(-MAX_QUARTERLY);
@@ -263,8 +337,10 @@ export function reduceFundamentals(input: ReduceInput): Reduced {
     let start: string | null = null;
     let form = "";
     let filed = "";
-    const note = (p: { form: string; filed: string }) => {
+    let pref: FormFiled | undefined;
+    const note = (p: Point) => {
       if (p.filed > filed || form === "") [form, filed] = [p.form, p.filed];
+      pref = later(pref, annual ? p.pa : p.pq);
     };
     for (const line of FA_LINES) {
       const s = chosen.get(line);
@@ -289,6 +365,14 @@ export function reduceFundamentals(input: ReduceInput): Reduced {
               derived.push(line);
               note(d);
             }
+          } else if (!annual && !NO_YTD_DERIVE.has(line)) {
+            const d = deriveYtd(s, end);
+            if (d) {
+              v = d.val;
+              derived.push(line);
+              note(d);
+              pref = later(pref, QUARTER_FORMS.has(d.form) ? { form: d.form, filed: d.filed } : undefined);
+            }
           }
         }
       }
@@ -303,8 +387,8 @@ export function reduceFundamentals(input: ReduceInput): Reduced {
       fiscalQuarter: quarterLabels ? quarterLabels.fiscalQuarter : null,
       start,
       end,
-      form,
-      filed,
+      form: pref?.form ?? form,
+      filed: pref?.filed ?? filed,
       values,
       ...(derived.length > 0 ? { derived } : {}),
     };
@@ -323,14 +407,22 @@ export function reduceFundamentals(input: ReduceInput): Reduced {
     if (n > top) [taxonomy, top] = [t, n];
   }
 
+  const name = firstEntityName(input) ?? input.dei?.entityName ?? input.entityName ?? null;
+  const latestPeriodEnd = [annualSorted.at(-1), quarterSorted.at(-1)].reduce<string | null>((m, e) => (e && (!m || e > m) ? e : m), null);
+  let sharesOutstanding = latestShares(input.dei ?? null);
+  if (sharesOutstanding && latestPeriodEnd) {
+    const limit = new Date(`${latestPeriodEnd}T00:00:00Z`);
+    limit.setUTCMonth(limit.getUTCMonth() - STALE_SHARES_MONTHS);
+    if (sharesOutstanding.asOf < limit.toISOString().slice(0, 10)) sharesOutstanding = null;
+  }
   return {
-    entityName: firstEntityName(input) ?? input.dei?.entityName ?? input.entityName ?? null,
+    entityName: name === null ? null : decodeEntities(name),
     currency: chosen.size > 0 ? currency : null,
     taxonomy,
     tags,
     annual: annualSorted.map((e) => build(e, true)),
     quarterly: quarterSorted.map((e) => build(e, false)),
-    sharesOutstanding: latestShares(input.dei ?? null),
+    sharesOutstanding,
   };
 }
 

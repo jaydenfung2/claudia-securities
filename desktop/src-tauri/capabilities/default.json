@@ -1,8 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Local connect page only. Remote pages get no capabilities.",
+  "description": "The terminal window (bundled screens). Network commands and sign-in only. The sign-in window loads a remote page and is in no capability.",
   "windows": ["main"],
   "local": true,
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-server-request",
+    "allow-external-get",
+    "allow-external-status",
+    "allow-set-contact-email",
+    "allow-sign-in",
+    "allow-sign-out"
+  ]
 }

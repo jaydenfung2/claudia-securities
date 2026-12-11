@@ -9,7 +9,7 @@ export interface AuthUser {
   role: Role;
 }
 
-export type AuthPhase = "loading" | "ok" | "unauthenticated" | "forbidden" | "error";
+export type AuthPhase = "loading" | "ok" | "unauthenticated" | "forbidden" | "error" | "unreachable";
 
 interface AuthState {
   phase: AuthPhase;
