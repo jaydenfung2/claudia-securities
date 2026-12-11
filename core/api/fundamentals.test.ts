@@ -166,6 +166,26 @@ describe("GET /api/fundamentals/:listingId/filings", () => {
   });
 });
 
+describe("filings text", () => {
+  it("decodes HTML entities and encodes the primary document per path segment", async () => {
+    handler = () => ({
+      name: "AT&amp;T &#39;Inc&#39;",
+      sicDescription: "Semiconductors &amp; Related Devices &lt;x&gt; &quot;q&quot; &#38;amp;",
+      filings: {
+        recent: {
+          accessionNumber: ["0001-1"], filingDate: ["2025-01-01"], reportDate: [""], form: ["4"],
+          primaryDocument: ["xslF345X06/form 4.xml"], primaryDocDescription: ["Statement of &amp; changes"],
+        },
+      },
+    });
+    const body = (await get("/api/fundamentals/XNAS:ACME/filings")).json as FilingsResponse;
+    expect(body.entityName).toBe("AT&T 'Inc'");
+    expect(body.industry).toBe('Semiconductors & Related Devices <x> "q" &amp;');
+    expect(body.filings[0]?.description).toBe("Statement of & changes");
+    expect(body.filings[0]?.url).toBe("https://www.sec.gov/Archives/edgar/data/123456/00011/xslF345X06/form%204.xml");
+  });
+});
+
 describe("GET /api/fundamentals/:listingId", () => {
   it("builds annual and quarterly periods from fixtures", async () => {
     const r = await get("/api/fundamentals/XNAS:ACME");
@@ -173,7 +193,7 @@ describe("GET /api/fundamentals/:listingId", () => {
     expect(body).toMatchObject({
       listingId: "XNAS:ACME", cik: "0000123456", entityName: "Acme Corp", currency: "USD", taxonomy: "us-gaap",
       stale: false, reason: null, builtAt: clock.toISOString(),
-      latestFiling: { form: "10-K", filed: "2025-02-10", accession: "0001-2" },
+      latestFiling: { form: "10-K", filed: "2025-02-10", accession: "0001-2025-02-10" },
       sharesOutstanding: { value: 95, asOf: "2025-01-31" },
       tags: { revenue: "RevenueFromContractWithCustomerExcludingAssessedTax", netIncome: "NetIncomeLoss", totalAssets: "Assets" },
     });
@@ -193,16 +213,18 @@ describe("GET /api/fundamentals/:listingId", () => {
   it("falls back to ifrs-full for a 20-F filer", async () => {
     ctx.raw.exec(`UPDATE security_directory SET cik = '0000654321' WHERE symbol = 'FORE'`);
     handler = (url) => {
-      if (url.pathname === "/submissions/CIK0000654321.json") {
-        return { name: "FOREIGN PLC", filings: { recent: { accessionNumber: ["9-1"], filingDate: ["2025-04-01"], reportDate: ["2024-12-31"], form: ["20-F"], primaryDocument: ["f.htm"], primaryDocDescription: [""] } } };
+      if (url.pathname === "/api/xbrl/companyconcept/CIK0000654321/dei/EntityCommonStockSharesOutstanding.json") {
+        return { entityName: "Foreign plc", units: { shares: [{ ...fact(undefined, "2025-03-31", 50, 2024, "FY", "20-F", "2025-04-01"), accn: "9-1" }] } };
       }
+      if (url.pathname.startsWith("/submissions/")) throw new Error("submissions must not be fetched");
       if (url.pathname === "/api/xbrl/companyconcept/CIK0000654321/ifrs-full/Revenue.json") {
         return { entityName: "Foreign plc", units: { EUR: [fact("2024-01-01", "2024-12-31", 700, 2024, "FY", "20-F", "2025-04-01"), fact("2023-01-01", "2023-12-31", 600, 2023, "FY", "20-F", "2024-04-01")] } };
       }
       return new Response("", { status: 404 });
     };
     const body = (await get("/api/fundamentals/XNYS:FORE")).json as FundamentalsResponse;
-    expect(body).toMatchObject({ currency: "EUR", taxonomy: "ifrs-full", tags: { revenue: "Revenue" }, latestFiling: { form: "20-F" } });
+    expect(body).toMatchObject({ currency: "EUR", taxonomy: "ifrs-full", tags: { revenue: "Revenue" }, latestFiling: { form: "20-F", accession: "9-1" }, sharesOutstanding: { value: 50 } });
+    expect(body.annual.map((p) => p.form)).toEqual(["20-F", "20-F"]);
     expect(body.annual.map((p) => p.values.revenue)).toEqual([600, 700]);
     expect(body.quarterly).toEqual([]);
   });
@@ -221,7 +243,7 @@ describe("GET /api/fundamentals/:listingId", () => {
     calls.length = 0;
     clock = new Date(clock.getTime() + 30 * 3600 * 1000);
     const r = await get("/api/fundamentals/XNAS:ACME");
-    expect(calls.map((c) => c.url.pathname)).toEqual(["/submissions/CIK0000123456.json"]);
+    expect(calls.map((c) => c.url.pathname)).toEqual(["/api/xbrl/companyconcept/CIK0000123456/dei/EntityCommonStockSharesOutstanding.json"]);
     expect(r.json.builtAt).toBe(clock.toISOString());
     expect(r.json.annual).toHaveLength(2);
     // The re-stamp was stored: another request right after costs nothing.
@@ -230,22 +252,57 @@ describe("GET /api/fundamentals/:listingId", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("rebuilds when a newer report was filed", async () => {
+  it("rebuilds when the dei concept shows a newer report, without fetching submissions", async () => {
     await get("/api/fundamentals/XNAS:ACME");
     calls.length = 0;
     clock = new Date(clock.getTime() + 30 * 3600 * 1000);
-    const next = structuredClone(SUBMISSIONS);
-    next.filings.recent.accessionNumber.unshift("0001-9");
-    next.filings.recent.filingDate.unshift("2026-12-11");
-    next.filings.recent.reportDate.unshift("2026-09-30");
-    next.filings.recent.form.unshift("10-Q");
-    next.filings.recent.primaryDocument.unshift("n.htm");
-    next.filings.recent.primaryDocDescription.unshift("");
     const base = defaultHandler;
-    handler = (url) => (url.pathname.startsWith("/submissions/") ? next : base(url));
+    handler = (url) =>
+      url.pathname.endsWith("/dei/EntityCommonStockSharesOutstanding.json")
+        ? concept("EntityCommonStockSharesOutstanding", {
+            shares: [fact(undefined, "2025-01-31", 95, 2024, "FY", "10-K", "2025-02-10"), fact(undefined, "2026-11-01", 99, 2026, "Q3", "10-Q", "2026-12-09")],
+          })
+        : base(url);
     const r = await get("/api/fundamentals/XNAS:ACME");
-    expect(r.json.latestFiling.accession).toBe("0001-9");
-    expect(conceptCalls().length).toBeGreaterThan(0);
+    expect(r.json.latestFiling).toEqual({ form: "10-Q", filed: "2026-12-09", accession: "0001-2026-12-09" });
+    expect(conceptCalls().length).toBeGreaterThan(1);
+    expect(calls.some((c) => c.url.pathname.startsWith("/submissions/"))).toBe(false);
+    expect(calls.filter((c) => c.url.pathname.includes("/dei/"))).toHaveLength(1);
+  });
+
+  it("falls back to submissions when dei is missing, finding a 10-K beyond the 200 newest filings", async () => {
+    const n = 250;
+    const sub = {
+      name: "ACME CORP",
+      filings: {
+        recent: {
+          accessionNumber: [...Array.from({ length: n }, (_, i) => `x-${i}`), "k-1"],
+          filingDate: [...Array.from({ length: n }, () => "2025-06-01"), "2025-02-10"],
+          reportDate: [...Array.from({ length: n }, () => ""), "2024-12-31"],
+          form: [...Array.from({ length: n }, () => "424B2"), "10-K"],
+          primaryDocument: [...Array.from({ length: n }, () => "a.htm"), "k.htm"],
+          primaryDocDescription: [...Array.from({ length: n }, () => ""), ""],
+        },
+      },
+    };
+    const base = defaultHandler;
+    handler = (url) =>
+      url.pathname === "/submissions/CIK0000123456.json" ? sub : url.pathname.includes("/dei/") ? new Response("", { status: 404 }) : base(url);
+    const body = (await get("/api/fundamentals/XNAS:ACME")).json as FundamentalsResponse;
+    expect(body.reason).toBeNull();
+    expect(body.latestFiling).toEqual({ form: "10-K", filed: "2025-02-10", accession: "k-1" });
+    expect(body.annual.length).toBeGreaterThan(0);
+    expect(body.sharesOutstanding).toBeNull();
+    // The filings route still lists only the 200 newest.
+    expect(((await get("/api/fundamentals/XNAS:ACME/filings")).json as FilingsResponse).filings).toHaveLength(200);
+  });
+
+  it("answers no_filer when neither dei nor submissions has a report filing", async () => {
+    handler = (url) =>
+      url.pathname.startsWith("/submissions/")
+        ? { name: "X", filings: { recent: { accessionNumber: ["a"], filingDate: ["2025-01-01"], form: ["8-K"] } } }
+        : new Response("", { status: 404 });
+    expect((await get("/api/fundamentals/XNAS:ACME")).json.reason).toBe("no_filer");
   });
 
   it("serves the stored copy stale with sec_error when SEC fails, or an empty one", async () => {
