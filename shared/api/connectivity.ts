@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { getPlatform } from "../platform";
 
 /** How often to check whether the server is back while offline. */
 export const RECONNECT_POLL_MS = 15_000;
@@ -19,7 +20,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 async function probe(): Promise<void> {
   try {
     // Any answer at all (even 401) means the network is back.
-    await fetch("/api/health", { credentials: "same-origin", cache: "no-store" });
+    await getPlatform().server("GET", "/api/health");
     useConnectivityStore.getState().markOnline();
   } catch {
     // Still offline. Try again on the next tick.
