@@ -23,7 +23,11 @@
     "app:dev": "cd desktop && tauri dev",
     "app:build": "node scripts/desktop/build.mjs",
     "app:keys": "node scripts/desktop/keys.mjs",
-    "app:publish:local": "node scripts/desktop/publish-local.mjs"
+    "app:publish:local": "node scripts/desktop/publish-local.mjs",
+    "app:upload": "node scripts/desktop/upload.mjs",
+    "app:release": "node scripts/desktop/release.mjs",
+    "app:publish": "node scripts/desktop/publish.mjs",
+    "app:version": "node scripts/desktop/version.mjs"
   },
   "dependencies": {
     "dockview": "^8.11.1",

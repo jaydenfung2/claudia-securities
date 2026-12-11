@@ -27,7 +27,7 @@ Both build a Mac and a Windows app from one React codebase.
 | Web engine | Safari engine (WKWebView) on Mac, Edge engine (WebView2) on Windows | The same Chromium on both |
 | Auto-update | Built-in updater plugin with its own signed update files | electron-updater, mature and widely used |
 | Native code | Rust, only needed for the thin native layer | Node.js |
-| Signing and notarising in CI | Supported by the official tauri-action | Supported by electron-builder |
+| Signing and notarising in scripts | Supported by the official tauri-action | Supported by electron-builder |
 
 Electron's main advantage is that the same Chromium renders on both platforms, so there is one engine to test. Tauri's is a much smaller, lighter app with an updater that is signed end to end and built in. The terminal uses plain React, CSS and canvas charts, which both engines handle well, so the engine difference means one extra check on each platform rather than a real risk.
 
@@ -105,7 +105,7 @@ Access service tokens are fixed keys for machines, not people. Putting one insid
 3. The app checks the signature against a public key built into the app. A file that fails the check is never installed.
 4. The person sees "Update ready, restart now or later". On Windows the installer runs with a small progress window.
 
-The update signing key is separate from Apple and Microsoft code signing. Its private half lives only in GitHub secrets and a password manager. Losing it means existing installs can never update again, so it needs a second backup.
+The update signing key is separate from Apple and Microsoft code signing. Its private half lives only on Jayden's Mac and in a password manager. Losing it means existing installs can never update again, so it needs a second backup.
 
 ### Where updates are hosted
 
@@ -140,7 +140,7 @@ Signing stops the operating system warning people that the app is unsafe. All si
 |---|---|
 | Account | Apple Developer Program, US$99 a year (about £79), in Jayden's own name or a company's |
 | Certificate | Developer ID Application, used to sign the app |
-| Notarising | Apple scans each build and approves it, done automatically in GitHub Actions with an App Store Connect API key |
+| Notarising | Apple scans each build and approves it, an App Store Connect API key would let this run automatically from a build script |
 | Chips | One universal build that runs on Apple silicon and older Intel Macs |
 | Without it | macOS blocks the app and the person must allow it in System Settings under Privacy and Security, on every new install. Workable for Jayden alone, poor for anyone else |
 
@@ -150,7 +150,7 @@ Signing stops the operating system warning people that the app is unsafe. All si
 |---|---|---|
 | Unsigned | Free | SmartScreen shows "Windows protected your PC" on first install and the person clicks More info then Run anyway. Updates still install safely because the Tauri signature is checked |
 | Azure Artifact Signing (was Trusted Signing) | About US$10 a month, check current price | Individuals must be in the USA or Canada. UK organisations qualify, so this needs the fund or a company as the signer |
-| OV certificate from a certificate authority | Roughly £150 to £400 a year | Open to UK individuals. The key must sit in a cloud signing service or hardware token, so pick one that works from GitHub Actions |
+| OV certificate from a certificate authority | Roughly £150 to £400 a year | Open to UK individuals. The key must sit in a cloud signing service or hardware token, so pick one that works from a build script |
 
 **Recommendation (updated 10 Dec).** The app is for a small team of friends, so ship both platforms unsigned and pay nothing. Each person allows the app once on first install, using the short guide on the download page. Updates still install safely because every update file is checked against the free Tauri update signature. Paid signing only becomes worthwhile if the app is ever given to people outside the group.
 
@@ -193,27 +193,21 @@ The fund data lives on the server, and two people must never book against stale 
 
 Desktop releases are separate from web deploys. Web changes keep shipping on every merge to `main` as in 09.
 
-**To do later.** Builds run on GitHub Actions for now, as Jayden chose on 10 Dec 2026. Move them off GitHub later, for example to local builds with `npm run app:build`, which already works on any Mac or Windows PC with Rust installed. The workflow file carries the same note.
+Nothing is built on GitHub. Anyone can build the app on their own computer and upload it to a draft GitHub release. Only Jayden signs and releases, from his own Mac, so the signing key never leaves it.
 
-1. Raise the app version in `desktop/src-tauri/tauri.conf.json` and `Cargo.toml` through a pull request.
-2. Merge, then tag `desktop-v0.2.0` and push the tag.
-3. The Desktop release workflow builds a universal Mac app and a Windows installer in parallel with tauri-action and attaches them to a draft GitHub Release. There is no Apple or Microsoft signing.
-4. If the update key secret is set, both jobs also sign the update files with it.
-5. Once Cloudflare exists, the update files go to the `pm-desktop` R2 bucket with a row in `desktop_releases` on the beta channel. This step is manual for now. `npm run app:publish:local` does the same for the local dev server.
-6. Jayden tests the beta, then moves it to stable.
-
-### Cost in GitHub Actions
-
-GitHub Free includes US$12 of Actions use a month for private repos. A macOS minute costs about six times a Windows minute, so the allowance covers about 190 macOS minutes or 1,200 Windows minutes. A release should take around 15 to 20 macOS minutes with caching. Under hosted screens app releases are rare, so this is comfortable.
+1. Raise the version with `npm run app:version -- 0.2.1` on `experimental`, then commit and push.
+2. Anyone builds with `npm run app:build` (a universal Mac app, or a Windows installer) and runs `npm run app:upload`. This puts the files in a draft GitHub release named `desktop-v0.2.1`. No key is needed.
+3. Jayden runs `npm run app:release -- --version 0.2.1 --channel beta`. It downloads the draft, signs the update files with his key, uploads them to the `pm-desktop` R2 bucket and records them in `desktop_releases`. Beta goes to the experimental server only. Stable (after the code is on `main`) goes to both servers.
+4. Jayden is signing a build made on someone else's computer, so only builds from people he trusts should be released. There is no Apple or Microsoft signing.
 
 ### Update key
 
-Jayden creates the update key on Jayden's own Mac with `npm run app:keys`. Claude never sees it. The command saves it in `~/.claudia-securities/`, writes the public half to `desktop/updater-pubkey.txt` for committing, and can upload the private key and password to GitHub secrets with the GitHub CLI. Back up the key and password in a password manager.
+Jayden creates the update key on Jayden's own Mac with `npm run app:keys`. Claude never sees it. The command saves it in `~/.claudia-securities/`, writes the public half to `desktop/updater-pubkey.txt` for committing, and the key stays on that Mac. Back up the key and password in a password manager.
 
 | Secret | Where |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | GitHub secrets, set by `npm run app:keys`, plus a password manager backup |
-| Cloudflare API token with R2 write access (later) | GitHub secrets |
+| `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Not used. The key is read from `~/.claudia-securities/updater.key` on Jayden's Mac, plus a password manager backup |
+| Cloudflare sign-in for `wrangler` | Jayden's Mac only |
 
 ## Where the code goes
 
@@ -221,12 +215,10 @@ Jayden creates the update key on Jayden's own Mac with `npm run app:keys`. Claud
 desktop/
   src-tauri/        Rust native layer, Tauri config, icons, capabilities, updater
   ui/               bundled connect page (server address, channel, can't reach server)
-scripts/desktop/    app:build, app:keys, app:publish:local
+scripts/desktop/    app:build, app:upload, app:release, app:version, app:keys, app:publish:local
 worker/desktop.ts   update route and update files, outside the login
 shared/desktop/     app detection and version comparison
 shell/version/      new version banner and too-old app block
-.github/workflows/
-  desktop-release.yml
 ```
 
 The remote page gets no access to the computer. The app tells it only its version and platform, through `window.__CLAUDIA_APP__`, and the shell sends these as `X-App-Version` and `X-App-Platform`.
@@ -241,7 +233,7 @@ When Cloudflare is set up, Access needs a bypass policy for `/desktop/update/*` 
 | 1 | Build number, `X-App-Version`, new version banner, too-old app block, offline read-only mode | Built 10 Dec |
 | 2 | Tauri app that opens the local dev server, with server settings and the connect page | Built 10 Dec, needs a first run on Mac and Windows |
 | 3 | Update route, update files from R2, beta and stable channels, `app:keys`, local publish | Built 10 Dec, full install test waits for https on Cloudflare |
-| 4 | Release workflow in GitHub Actions for both platforms | Built 10 Dec, first run waits for Jayden's tag |
+| 4 | Build anywhere, upload to a draft GitHub release, Jayden signs and releases from his Mac | Built 11 Dec, first run waits for Jayden |
 | 5 | Install guide for unsigned Mac and Windows installs | In `desktop/README.md`, download page later |
 | 6 | Paid signing, only if the app goes beyond the group | Not planned |
 | 7 | Native features (pop-out windows, notifications, tray, shortcut) one at a time, each as a feature brief | Later, Jayden picks the order |
@@ -252,7 +244,7 @@ When Cloudflare is set up, Access needs a bypass policy for `/desktop/update/*` 
 1. Tauri 2, not Electron.
 2. Hosted screens. Until Cloudflare exists the app points at the local dev server, `http://localhost:5173`, and the address is a setting.
 3. Unsigned on Mac and Windows, with the one-time Open Anyway or Run anyway step.
-4. Builds on GitHub Actions for now, to be moved off GitHub later.
+4. Builds happen on people's own computers. Jayden signs and releases from his Mac (changed 11 Dec). No GitHub Actions builds.
 5. App name Claudia Securities, identifier `com.jaydenfung.claudiasecurities`.
 6. The update key is created by Jayden on Jayden's own computer with `npm run app:keys`.
 7. First version is the window, updater, version checks and offline read-only. Native extras come later.
@@ -270,4 +262,3 @@ When Cloudflare is set up, Access needs a bypass policy for `/desktop/update/*` 
 - Tauri capabilities and remote access, https://v2.tauri.app/security/capabilities/
 - Cloudflare Access for native apps and agents, https://developers.cloudflare.com/cloudflare-one/access-controls/authenticate-agents/
 - Azure Artifact Signing pricing, https://azure.microsoft.com/en-gb/pricing/details/artifact-signing/
-- GitHub Actions billing, https://docs.github.com/en/billing/concepts/product-billing/github-actions
