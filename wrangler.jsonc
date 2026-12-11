@@ -12,7 +12,7 @@
     {
       "binding": "DB",
       "database_name": "pm-prod",
-      "database_id": "REPLACE_AFTER_CREATING",
+      "database_id": "cd65facc-70d2-491f-a463-1cfedde3fa46",
       "migrations_dir": "migrations"
     }
   ],
@@ -22,8 +22,8 @@
   ],
   // Placeholders. Fill in after Cloudflare Access is set up. Never put AUTH_MODE here.
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
-    "ACCESS_AUD": "REPLACE_ACCESS_APPLICATION_AUD_TAG",
+    "ACCESS_TEAM_DOMAIN": "claudiasecurities.cloudflareaccess.com",
+    "ACCESS_AUD": "6ac162a3d60fd9ad16a15e67a6f33aa95b5ace8b1ffbf34cb5814039198e73e1",
     "MIN_APP_VERSION": "0.0.0"
   },
   "env": {
@@ -33,7 +33,7 @@
         {
           "binding": "DB",
           "database_name": "pm-preview",
-          "database_id": "REPLACE_AFTER_CREATING",
+          "database_id": "8d396e23-e3bd-4384-8f38-3230fbfe6b6e",
           "migrations_dir": "migrations"
         }
       ],
@@ -42,7 +42,7 @@
         { "binding": "MARKET_CACHE", "bucket_name": "pm-market-cache" }
       ],
       "vars": {
-        "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
+        "ACCESS_TEAM_DOMAIN": "claudiasecurities.cloudflareaccess.com",
         "ACCESS_AUD": "REPLACE_PREVIEW_ACCESS_APPLICATION_AUD_TAG",
         "MIN_APP_VERSION": "0.0.0"
       }
