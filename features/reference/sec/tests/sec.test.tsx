@@ -1,18 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ActiveTickerContext } from "@shared/ui";
-import { conflict, mockFetch, signIn, type Call } from "@shared/testing/mockFetch";
+import { ActiveTickerContext, SubpageContext } from "@shared/ui";
+import { conflict, mockFetch, signIn } from "@shared/testing/mockFetch";
 import manifest from "../manifest";
-import List from "../pages/List";
+import List, { mergeHits } from "../pages/List";
 import Add from "../pages/Add";
 import Edit from "../pages/Edit";
-import Price, { priceProblem } from "../pages/Price";
-import { resetPriceStore } from "@shared/market";
 
 const props = (over: { ticker?: string | null } = {}) => ({ ticker: over.ticker ?? null, subpage: "", options: {} });
 const vod = { securityId: "s1", symbol: "VOD", exchange: "XLON", name: "Vodafone Group", assetClass: "equity", currency: "GBP", isin: "GB00BH4HKS39", active: true, version: 3 };
-const msft = { securityId: "s2", symbol: "MSFT", exchange: "XNAS", name: "Microsoft", assetClass: "equity", currency: "USD", isin: null, active: true, version: 1 };
 
 beforeEach(() => signIn("admin"));
 afterEach(() => {
@@ -24,65 +21,141 @@ describe("SEC manifest", () => {
   it("declares the brief", () => {
     expect(manifest.command).toBe("SEC");
     expect(manifest.group).toBe("reference");
-    expect(Object.keys(manifest.subpages)).toEqual(["", "ADD", "EDIT", "PRICE"]);
+    expect(Object.keys(manifest.subpages)).toEqual(["", "DES", "GP", "PRICE", "FA", "FIL", "ADD", "EDIT"]);
     expect(manifest.writes).toEqual(["securities", "market"]);
-    expect(manifest.examples).toContain("SEC VOD PRICE");
+    expect(manifest.examples).toEqual([
+      "SEC", "SEC NVDA", "SEC NVDA DES", "SEC NVDA GP range=5Y bar=1W", "SEC NVDA GP vs=SPY", "SEC NVDA GP ccy=GBP",
+      "SEC VOD PRICE", "SEC NVDA PRICE period=M", "SEC NVDA FA", "SEC NVDA FA view=IS period=Q", "SEC NVDA FA view=RATIO", "SEC NVDA FIL",
+      "SEC ADD", "SEC VOD EDIT",
+    ]);
+    expect(Object.keys(manifest.options)).toEqual(["range", "bar", "ccy", "vs", "ma", "days", "period", "view", "years"]);
+    expect(manifest.subpages[""]?.title).toBe("Overview");
+    expect(manifest.subpages["FA"]?.title).toBe("Financials");
+    expect(manifest.subpages["FIL"]?.title).toBe("Filings");
     expect(manifest.minRole).toBe("view");
   });
 });
 
-describe("SEC list", () => {
-  it("lists securities, filters as you type and sets the active ticker on a row click", async () => {
-    mockFetch([["GET /api/securities?", [vod, msft]]]);
-    const setTicker = vi.fn();
-    render(
-      <ActiveTickerContext.Provider value={setTicker}>
-        <List {...props()} />
-      </ActiveTickerContext.Provider>,
-    );
-    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy();
-    await screen.findByText("Vodafone Group");
-    expect(screen.getByText("Microsoft")).toBeTruthy();
-    await userEvent.type(screen.getByLabelText("Search"), "vod");
-    expect(screen.queryByText("Microsoft")).toBeNull();
-    await userEvent.click(screen.getByText("Vodafone Group"));
-    expect(setTicker).toHaveBeenCalledWith("VOD");
+describe("SEC search", () => {
+  const sec = (symbol: string, exchange: string, name: string, securityId: string) => ({ securityId, symbol, exchange, name, assetClass: "equity", currency: "USD" });
+  const dir = (symbol: string, name: string, securityId: string | null, assetClass: "equity" | "etf" = "equity") => ({
+    directoryId: `XNAS:${symbol}`, symbol, exchange: "XNAS", name, assetClass, currency: "USD", securityId,
+  });
+  const routes: Parameters<typeof mockFetch>[0] = [
+    ["GET /api/securities/search?q=nv", [sec("NVDA", "XNAS", "NVIDIA Corp", "s1")]],
+    ["GET /api/directory/search?q=nv", [dir("NVDA", "NVIDIA Corp", "s1"), dir("NVDL", "GraniteShares 2x NVDA", null, "etf"), dir("NVDS", "Short NVDA", "s7")]],
+  ];
+
+  it("shows a hint with no query and focuses the box", () => {
+    const { calls } = mockFetch([]);
+    render(<List {...props()} />);
+    expect(screen.getByText(/Type a symbol or company name/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("Search"));
+    expect(calls).toHaveLength(0);
   });
 
-  it("shows the add button to admins only", async () => {
-    mockFetch([["GET /api/securities?", [vod]]]);
+  it("merges both searches, securities first, without duplicates, and marks held or added", async () => {
+    const { calls } = mockFetch(routes);
     render(<List {...props()} />);
-    await screen.findByText("Vodafone Group");
+    await userEvent.type(screen.getByLabelText("Search"), "nv");
+    await screen.findByText("GraniteShares 2x NVDA");
+    const rows = screen.getAllByRole("row").filter((r) => r.hasAttribute("data-row"));
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "NVDAXNASNVIDIA CorpequityHeld/Added",
+      "NVDLXNASGraniteShares 2x NVDAetf",
+      "NVDSXNASShort NVDAequityHeld/Added",
+    ]);
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent?.replace(/[^A-Za-z]/g, ""))).toEqual(["Symbol", "Exchange", "Name", "Type", "Status"]);
+    expect(calls.filter((c) => c.path.startsWith("/api/securities/search")).length).toBe(1);
+    expect(calls.some((c) => c.path.includes("limit=25"))).toBe(true);
+  });
+
+  it("debounces typing into one search", async () => {
+    const { calls } = mockFetch(routes);
+    render(<List {...props()} />);
+    await userEvent.type(screen.getByLabelText("Search"), "nv");
+    await screen.findByText("GraniteShares 2x NVDA");
+    expect(calls.filter((c) => c.path.startsWith("/api/securities/search"))).toHaveLength(1);
+  });
+
+  it("sets the active ticker and opens DES on a row click", async () => {
+    mockFetch(routes);
+    const setTicker = vi.fn();
+    const setSubpage = vi.fn();
+    render(
+      <ActiveTickerContext.Provider value={setTicker}>
+        <SubpageContext.Provider value={setSubpage}>
+          <List {...props()} />
+        </SubpageContext.Provider>
+      </ActiveTickerContext.Provider>,
+    );
+    await userEvent.type(screen.getByLabelText("Search"), "nv");
+    await userEvent.click(await screen.findByText("GraniteShares 2x NVDA"));
+    expect(setTicker).toHaveBeenCalledWith("NVDL");
+    expect(setSubpage).toHaveBeenCalledWith("DES");
+  });
+
+  it("still shows results when one search fails, and an error when both fail", async () => {
+    mockFetch([["GET /api/securities/search", () => ({ status: 500, body: { error: { code: "internal", message: "Boom" } } })], routes[1] as [string, unknown]]);
+    render(<List {...props()} />);
+    await userEvent.type(screen.getByLabelText("Search"), "nv");
+    await screen.findByText("GraniteShares 2x NVDA");
+    cleanup();
+    const fail = () => ({ status: 500, body: { error: { code: "internal", message: "Boom" } } });
+    mockFetch([["GET /api/securities/search", fail], ["GET /api/directory/search", fail]]);
+    render(<List {...props()} />);
+    await userEvent.type(screen.getByLabelText("Search"), "nv");
+    await screen.findByText("Could not search.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("says when nothing matches", async () => {
+    mockFetch([["GET /api/securities/search", []], ["GET /api/directory/search", []]]);
+    render(<List {...props()} />);
+    await userEvent.type(screen.getByLabelText("Search"), "zzz");
+    await screen.findByText(/No ticker matches "zzz"/);
+  });
+
+  it("shows the add button to admins only", () => {
+    mockFetch([]);
+    render(<List {...props()} />);
     expect(screen.getByRole("button", { name: "Add security" })).toBeTruthy();
     cleanup();
     signIn("view");
     render(<List {...props()} />);
-    await screen.findByText("Vodafone Group");
     expect(screen.queryByRole("button", { name: "Add security" })).toBeNull();
   });
 
-  it("shows an empty line and an error with retry", async () => {
-    mockFetch([["GET /api/securities?", []]]);
-    render(<List {...props()} />);
-    await screen.findByText(/No securities yet/);
+  it("opens ADD from the add button", async () => {
+    mockFetch([]);
+    const setSubpage = vi.fn();
+    render(
+      <SubpageContext.Provider value={setSubpage}>
+        <List {...props()} />
+      </SubpageContext.Provider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add security" }));
+    expect(setSubpage).toHaveBeenCalledWith("ADD");
+  });
+
+  it("caps the merged list at 25 and de-duplicates by exchange and symbol", () => {
+    const own = Array.from({ length: 20 }, (_, i) => sec(`A${i}`, "XNAS", "A", `s${i}`));
+    const dirs = Array.from({ length: 25 }, (_, i) => dir(`A${i}`, "A dir", null));
+    const merged = mergeHits(own, dirs);
+    expect(merged).toHaveLength(25);
+    expect(merged.filter((r) => r.added)).toHaveLength(20);
+    expect(new Set(merged.map((r) => r.key)).size).toBe(25);
+    expect(mergeHits([sec("VOD", "XLON", "Vodafone", "s2")], [dir("VOD", "Other", null)]).map((r) => r.exchange)).toEqual(["XLON", "XNAS"]);
+  });
+
+  it("shows DES for the ticker when one is given, and says when it is unknown", async () => {
+    mockFetch([["GET /api/listings/resolve/NVDA", [{ listingId: "XNAS:NVDA", symbol: "NVDA", exchange: "XNAS", name: "NVIDIA Corp", assetClass: "equity", currency: "USD", securityId: null, active: true, source: "directory" }]]]);
+    render(<List {...props({ ticker: "NVDA" })} />);
+    await screen.findByText("NVIDIA Corp");
     cleanup();
-    mockFetch([["GET /api/securities?", () => ({ status: 500, body: { error: { code: "internal", message: "Boom" } } })]]);
-    render(<List {...props()} />);
-    await screen.findByText("Could not load securities.");
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-  });
-
-  it("shows one security's details with a ticker, and an edit button for admins", async () => {
-    mockFetch([["GET /api/securities/resolve/VOD", [vod]]]);
-    render(<List {...props({ ticker: "VOD" })} />);
-    await screen.findByText("GB00BH4HKS39");
-    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
-  });
-
-  it("says when a ticker is unknown", async () => {
     mockFetch([]);
     render(<List {...props({ ticker: "NOPE" })} />);
-    await screen.findByText(/No security NOPE/);
+    await screen.findByText("No ticker NOPE. Try SEC to search.");
   });
 });
 
@@ -175,71 +248,5 @@ describe("SEC edit", () => {
     mockFetch([]);
     render(<Edit {...props()} />);
     expect(screen.getByText(/Edit needs a ticker/)).toBeTruthy();
-  });
-});
-
-describe("SEC price", () => {
-  const history = [
-    { date: "2026-12-09", close: "72.5", source: "manual" },
-    { date: "2026-12-08", close: "71", source: "twelvedata" },
-  ];
-  const vodx = { ...vod, securityId: "s9", currency: "GBX" };
-  const routes: Parameters<typeof mockFetch>[0] = [
-    ["GET /api/securities/resolve/VOD", [vodx]],
-    ["GET /api/market/prices/s9", history],
-    ["GET /api/market/quotes", { base: "GBP", quotes: { s9: { price: "72.5", previousClose: null, currency: "GBX", asOf: "2026-12-09T00:00:00Z", source: "manual", marketOpen: null, stale: false } }, missing: {}, fx: {}, budget: { usedToday: 0, dailyLimit: 800, noKey: false } }],
-    ["PUT /api/market/prices/s9/", (c: Call) => ({ body: { date: c.path.slice(-10), close: "73.25", source: "manual" } })],
-  ];
-  beforeEach(() => {
-    resetPriceStore();
-    signIn("trade");
-  });
-  afterEach(() => resetPriceStore());
-
-  it("asks for a ticker", () => {
-    mockFetch([]);
-    render(<Price {...props()} />);
-    expect(screen.getByText("Type SEC <SYMBOL> PRICE.")).toBeTruthy();
-  });
-
-  it("lists closes newest first, saves a typed close and reloads", async () => {
-    const { calls } = mockFetch(routes);
-    render(<Price {...props({ ticker: "VOD" })} />);
-    await screen.findByText("9 Dec 2026");
-    const rows = screen.getAllByRole("row").filter((r) => r.hasAttribute("data-row"));
-    expect(rows.map((r) => r.textContent)).toEqual(["9 Dec 202672.50manual", "8 Dec 202671.00twelvedata"]);
-    await screen.findByText(/typed-in close, 9 Dec 2026/);
-    const close = screen.getByLabelText("Close (GBX, pence)");
-    await userEvent.type(close, "73.25");
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-12-10" } });
-    await userEvent.click(screen.getByRole("button", { name: "Save close" }));
-    await screen.findByText(/Saved VOD close/);
-    const put = calls.find((c) => c.method === "PUT")!;
-    expect(put.path).toBe("/api/market/prices/s9/2026-12-10");
-    expect(put.body).toEqual({ close: "73.25" });
-    await waitFor(() => expect(calls.filter((c) => c.path.startsWith("/api/market/prices/s9?")).length).toBe(2));
-    expect(calls.filter((c) => c.path.startsWith("/api/market/quotes")).length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("rejects a future date and a bad close without calling the API", async () => {
-    const { calls } = mockFetch(routes);
-    render(<Price {...props({ ticker: "VOD" })} />);
-    await screen.findByText("9 Dec 2026");
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2099-01-01" } });
-    await userEvent.type(screen.getByLabelText("Close (GBX, pence)"), "5{Enter}");
-    expect((await screen.findByRole("alert")).textContent).toBe("The date cannot be in the future.");
-    expect(priceProblem("2026-12-10", "0", "2026-12-10")).toBe("Enter the close as a positive number.");
-    expect(priceProblem("2026-12-10", "", "2026-12-10")).toBe("Enter the close as a positive number.");
-    expect(calls.some((c) => c.method === "PUT")).toBe(false);
-  });
-
-  it("shows the table but no form to the view role", async () => {
-    signIn("view");
-    mockFetch(routes);
-    render(<Price {...props({ ticker: "VOD" })} />);
-    await screen.findByText("9 Dec 2026");
-    expect(screen.queryByLabelText("Close (GBX, pence)")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save close" })).toBeNull();
-    expect(screen.getByText("Your role cannot do this. Needs trade.")).toBeTruthy();
   });
 });

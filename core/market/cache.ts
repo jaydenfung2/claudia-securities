@@ -84,12 +84,12 @@ export const putStamped = <T>(cache: JsonCache, key: string, value: T, freshSeco
 export const CLOSED_FRESH_SECONDS = 3600;
 
 /**
- * Freshness while a market is open: spread the daily credits over a 390-minute session using 80%
+ * Freshness while a market is open: spread the daily credits over a 390-minute session using 70%
  * of the daily limit, for `n` provider-priced symbols plus FX pairs. Clamped to 1 to 30 minutes.
  */
 export function openFreshSeconds(n: number, dailyLimit: number): number {
   const num = 390 * 60 * Math.max(1, n) * 10;
-  const den = 8 * Math.max(1, dailyLimit);
+  const den = 7 * Math.max(1, dailyLimit);
   const s = Math.floor((num + den - 1) / den);
   return Math.min(1800, Math.max(60, s));
 }

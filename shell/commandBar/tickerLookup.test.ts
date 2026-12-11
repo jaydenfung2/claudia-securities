@@ -18,16 +18,16 @@ afterEach(() => {
 });
 
 describe("lookupTicker", () => {
-  it("returns the display symbol from /api/securities/resolve", async () => {
+  it("returns the display symbol from /api/listings/resolve", async () => {
     fetchMock.mockResolvedValue(json([sec("MSFT", "XNAS")]));
     expect(await lookupTicker("msft")).toBe("MSFT");
-    expect(fetchMock).toHaveBeenCalledWith("/api/securities/resolve/MSFT", expect.objectContaining({ method: "GET" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/listings/resolve/MSFT", expect.objectContaining({ method: "GET" }));
   });
 
   it("encodes EXCHANGE:SYMBOL and returns the bare symbol", async () => {
     fetchMock.mockResolvedValue(json([sec("MSFT", "XNAS")]));
     expect(await lookupTicker("NASDAQ:MSFT")).toBe("MSFT");
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/securities/resolve/NASDAQ%3AMSFT");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/listings/resolve/NASDAQ%3AMSFT");
   });
 
   it("takes the first active match when several exchanges list the symbol", async () => {
@@ -90,19 +90,53 @@ describe("suggestTickers", () => {
   const hit = (symbol: string, exchange: string, name: string) => ({
     securityId: `${symbol}${exchange}`, symbol, exchange, name, assetClass: "equity", currency: "USD",
   });
+  const dirHit = (symbol: string, exchange: string, name: string) => ({
+    directoryId: `${exchange}:${symbol}`, symbol, exchange, name, assetClass: "equity", currency: "USD", securityId: null,
+  });
+  /** Route fetches by URL: own securities and the directory. */
+  const route = (own: unknown, dir: unknown) =>
+    fetchMock.mockImplementation((url: string) => {
+      const v = url.startsWith("/api/directory/") ? dir : own;
+      return v instanceof Error ? Promise.reject(v) : Promise.resolve(json(v));
+    });
 
-  it("calls /api/securities/search and maps the hits", async () => {
-    fetchMock.mockResolvedValue(json([hit("MSFT", "XNAS", "Microsoft Corporation")]));
-    expect(await suggestTickers("ms f")).toEqual([{ symbol: "MSFT", name: "Microsoft Corporation", exchange: "XNAS" }]);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/securities/search?q=ms%20f&limit=10");
+  it("calls both searches and puts own securities first", async () => {
+    route([hit("MSFT", "XNAS", "Microsoft Corporation")], [dirHit("MSFA", "XNAS", "Msf Acquisition")]);
+    expect(await suggestTickers("ms f")).toEqual([
+      { symbol: "MSFT", name: "Microsoft Corporation", exchange: "XNAS" },
+      { symbol: "MSFA", name: "Msf Acquisition", exchange: "XNAS" },
+    ]);
+    const urls = fetchMock.mock.calls.map((c) => c[0]);
+    expect(urls).toContain("/api/securities/search?q=ms%20f&limit=10");
+    expect(urls).toContain("/api/directory/search?q=ms%20f&limit=10");
   });
 
-  it("keeps one suggestion per symbol", async () => {
-    fetchMock.mockResolvedValue(json([hit("VOD", "XLON", "Vodafone Group Plc"), hit("VOD", "XNAS", "Vodafone ADR")]));
+  it("keeps one suggestion per symbol across both sources", async () => {
+    route(
+      [hit("VOD", "XLON", "Vodafone Group Plc"), hit("VOD", "XNAS", "Vodafone ADR")],
+      [dirHit("VOD", "XNAS", "Vodafone Directory")],
+    );
     expect(await suggestTickers("vod")).toEqual([{ symbol: "VOD", name: "Vodafone Group Plc", exchange: "XLON" }]);
   });
 
-  it("gives nothing for empty text without calling, and nothing on errors", async () => {
+  it("caps at 10", async () => {
+    route(
+      Array.from({ length: 6 }, (_, i) => hit(`A${i}`, "XNAS", "a")),
+      Array.from({ length: 10 }, (_, i) => dirHit(`B${i}`, "XNAS", "b")),
+    );
+    const out = await suggestTickers("x");
+    expect(out).toHaveLength(10);
+    expect(out[6]?.symbol).toBe("B0");
+  });
+
+  it("still returns one source when the other fails", async () => {
+    route(new TypeError("offline"), [dirHit("NVDA", "XNAS", "NVIDIA")]);
+    expect(await suggestTickers("nv")).toEqual([{ symbol: "NVDA", name: "NVIDIA", exchange: "XNAS" }]);
+    route([hit("MSFT", "XNAS", "Microsoft")], new TypeError("offline"));
+    expect(await suggestTickers("ms")).toEqual([{ symbol: "MSFT", name: "Microsoft", exchange: "XNAS" }]);
+  });
+
+  it("gives nothing for empty text without calling, and nothing when both fail", async () => {
     expect(await suggestTickers(" ")).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockRejectedValue(new TypeError("offline"));

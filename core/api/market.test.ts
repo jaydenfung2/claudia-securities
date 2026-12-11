@@ -148,18 +148,18 @@ describe("quotes", () => {
     expect(r.json.missing).toEqual({});
   });
 
-  it("stops calling the provider at 95% of the daily limit", async () => {
+  it("stops quote calls at 70% of the daily limit", async () => {
     seedSecurities();
-    ctx.raw.exec(`INSERT INTO provider_usage (provider, day, credits) VALUES ('twelvedata','2026-12-10',95)`);
+    ctx.raw.exec(`INSERT INTO provider_usage (provider, day, credits) VALUES ('twelvedata','2026-12-10',70)`);
     const r = await call("GET", "/api/market/quotes?ids=s_aapl", { env: withKey({ TWELVE_DATA_DAILY_CREDITS: "100" }) });
     expect(calls).toHaveLength(0);
     expect(r.json.missing["s_aapl"]).toBe("budget");
-    expect(r.json.budget).toEqual({ usedToday: 95, dailyLimit: 100, noKey: false });
-    // 94 used still leaves one credit
-    ctx.raw.exec(`UPDATE provider_usage SET credits = 94`);
+    expect(r.json.budget).toEqual({ usedToday: 70, dailyLimit: 100, noKey: false });
+    // 69 used still leaves one credit
+    ctx.raw.exec(`UPDATE provider_usage SET credits = 69`);
     const r2 = await call("GET", "/api/market/quotes?ids=s_aapl", { env: withKey({ TWELVE_DATA_DAILY_CREDITS: "100" }) });
     expect(r2.json.quotes["s_aapl"]).toBeDefined();
-    expect(usage()).toEqual([{ credits: 95 }]);
+    expect(usage()).toEqual([{ credits: 70 }]);
   });
 
   it("uses a new usage row for a new UTC day", async () => {
@@ -284,5 +284,213 @@ describe("prices", () => {
     expect((await put("s_vod/2026-12-09", { close: "1", extra: 1 })).status).toBe(400);
     expect((await put("nope/2026-12-09", { close: "1" })).status).toBe(404);
     expect(ctx.raw.prepare("SELECT COUNT(*) AS n FROM audit_log").get()).toEqual({ n: 0 });
+  });
+});
+
+// ---------------------------------------------------------------- listings, detail, history, logo
+
+const NVDA_DIR = `INSERT INTO security_directory (directory_id, symbol, exchange, name, asset_class, currency, active) VALUES
+  ('XNAS:NVDA','NVDA','XNAS','NVIDIA','equity','USD',1)`;
+
+describe("quotes for listing ids", () => {
+  it("quotes a directory-only ticker, keyed by the id as sent, with detail", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = (url) =>
+      url.pathname === "/quote"
+        ? { ...quoteBody("NVDA"), open: "10", high: "11", low: "9", volume: "1000", average_volume: "2000", fifty_two_week: { low: "5", high: "12" } }
+        : defaultHandler(url);
+    const r = await call("GET", "/api/market/quotes?ids=XNAS:NVDA", { env: withKey() });
+    expect(r.json.quotes["XNAS:NVDA"]).toMatchObject({
+      price: "10.5",
+      detail: { open: "10", high: "11", low: "9", volume: "1000", averageVolume: "2000", week52Low: "5", week52High: "12" },
+    });
+    expect(r.json.missing).toEqual({});
+  });
+
+  it("reports a directory-only ticker as no_key without a key and unknown listings as provider_error", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    const r = await call("GET", "/api/market/quotes?ids=XNAS:NVDA,XNAS:NOPE");
+    expect(r.json.missing).toEqual({ "XNAS:NVDA": "no_key", "XNAS:NOPE": "provider_error" });
+  });
+
+  it("shares the cache with the securityId and prefers securities", async () => {
+    seedSecurities();
+    await call("GET", "/api/market/quotes?ids=s_aapl", { env: withKey() });
+    const before = calls.length;
+    const r = await call("GET", "/api/market/quotes?ids=XNAS:AAPL", { env: withKey() });
+    expect(calls.length).toBe(before);
+    expect(r.json.quotes["XNAS:AAPL"]).toMatchObject({ price: "10.5" });
+  });
+
+  it("falls back to the manual daily price of a securities listing", async () => {
+    seedSecurities();
+    ctx.raw.exec(`INSERT INTO prices_daily (security_id, date, close, source) VALUES ('s_vod','2026-12-09','70.5','manual')`);
+    const r = await call("GET", "/api/market/quotes?ids=XLON:VOD", { env: withKey() });
+    expect(r.json.quotes["XLON:VOD"]).toMatchObject({ price: "70.5", source: "manual" });
+    expect(r.json.quotes["XLON:VOD"].detail).toBeUndefined();
+  });
+});
+
+describe("listings", () => {
+  it("resolves securities-only, directory-only and both (deduplicated), and 404s", async () => {
+    seedSecurities();
+    ctx.raw.exec(NVDA_DIR);
+    ctx.raw.exec(`INSERT INTO security_directory (directory_id, symbol, exchange, name, asset_class, currency, active) VALUES
+      ('XNAS:AAPL','AAPL','XNAS','Apple Inc','equity','USD',1), ('XNYS:AAPL','AAPL','XNYS','Apple NYSE','equity','USD',0)`);
+    const sec = await call("GET", "/api/listings/resolve/VOD", { as: "view" });
+    expect(sec.json).toEqual([
+      { listingId: "XLON:VOD", symbol: "VOD", exchange: "XLON", name: "Vodafone", assetClass: "equity", currency: "GBX", securityId: "s_vod", active: true, source: "securities" },
+    ]);
+    const dir = await call("GET", "/api/listings/resolve/nvda");
+    expect(dir.json).toEqual([
+      { listingId: "XNAS:NVDA", symbol: "NVDA", exchange: "XNAS", name: "NVIDIA", assetClass: "equity", currency: "USD", securityId: null, active: true, source: "directory" },
+    ]);
+    const both = await call("GET", "/api/listings/resolve/AAPL");
+    expect(both.json.map((l: { listingId: string; source: string; active: boolean }) => [l.listingId, l.source, l.active])).toEqual([
+      ["XNAS:AAPL", "securities", true],
+      ["XNYS:AAPL", "directory", false],
+    ]);
+    expect(both.json[0].name).toBe("Apple");
+    const pref = await call("GET", "/api/listings/resolve/NASDAQ:AAPL");
+    expect(pref.json).toHaveLength(1);
+    expect((await call("GET", "/api/listings/resolve/ZZZZ")).status).toBe(404);
+    expect((await call("GET", "/api/listings/resolve/XLON:NVDA")).status).toBe(404);
+  });
+
+  it("returns one listing by id", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    const r = await call("GET", "/api/listings/XNAS:NVDA");
+    expect(r.status).toBe(200);
+    expect(r.json.source).toBe("directory");
+    expect((await call("GET", "/api/listings/XNAS:NOPE")).status).toBe(404);
+    expect((await call("GET", "/api/listings/garbage")).status).toBe(404);
+  });
+});
+
+const series = (rows: [string, string][], currency = "USD") => ({
+  meta: { symbol: "NVDA", currency },
+  values: rows.map(([d, c]) => ({ datetime: d, open: c, high: c, low: c, close: c, volume: "100" })),
+  status: "ok",
+});
+
+describe("history", () => {
+  const histHandler = (url: URL) => (url.pathname === "/time_series" ? series([["2026-12-08", "9"], ["2026-12-09", "10"]]) : defaultHandler(url));
+  const tsCalls = () => calls.filter((u) => u.pathname === "/time_series");
+
+  it("fetches, stores in R2 and serves a fresh copy without another provider call", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = histHandler;
+    const r = await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    expect(r.json).toMatchObject({ listingId: "XNAS:NVDA", currency: "USD", source: "twelvedata", stale: false, reason: null, retryAfterSeconds: null });
+    expect(r.json.bars.map((b: { date: string }) => b.date)).toEqual(["2026-12-08", "2026-12-09"]);
+    expect(usage()).toEqual([{ credits: 1 }]);
+    clock = new Date(clock.getTime() + 3600_000); // same US session
+    await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    expect(tsCalls()).toHaveLength(1);
+  });
+
+  it("refetches after the next US close", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = histHandler;
+    await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() }); // Thu 10:00Z, before Thu close
+    clock = new Date("2026-12-10T22:00:00Z"); // after 16:30 New York (21:30Z)
+    await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    expect(tsCalls()).toHaveLength(2);
+    await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    expect(tsCalls()).toHaveLength(2);
+  });
+
+  it("serves manual closes for a market the plan does not price", async () => {
+    seedSecurities();
+    ctx.raw.exec(`INSERT INTO prices_daily (security_id, date, close, source) VALUES ('s_vod','2026-12-09','71','manual'),('s_vod','2026-12-08','70','manual')`);
+    const r = await call("GET", "/api/market/history/XLON:VOD", { env: withKey() });
+    expect(r.json).toEqual({
+      listingId: "XLON:VOD", currency: "GBX", source: "manual", fetchedAt: null, stale: false, reason: null, retryAfterSeconds: null,
+      bars: [
+        { date: "2026-12-08", open: 70, high: 70, low: 70, close: 70, volume: null },
+        { date: "2026-12-09", open: 71, high: 71, low: 71, close: 71, volume: null },
+      ],
+    });
+    const none = await call("GET", "/api/market/history/XLON:BP", { env: withKey() });
+    expect(none.json).toMatchObject({ bars: [], reason: "not_covered" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("serves an empty answer with no_key, and 404s for unknown listings", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    const r = await call("GET", "/api/market/history/XNAS:NVDA");
+    expect(r.json).toMatchObject({ bars: [], reason: "no_key", stale: false });
+    expect((await call("GET", "/api/market/history/XNAS:NOPE", { env: withKey() })).status).toBe(404);
+  });
+
+  it("serves the stored copy as stale when the budget is out, with a retry hint for the minute window", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = histHandler;
+    await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    clock = new Date("2026-12-10T22:00:00Z");
+    resetMinuteWindow();
+    handler = () => ({ code: 429, message: "slow", status: "error" });
+    const r = await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    expect(r.json).toMatchObject({ stale: true, reason: "budget" });
+    expect(r.json.bars).toHaveLength(2);
+    expect(r.json.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(r.json.retryAfterSeconds).toBeLessThanOrEqual(60);
+  });
+
+  it("gives null retry when the daily cap is the limit, and empty bars with no stored copy", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    ctx.raw.exec(`INSERT INTO provider_usage (provider, day, credits) VALUES ('twelvedata','2026-12-10',95)`);
+    const r = await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey({ TWELVE_DATA_DAILY_CREDITS: "100" }) });
+    expect(r.json).toMatchObject({ bars: [], reason: "budget", retryAfterSeconds: null });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("uses the pages lane (95%) where quotes stop at 70%", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = histHandler;
+    ctx.raw.exec(`INSERT INTO provider_usage (provider, day, credits) VALUES ('twelvedata','2026-12-10',80)`);
+    const r = await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey({ TWELVE_DATA_DAILY_CREDITS: "100" }) });
+    expect(r.json.bars).toHaveLength(2);
+  });
+
+  it("reports provider_error on other failures", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = () => new Response("boom", { status: 500 });
+    const r = await call("GET", "/api/market/history/XNAS:NVDA", { env: withKey() });
+    expect(r.json).toMatchObject({ bars: [], reason: "provider_error" });
+    expect(r.text).not.toContain(KEY);
+  });
+
+  it("serves an FX pair without a listing row", async () => {
+    handler = (url) => (url.pathname === "/time_series" ? series([["2026-12-09", "1.25"]], "USD") : defaultHandler(url));
+    const r = await call("GET", "/api/market/history/FX:GBPUSD", { env: withKey() });
+    expect(r.json).toMatchObject({ listingId: "FX:GBPUSD", currency: "USD", source: "twelvedata" });
+    expect(r.json.bars[0].volume).toBeNull();
+    expect(calls[0]?.searchParams.get("symbol")).toBe("GBP/USD");
+  });
+});
+
+describe("logo", () => {
+  const logoCalls = () => calls.filter((u) => u.pathname === "/logo");
+  it("fetches once, then serves from the store for 30 days", async () => {
+    ctx.raw.exec(NVDA_DIR);
+    handler = (url) => (url.pathname === "/logo" ? { meta: { symbol: "NVDA" }, url: "https://logo.example/nvda.png" } : defaultHandler(url));
+    const r = await call("GET", "/api/market/logo/XNAS:NVDA", { env: withKey() });
+    expect(r.json).toEqual({ url: "https://logo.example/nvda.png" });
+    await call("GET", "/api/market/logo/XNAS:NVDA", { env: withKey() });
+    expect(logoCalls()).toHaveLength(1);
+    clock = new Date(clock.getTime() + 31 * 86_400_000);
+    await call("GET", "/api/market/logo/XNAS:NVDA", { env: withKey() });
+    expect(logoCalls()).toHaveLength(2);
+  });
+
+  it("returns null without a key, for unpriced markets and on failure", async () => {
+    seedSecurities();
+    ctx.raw.exec(NVDA_DIR);
+    expect((await call("GET", "/api/market/logo/XNAS:NVDA")).json).toEqual({ url: null });
+    expect((await call("GET", "/api/market/logo/XLON:VOD", { env: withKey() })).json).toEqual({ url: null });
+    handler = () => new Response("boom", { status: 500 });
+    expect((await call("GET", "/api/market/logo/XNAS:NVDA", { env: withKey() })).json).toEqual({ url: null });
+    expect((await call("GET", "/api/market/logo/XNAS:NOPE", { env: withKey() })).status).toBe(404);
   });
 });
