@@ -4,6 +4,7 @@ import { directoryApp } from "./directory";
 import { marketApp } from "./market";
 import { portfolioApp } from "./portfolio";
 import { securitiesApp } from "./securities";
+import { usersApp } from "./users";
 
 /** Core (non-feature) API modules, mounted by worker/index.ts under /api. Always behind authenticate. */
 export const coreMounts: { path: string; app: Hono<AppEnv> }[] = [
@@ -11,4 +12,5 @@ export const coreMounts: { path: string; app: Hono<AppEnv> }[] = [
   { path: "/portfolio", app: portfolioApp },
   { path: "/market", app: marketApp },
   { path: "/directory", app: directoryApp },
+  { path: "/users", app: usersApp },
 ];

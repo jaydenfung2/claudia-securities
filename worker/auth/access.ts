@@ -29,6 +29,9 @@ function isLocalHost(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1";
 }
 
+/** wrangler.jsonc ships with REPLACE_... values until Cloudflare Access is set up. */
+const isPlaceholder = (v: string) => v.includes("REPLACE");
+
 const unauthenticated = (msg = "Sign in required.") => new ApiError("unauthenticated", msg);
 
 /**
@@ -52,11 +55,12 @@ export async function verifyAccess(
     return { email: env.DEV_USER_EMAIL };
   }
 
+  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD || isPlaceholder(env.ACCESS_TEAM_DOMAIN) || isPlaceholder(env.ACCESS_AUD)) {
+    throw new ApiError("unavailable", "Login is not configured yet.");
+  }
+
   const token = request.headers.get(ACCESS_JWT_HEADER);
   if (!token) throw unauthenticated();
-  if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
-    throw unauthenticated("Access is not configured.");
-  }
 
   try {
     const { payload } = await jwtVerify(token, jwks ?? defaultJwks(env.ACCESS_TEAM_DOMAIN), {

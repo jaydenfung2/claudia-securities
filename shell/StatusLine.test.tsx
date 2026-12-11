@@ -1,0 +1,32 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useAuthStore } from "./auth/authStore";
+import { StatusLine } from "./StatusLine";
+
+const user = { userId: "u1", email: "a@b.c", username: "ab", initials: "AB", role: "trade" as const };
+
+afterEach(cleanup);
+
+describe("StatusLine user menu", () => {
+  it("shows email, role and Sign out, and navigates to the logout URL", () => {
+    useAuthStore.setState({ phase: "ok", user, devFallback: false });
+    const navigate = vi.fn();
+    render(<StatusLine navigate={navigate} />);
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "AB" }));
+    expect(screen.getByText("a@b.c")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(navigate).toHaveBeenCalledWith("/cdn-cgi/access/logout");
+  });
+
+  it("closes on Escape and on an outside click", () => {
+    useAuthStore.setState({ phase: "ok", user, devFallback: false });
+    render(<StatusLine navigate={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "AB" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "AB" }));
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});

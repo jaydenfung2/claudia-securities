@@ -1,5 +1,6 @@
 import { getAppInfo } from "../desktop/appInfo";
 import { useConnectivityStore } from "./connectivity";
+import { useSessionStore } from "./session";
 
 /** Error thrown for every failed API call. status 0 means the network failed. */
 export class ApiError extends Error {
@@ -14,6 +15,8 @@ export class ApiError extends Error {
 }
 
 const OFFLINE_MESSAGE = "You're offline. Changes are switched off until the connection is back.";
+
+const SIGNED_OUT_MESSAGE = "Your session has ended. Sign in again.";
 
 function assertApiPath(path: string): void {
   // Relative /api/* only: the browser never calls outside services (doc 06).
@@ -32,6 +35,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const init: RequestInit = {
     method,
     credentials: "same-origin",
+    // Access answers an expired cookie with a cross-origin 302. Do not follow it.
+    redirect: "manual",
     headers: {
       Accept: "application/json",
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -53,7 +58,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(0, "network", "Could not reach the server.");
   }
 
+  // The server was reachable, even if it says the sign-in has ended.
   useConnectivityStore.getState().markOnline();
+
+  if (res.type === "opaqueredirect" || res.status === 0 || res.status === 401) {
+    useSessionStore.getState().markSignedOut();
+    throw new ApiError(401, "signed_out", SIGNED_OUT_MESSAGE);
+  }
+
   const text = await res.text();
   let json: unknown;
   let parsed = false;
