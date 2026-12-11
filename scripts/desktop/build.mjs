@@ -1,11 +1,13 @@
 // Builds the desktop app on this computer. Run with: npm run app:build
-// No signing key is needed. The owner signs update files later, in npm run app:release.
+// If the update key is available (TAURI_SIGNING_PRIVATE_KEY, or ~/.claudia-securities/updater.key) and the public key
+// file exists, this also makes signed update files. Otherwise it builds without them and no key is needed:
+// the owner can sign later with npm run app:release.
 // Mac builds universal (Apple Silicon and Intel) by default. Add --native to build for this Mac only (local testing).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopDir, pubkeyFile, srcTauri, tauri } from "./_util.mjs";
+import { desktopDir, keyFile, promptHidden, pubkeyFile, srcTauri, tauri } from "./_util.mjs";
 
 const native = process.argv.includes("--native");
 const bundles = { darwin: "app,dmg", win32: "nsis", linux: "deb" }[process.platform];
@@ -34,10 +36,22 @@ if (process.platform === "darwin" && !native) {
   targetDir = join("universal-apple-darwin", "release");
 }
 
-// The public key lets the built app check updates. It is not secret. Update files are NOT created here.
+// The public key lets the built app check updates. It is not secret.
+// With the private key available as well, the build also makes signed update files.
+let signing = false;
+const env = { ...process.env };
 if (existsSync(pubkeyFile)) {
   const pubkey = readFileSync(pubkeyFile, "utf8").trim();
   const config = { plugins: { updater: { pubkey } } };
+  const haveKey = Boolean(env.TAURI_SIGNING_PRIVATE_KEY) || existsSync(keyFile);
+  if (haveKey) {
+    signing = true;
+    config.bundle = { createUpdaterArtifacts: true };
+    if (!env.TAURI_SIGNING_PRIVATE_KEY) env.TAURI_SIGNING_PRIVATE_KEY = keyFile;
+    if (env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === undefined) {
+      env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = await promptHidden("Update key password: ");
+    }
+  }
   const configPath = join(mkdtempSync(join(tmpdir(), "claudia-tauri-")), "updater.json");
   writeFileSync(configPath, JSON.stringify(config));
   args.push("--config", configPath);
@@ -47,8 +61,9 @@ if (existsSync(pubkeyFile)) {
       "Run npm run app:keys once (owner only) to set that up.",
   );
 }
+console.log(signing ? "Signing update files with the update key." : "Building without update files (no update key found).");
 
-const result = tauri(args, { cwd: desktopDir });
+const result = tauri(args, { cwd: desktopDir, env });
 if (result.status !== 0) process.exit(result.status ?? 1);
 
 console.log(`\nDone. Outputs are under ${join(srcTauri, "target", targetDir, "bundle")}`);

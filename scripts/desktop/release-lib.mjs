@@ -201,3 +201,43 @@ export function downloadBase(channel) {
   if (channel === "beta") return PREVIEW_URL;
   throw new Error(`Channel must be beta or stable, got "${channel}".`);
 }
+
+// ---- Release planning (GitHub Actions) ----
+
+/** Beta version for a CI run, e.g. 0.2.1 and run 4 -> 0.2.1-beta.4. */
+export function betaVersion(base, runNumber) {
+  const n = Number(runNumber);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`Run number must be a whole number of 1 or more, got "${runNumber}".`);
+  if (!/^\d+\.\d+\.\d+$/.test(String(base))) throw new Error(`Base version must be plain X.Y.Z, got "${base}".`);
+  return `${base}-beta.${n}`;
+}
+
+/**
+ * Decides whether a push should build and release.
+ * Returns { release, version, reason }. Skipping is a normal answer, not an error.
+ */
+export function planRelease({ channel, base, alreadyStable, runNumber }) {
+  if (!["beta", "stable"].includes(channel)) throw new Error(`Channel must be beta or stable, got "${channel}".`);
+  if (!/^\d+\.\d+\.\d+$/.test(String(base))) {
+    throw new Error(`The app version must be plain X.Y.Z for automatic releases, got "${base}".`);
+  }
+  if (channel === "stable") {
+    if (alreadyStable) {
+      return {
+        release: false,
+        version: base,
+        reason: `Version ${base} is already released. Bump it with npm run app:version -- <next> to release again.`,
+      };
+    }
+    return { release: true, version: base, reason: `Releasing ${base} as stable.` };
+  }
+  if (alreadyStable) {
+    return {
+      release: false,
+      version: base,
+      reason: `Version ${base} is already stable, so betas of it would never be offered. Bump the version to make new betas.`,
+    };
+  }
+  const version = betaVersion(base, runNumber);
+  return { release: true, version, reason: `Releasing ${version} as beta.` };
+}

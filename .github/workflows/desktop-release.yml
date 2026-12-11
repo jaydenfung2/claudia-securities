@@ -1,0 +1,240 @@
+# Builds, signs and publishes the desktop app (Mac universal and Windows).
+#   push to experimental -> beta release   (version X.Y.Z-beta.<run number>, experimental server only)
+#   push to main         -> stable release (version X.Y.Z, both servers), only when X.Y.Z is new
+# Bump the version with npm run app:version -- X.Y.Z on experimental. Once X.Y.Z is stable, later pushes
+# skip with a notice until the version is bumped again. The workflow only runs when app code changes.
+#
+# Cost: the macOS build is the expensive part (macOS minutes are billed at 10 times the Linux rate).
+# That is why the paths filter is narrow and a skipped plan never starts the build.
+#
+# Secrets:
+#   TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the update signing key, build job only
+#   CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID                    plan and publish jobs only
+# The signing key is a repo secret, so anyone with write access to the repo could reach it (for example by
+# pushing a workflow that prints it). Jayden accepted this on 11 Dec 2026. Only give write access to people
+# he trusts. If the key leaks, make a new one with npm run app:keys -- --force and everyone reinstalls by hand.
+name: Desktop release
+
+on:
+  push:
+    branches: [main, experimental]
+    paths:
+      - "shell/**"
+      - "features/**"
+      - "core/**"
+      - "shared/**"
+      - "desktop/**"
+      - "scripts/desktop/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - ".github/workflows/desktop-release.yml"
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes (default is the latest commit message)
+        required: false
+
+concurrency:
+  group: desktop-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - name: Pick channel
+        id: channel
+        run: |
+          case "$GITHUB_REF_NAME" in
+            main) echo "channel=stable" >> "$GITHUB_OUTPUT" ;;
+            experimental) echo "channel=beta" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Desktop releases only run from main or experimental, not $GITHUB_REF_NAME."; exit 1 ;;
+          esac
+
+      # actions/checkout cannot fetch SHA-256 repositories, so check out by hand.
+      - name: Checkout (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Plan release
+        id: plan
+        run: node scripts/desktop/release-plan.mjs --channel "${{ steps.channel.outputs.channel }}" --run-number "${{ github.run_number }}"
+
+      - name: Report skip
+        if: steps.plan.outputs.release != 'true'
+        env:
+          REASON: ${{ steps.plan.outputs.reason }}
+        run: |
+          echo "::notice::$REASON"
+          echo "Desktop release skipped. $REASON" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mac
+            os: macos-latest
+            args: --target universal-apple-darwin --bundles app,dmg
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+            bundle_dir: desktop/src-tauri/target/universal-apple-darwin/release/bundle
+          - name: windows
+            os: windows-latest
+            args: --bundles nsis
+            rust_targets: ""
+            bundle_dir: desktop/src-tauri/target/release/bundle
+    runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories, so check out by hand.
+      - name: Checkout (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Install
+        run: npm ci
+
+      - name: Check signing setup
+        run: |
+          if [ ! -s desktop/updater-pubkey.txt ]; then
+            echo "::error::desktop/updater-pubkey.txt is missing. Run npm run app:keys and commit the public key."
+            exit 1
+          fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The TAURI_SIGNING_PRIVATE_KEY repo secret is empty or not set. Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      # The temp config sets the CI version, turns on update files and adds the public key.
+      # beforeBuildCommand in tauri.conf.json builds the screens.
+      - name: Build and sign
+        working-directory: desktop
+        run: |
+          config="$RUNNER_TEMP/tauri-ci.json"
+          node -e '
+            const fs = require("fs");
+            const pubkey = fs.readFileSync("updater-pubkey.txt", "utf8").trim();
+            fs.writeFileSync(process.argv[1], JSON.stringify({
+              version: process.env.VERSION,
+              plugins: { updater: { pubkey } },
+              bundle: { createUpdaterArtifacts: true },
+            }));
+          ' "$config"
+          node ../node_modules/@tauri-apps/cli/tauri.js build ${{ matrix.args }} --config "$config"
+
+      - name: Collect files
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          b="${{ matrix.bundle_dir }}"
+          if [ "${{ matrix.name }}" = "mac" ]; then
+            cp "$b"/macos/*.app.tar.gz "$b"/macos/*.app.tar.gz.sig "$b"/dmg/*.dmg "$out"/
+          else
+            cp "$b"/nsis/*-setup.exe "$b"/nsis/*-setup.exe.sig "$out"/
+          fi
+          ls -l "$out"
+          echo "OUT_DIR=$out" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories, so check out by hand.
+      - name: Checkout (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: desktop-*
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          ls -l artifacts
+          notes="$INPUT_NOTES"
+          if [ -z "$notes" ]; then notes="$(git log -1 --format=%s) (${GITHUB_SHA::7})"; fi
+          node scripts/desktop/publish.mjs --channel "$CHANNEL" --version "$VERSION" --dir artifacts --notes "$notes"
