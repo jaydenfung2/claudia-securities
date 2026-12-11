@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useApi, usePortfolio, type Listing, type LogoResponse, type Position, type Trade } from "@shared/api";
+import { useApi, usePortfolio, type FilingsResponse, type FundamentalsResponse, type Listing, type LogoResponse, type Position, type Trade } from "@shared/api";
 import { formatDay } from "@shared/format";
 import { formatDecimal, mul, round, sub } from "@shared/decimal";
 import { priceKeyOf } from "@shared/api";
@@ -9,6 +9,7 @@ import { Amount, Button, useSetSubpage, useWindowStatus } from "@shared/ui";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { QuoteStrip } from "../QuoteStrip";
 import { dec } from "../calc";
+import { currenciesMatch, fiscalYearEndText, fmtCap, marketCapOf } from "../fa";
 import { ListingGate } from "./ListingGate";
 
 const US_MICS = ["XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG"];
@@ -102,6 +103,49 @@ function OurPosition({
   );
 }
 
+function Company({ listing, price, priceCurrency }: { listing: Listing; price: string | null; priceCurrency: string | null }) {
+  const openSubpage = useSetSubpage();
+  const id = encodeURIComponent(listing.listingId);
+  const filings = useApi<FilingsResponse>(`/api/fundamentals/${id}/filings`);
+  const fa = useApi<FundamentalsResponse>(`/api/fundamentals/${id}`);
+  const f = filings.data;
+  const r = fa.data;
+  const na = <span className="muted">n/a</span>;
+  const wait = <span className="muted">...</span>;
+  const noFiler = (f?.reason === "not_us" || f?.reason === "no_filer") && (r?.reason === "not_us" || r?.reason === "no_filer");
+  const fye = fiscalYearEndText(f?.fiscalYearEnd);
+  const shares = r?.sharesOutstanding ?? null;
+  const px = dec(price) ? Number(price) : null;
+  const cap = shares && currenciesMatch(priceCurrency, r?.currency ?? null) ? marketCapOf(px, shares.value) : null;
+  const filingsLoading = filings.loading && !f;
+  const factsLoading = fa.loading && !r;
+  return (
+    <div className="sec-block">
+      <h2 className="page__subheading">Company</h2>
+      {noFiler ? (
+        <p className="muted">{f?.reason === "not_us" ? "No SEC company facts for this listing." : "No SEC filer found for this ticker."}</p>
+      ) : (
+        <dl className="sec-dl">
+          <dt>Industry</dt>
+          <dd>{filingsLoading ? wait : (f?.industry ?? na)}</dd>
+          <dt>Fiscal year end</dt>
+          <dd>{filingsLoading ? wait : (fye ?? na)}</dd>
+          <dt>Shares outstanding</dt>
+          <dd>
+            {factsLoading ? wait : shares ? `${(shares.value / 1e6).toLocaleString("en-GB", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}m as at ${formatDay(shares.asOf)}` : na}
+          </dd>
+          <dt>Market cap (approx.)</dt>
+          <dd>{factsLoading ? wait : cap !== null ? `${fmtCap(cap)} ${priceCurrency ?? ""}`.trim() : na}</dd>
+        </dl>
+      )}
+      <div className="sec-actions">
+        <Button onClick={() => openSubpage("FA")}>Financials</Button>
+        <Button onClick={() => openSubpage("FIL")}>Filings</Button>
+      </div>
+    </div>
+  );
+}
+
 function DesBody({ listing }: { listing: Listing }) {
   const key = priceKeyOf(listing);
   const prices = usePrices([key]);
@@ -143,7 +187,7 @@ function DesBody({ listing }: { listing: Listing }) {
         {isAdmin && listing.securityId && <Button onClick={() => openSubpage("EDIT")}>Edit</Button>}
       </div>
       {US_MICS.includes(listing.exchange) && (
-        <p className="sec-note">Company facts from SEC filings are coming with FA.</p>
+        <Company listing={listing} price={quote?.price ?? null} priceCurrency={quote?.currency ?? null} />
       )}
       <OurPosition
         listing={listing}
