@@ -43,6 +43,16 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
+/**
+ * Headers the native layer sets itself and refuses from the page (see header_blocked in
+ * desktop/src-tauri/src/native.rs). Dropped here so one stray header cannot fail every call.
+ */
+const NATIVE_ONLY_HEADER = /^(cookie|host|content-length|transfer-encoding|connection|authorization|user-agent|origin|referer|x-app-.*|cf-.*|proxy-.*|sec-.*)$/i;
+
+export function allowedHeaders(headers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !NATIVE_ONLY_HEADER.test(name)));
+}
+
 export const nativePlatform: Platform = {
   kind: "app",
   server(method, path, body, headers) {
@@ -50,7 +60,7 @@ export const nativePlatform: Platform = {
       method,
       path,
       ...(body !== undefined ? { body } : {}),
-      ...(headers !== undefined ? { headers } : {}),
+      ...(headers !== undefined ? { headers: allowedHeaders(headers) } : {}),
     });
   },
   external(source: ExternalSource, pathAndQuery: string) {

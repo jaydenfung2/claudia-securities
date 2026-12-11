@@ -1,7 +1,7 @@
 import { getAppInfo } from "../desktop/appInfo";
 import { matchLocalRoute } from "../local/router";
 import { syncNow } from "../local/sync";
-import { getPlatform, type RawResponse } from "../platform";
+import { getPlatform, PlatformNetworkError, type RawResponse } from "../platform";
 import { useConnectivityStore } from "./connectivity";
 import { useSessionStore } from "./session";
 
@@ -58,7 +58,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const headers: Record<string, string> = {
     Accept: "application/json",
     ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-    ...(app ? { "X-App-Version": app.version, "X-App-Platform": app.platform } : {}),
+    // In the bundled app the native layer adds these itself and refuses them from the page.
+    ...(app && getPlatform().kind !== "app" ? { "X-App-Version": app.version, "X-App-Platform": app.platform } : {}),
   };
   const payload = body !== undefined ? JSON.stringify(body) : undefined;
 
@@ -70,7 +71,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   let res: RawResponse;
   try {
     res = await getPlatform().server(method, path, payload, headers);
-  } catch {
+  } catch (e) {
+    if (!(e instanceof PlatformNetworkError)) {
+      // The app's native layer refused the call (not a connection problem): show why.
+      throw new ApiError(500, "app_error", e instanceof Error && e.message ? e.message : "The app could not make that request.");
+    }
     useConnectivityStore.getState().markOffline();
     throw new ApiError(0, "network", "Could not reach the server.");
   }

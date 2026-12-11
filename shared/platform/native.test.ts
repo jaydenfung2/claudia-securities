@@ -89,3 +89,12 @@ describe("helpers and registration", () => {
     expect(getPlatform().kind).toBe("app");
   });
 });
+
+describe("allowedHeaders", () => {
+  it("drops headers the native layer owns and keeps the rest", async () => {
+    const { allowedHeaders } = await import("./native");
+    expect(
+      allowedHeaders({ Accept: "application/json", "Content-Type": "application/json", "X-App-Version": "1", "x-app-platform": "macos", Cookie: "a=b", "CF-Access-Token": "t" }),
+    ).toEqual({ Accept: "application/json", "Content-Type": "application/json" });
+  });
+});

@@ -21,7 +21,7 @@ export function VersionWatcher() {
       try {
         const meta = await api.get<Meta>("/api/meta");
         if (cancelled) return;
-        const next = evaluateVersion(meta, BUILD_ID, getAppInfo()?.version ?? null);
+        const next = evaluateVersion(meta, BUILD_ID, getAppInfo()?.version ?? null, getAppInfo()?.bundled === true);
         setStatus((s) => ({ updateAvailable: s.updateAvailable || next.updateAvailable, appTooOld: next.appTooOld }));
       } catch {
         // Offline or a server error. The next check tries again.

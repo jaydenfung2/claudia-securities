@@ -12,9 +12,13 @@ export interface VersionStatus {
   appTooOld: boolean;
 }
 
-/** Decide what the version watcher shows. `appVersion` is null in a browser, which ignores minAppVersion. */
-export function evaluateVersion(meta: Meta, buildId: string, appVersion: string | null): VersionStatus {
-  const updateAvailable = meta.buildId !== buildId;
+/**
+ * Decide what the version watcher shows. `appVersion` is null in a browser, which ignores minAppVersion.
+ * `bundled`: the screens ship inside the desktop app, so they never match the server's build id and
+ * reloading cannot change them. New screens arrive through the app's own updater instead.
+ */
+export function evaluateVersion(meta: Meta, buildId: string, appVersion: string | null, bundled = false): VersionStatus {
+  const updateAvailable = !bundled && meta.buildId !== buildId;
   const appTooOld = appVersion !== null && (compareSemver(appVersion, meta.minAppVersion) ?? 0) < 0;
   return { updateAvailable, appTooOld };
 }
