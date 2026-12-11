@@ -13,3 +13,4 @@ exports/
 # Desktop app: Rust build output (large) and Tauri's generated schema files
 desktop/src-tauri/target
 desktop/src-tauri/gen
+scripts/sec-live/fixtures/
