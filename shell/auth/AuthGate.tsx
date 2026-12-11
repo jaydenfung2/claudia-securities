@@ -1,11 +1,30 @@
 import { useCallback, useEffect, type ReactNode } from "react";
 import { api, ApiError } from "@shared/api";
+import { ME_CACHE_KEY, startLocalData } from "@shared/local";
 import { ErrorState, LoadingRows } from "@shared/ui";
 import { useAuthStore, type AuthUser } from "./authStore";
 import { devFallbackUser } from "./devFallback";
 import { SessionEnded } from "./SessionEnded";
 import { SignInButton } from "./SignInButton";
 import "./auth.css";
+
+function readCachedUser(): AuthUser | null {
+  try {
+    const raw = localStorage.getItem(ME_CACHE_KEY);
+    const u = raw ? (JSON.parse(raw) as Partial<AuthUser>) : null;
+    return u && typeof u.userId === "string" && typeof u.email === "string" ? (u as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheUser(user: AuthUser): void {
+  try {
+    localStorage.setItem(ME_CACHE_KEY, JSON.stringify(user));
+  } catch {
+    // Private mode or full storage: the app just cannot start offline next time.
+  }
+}
 
 /** Renders nothing but a status line until /api/me succeeds. */
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -17,9 +36,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setPhase("loading");
     try {
       const res = await api.get<{ user: AuthUser }>("/api/me");
-      if (!isCancelled()) setUser(res.user);
+      if (isCancelled()) return;
+      cacheUser(res.user);
+      setUser(res.user);
+      void startLocalData(res.user);
     } catch (err) {
       if (isCancelled()) return;
+      // Server unreachable: carry on with the last signed-in person. Writes stay off while offline.
+      const cached = err instanceof ApiError && err.status === 0 ? readCachedUser() : null;
+      if (cached) {
+        setUser(cached);
+        void startLocalData(cached);
+        return;
+      }
       const fake = devFallbackUser(err);
       if (fake) setUser(fake, true);
       else if (err instanceof ApiError && err.status === 401) setPhase("unauthenticated");

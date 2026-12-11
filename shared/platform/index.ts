@@ -1,0 +1,115 @@
+/**
+ * Platform bridge. Every network call the terminal makes goes through here, so the same screens
+ * work inside the desktop app (where the native Rust layer makes the calls) and in a browser during
+ * local development (plain fetch, plus a Vite dev proxy for outside sources).
+ *
+ * Doc 12: the app is the platform. The server is only asked for shared data and writes. Outside
+ * data (SEC, market data, the ticker directory files) is fetched by the device itself.
+ */
+
+/** Outside sources the device may call. Each maps to one fixed https base in the native layer. */
+export type ExternalSource =
+  /** https://data.sec.gov (JSON APIs). Native layer adds the SEC User-Agent. */
+  | "sec-data"
+  /** https://www.sec.gov (company_tickers.json, filing index). Native layer adds the SEC User-Agent. */
+  | "sec-www"
+  /** https://api.twelvedata.com. Native layer adds the person's own API key (apikey=...). */
+  | "twelvedata"
+  /** https://www.nasdaqtrader.com (symbol directory files). */
+  | "nasdaqtrader";
+
+export interface RawResponse {
+  status: number;
+  body: string;
+  contentType: string | null;
+}
+
+/** The server or outside source could not be reached at all (no answer). */
+export class PlatformNetworkError extends Error {
+  constructor(message = "Could not reach the server.") {
+    super(message);
+    this.name = "PlatformNetworkError";
+  }
+}
+
+export interface ExternalStatus {
+  /** True when market data can be fetched (the app has the person's Twelve Data key, or dev proxy has one). */
+  twelvedata: boolean;
+}
+
+export interface Platform {
+  /** "app" inside the desktop app (bundled screens), "web" in a browser (local development only). */
+  readonly kind: "app" | "web";
+  /**
+   * Call our own server. `path` is a relative /api/... path. In the app the native layer adds the
+   * server address and the Cloudflare Access token. An expired or missing sign-in comes back as
+   * status 401. Throws PlatformNetworkError when there is no answer.
+   */
+  server(method: string, path: string, body?: string, headers?: Record<string, string>): Promise<RawResponse>;
+  /**
+   * GET from an outside source. `pathAndQuery` starts with "/" and is relative to the source's base,
+   * e.g. ("sec-data", "/submissions/CIK0000320193.json"). Never put keys in it: the native layer
+   * adds them. Throws PlatformNetworkError when there is no answer.
+   */
+  external(source: ExternalSource, pathAndQuery: string): Promise<RawResponse>;
+  /** What outside data is usable right now. */
+  externalStatus(): Promise<ExternalStatus>;
+  /** The signed-in person's email, used as the SEC contact in the User-Agent (SEC fair-access policy). */
+  setContactEmail(email: string): Promise<void>;
+}
+
+/** Browser implementation, for local development (`npm run dev`). Outside sources go through the Vite proxy at /ext/<source>. */
+export const webPlatform: Platform = {
+  kind: "web",
+  async server(method, path, body, headers) {
+    let res: Response;
+    try {
+      res = await fetch(path, {
+        method,
+        credentials: "same-origin",
+        // Access answers an expired cookie with a cross-origin 302. Do not follow it.
+        redirect: "manual",
+        headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
+        ...(body !== undefined ? { body } : {}),
+      });
+    } catch {
+      throw new PlatformNetworkError();
+    }
+    if (res.type === "opaqueredirect" || res.status === 0) return { status: 401, body: "", contentType: null };
+    return { status: res.status, body: await res.text(), contentType: res.headers.get("Content-Type") };
+  },
+  async external(source, pathAndQuery) {
+    let res: Response;
+    try {
+      res = await fetch(`/ext/${source}${pathAndQuery}`, { credentials: "omit" });
+    } catch {
+      throw new PlatformNetworkError("Could not reach the data source.");
+    }
+    return { status: res.status, body: await res.text(), contentType: res.headers.get("Content-Type") };
+  },
+  async externalStatus() {
+    return { twelvedata: true };
+  },
+  async setContactEmail() {
+    // The dev proxy uses DEV_USER_EMAIL from .dev.vars.
+  },
+};
+
+let current: Platform | null = null;
+let nativeFactory: (() => Platform | null) | null = null;
+
+/** Called once by shared/platform/native.ts so the app build can supply its implementation. */
+export function registerNativePlatform(factory: () => Platform | null): void {
+  nativeFactory = factory;
+  current = null;
+}
+
+export function getPlatform(): Platform {
+  if (!current) current = nativeFactory?.() ?? webPlatform;
+  return current;
+}
+
+/** Test hook. Pass null to go back to the default. */
+export function setPlatformForTests(p: Platform | null): void {
+  current = p;
+}

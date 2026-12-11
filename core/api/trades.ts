@@ -13,6 +13,7 @@ import { newId, parseBody } from "./http";
 
 export interface TradeListRow {
   trade_id: string;
+  portfolio_id: string;
   security_id: string;
   symbol: string;
   exchange: string;
@@ -34,7 +35,7 @@ export interface TradeListRow {
 }
 
 /** The Trade JSON shape used by every trade route. Append a WHERE clause. */
-export const TRADE_SELECT = `SELECT t.trade_id, t.security_id, s.symbol, s.exchange, s.name, s.currency, t.side, t.quantity,
+export const TRADE_SELECT = `SELECT t.trade_id, t.portfolio_id, t.security_id, s.symbol, s.exchange, s.name, s.currency, t.side, t.quantity,
               t.price, t.fees, t.trade_date, t.settle_date, t.status, t.supersedes, t.note,
               t.created_by, u.initials, t.created_at, t.version
          FROM trades t
@@ -62,7 +63,7 @@ export const tradeJson = (r: TradeListRow) => ({
   version: r.version,
 });
 
-interface PositionJoinRow {
+export interface PositionJoinRow {
   security_id: string;
   symbol: string;
   exchange: string;
@@ -92,6 +93,11 @@ async function positionJson(db: D1Database, portfolioId: string, securityId: str
     .bind(portfolioId, securityId)
     .first<PositionJoinRow>();
   if (!r) throw new ApiError("not_found", "No such security.");
+  return positionRowJson(r);
+}
+
+/** Position JSON from a securities+positions join. Missing position columns mean a flat position. */
+export function positionRowJson(r: PositionJoinRow) {
   return {
     securityId: r.security_id,
     symbol: r.symbol,

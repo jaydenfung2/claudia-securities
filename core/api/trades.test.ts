@@ -271,3 +271,29 @@ describe("GET /api/portfolio/:id/trades filters", () => {
     expect((await call("GET", `${PF}/trades?status=junk`)).status).toBe(400);
   });
 });
+
+describe("POST /api/securities/promote", () => {
+  const body = { symbol: "aapl", exchange: "xnas", name: "Apple Inc", assetClass: "equity", currency: "usd" };
+  it("creates a security (201) with an audit row, then returns it unchanged (200)", async () => {
+    const a = await call("POST", "/api/securities/promote", { as: "trade", body });
+    expect(a.status).toBe(201);
+    expect(a.json).toMatchObject({ symbol: "AAPL", exchange: "XNAS", currency: "USD", isin: null, active: true, version: 1 });
+    expect(rows("SELECT * FROM audit_log WHERE table_name = 'securities' AND record_id = '" + a.json.securityId + "'")).toHaveLength(1);
+    const b = await call("POST", "/api/securities/promote", { as: "trade", body: { ...body, name: "Other" } });
+    expect(b.status).toBe(200);
+    expect(b.json).toEqual(a.json);
+    expect(count("securities")).toBe(4);
+  });
+  it("returns an existing inactive row as is", async () => {
+    const r = await call("POST", "/api/securities/promote", {
+      as: "trade", body: { ...body, symbol: "DEAD", exchange: "XLON" },
+    });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ securityId: "s_dead", active: false });
+  });
+  it("needs trade role and a valid body", async () => {
+    expect((await call("POST", "/api/securities/promote", { as: "view", body })).status).toBe(403);
+    expect((await call("POST", "/api/securities/promote", { as: "trade", body: { ...body, extra: 1 } })).status).toBe(400);
+    expect((await call("POST", "/api/securities/promote", { as: "trade", body: { ...body, currency: "US" } })).status).toBe(400);
+  });
+});

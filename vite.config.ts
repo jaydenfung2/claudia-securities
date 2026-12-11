@@ -3,6 +3,9 @@ import react from "@vitejs/plugin-react";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { fileURLToPath } from "node:url";
 import { execSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { extname } from "node:path";
+import type { Plugin, ProxyOptions } from "vite";
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -21,11 +24,88 @@ function makeBuildId(): string {
   return `${sha}-${new Date().toISOString().replace(/[-:]/g, "").slice(0, 13)}`;
 }
 
+// --- Dev proxy for outside sources (browser development only; the app uses its native layer) ---
+
+/** KEY=VALUE lines from .dev.vars. Real environment variables win. Values are never logged. */
+function devVars(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const file = r("./.dev.vars");
+  if (existsSync(file)) {
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (m?.[1] && !line.trim().startsWith("#")) out[m[1]] = (m[2] ?? "").replace(/^(["'])(.*)\1$/, "$2");
+    }
+  }
+  return out;
+}
+
+const EXTERNAL_BASES = {
+  "sec-data": "https://data.sec.gov",
+  "sec-www": "https://www.sec.gov",
+  twelvedata: "https://api.twelvedata.com",
+  nasdaqtrader: "https://www.nasdaqtrader.com",
+} as const;
+
+function externalProxy(): Record<string, ProxyOptions> {
+  const vars = { ...devVars(), ...process.env };
+  const contact = vars["SEC_CONTACT_EMAIL"] || vars["DEV_USER_EMAIL"] || "";
+  const apiKey = vars["TWELVE_DATA_API_KEY"] || "";
+  const proxies: Record<string, ProxyOptions> = {};
+  for (const [source, target] of Object.entries(EXTERNAL_BASES)) {
+    const prefix = `/ext/${source}`;
+    proxies[prefix] = {
+      target,
+      changeOrigin: true,
+      secure: true,
+      rewrite: (path) => {
+        const rest = path.slice(prefix.length) || "/";
+        if (source !== "twelvedata") return rest;
+        const [p, q = ""] = rest.split("?");
+        const kept = q.split("&").filter((kv) => kv && !/^apikey=/i.test(kv));
+        if (apiKey) kept.push(`apikey=${encodeURIComponent(apiKey)}`);
+        return kept.length ? `${p}?${kept.join("&")}` : (p ?? "/");
+      },
+      configure: (proxy) => {
+        proxy.on("proxyReq", (proxyReq) => {
+          proxyReq.removeHeader("cookie");
+          if (source === "sec-data" || source === "sec-www") {
+            proxyReq.setHeader("User-Agent", `Claudia Securities ${contact || "set-SEC_CONTACT_EMAIL-in-.dev.vars"}`);
+          }
+        });
+        proxy.on("error", (err) => {
+          // Error text can contain the request URL, which holds the key for twelvedata.
+          console.warn(`[ext/${source}] ${String(err.message).replace(/apikey=[^&\s)"']*/gi, "apikey=***")}`);
+        });
+      },
+    };
+  }
+  return proxies;
+}
+
+/** Serves desktop/ui at /desktop-ui/ so the Settings window works under `tauri dev`. */
+function desktopUiDev(): Plugin {
+  const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+  return {
+    name: "desktop-ui-dev",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/desktop-ui", (req, res, next) => {
+        const name = (req.url ?? "/").split("?")[0]!.replace(/^\/+$/, "/index.html");
+        if (!/^\/[\w.-]+$/.test(name)) return next();
+        const file = r(`./desktop/ui${name}`);
+        if (!existsSync(file)) return next();
+        res.setHeader("Content-Type", types[extname(file)] ?? "application/octet-stream");
+        res.end(readFileSync(file));
+      });
+    },
+  };
+}
+
 export default defineConfig({
   define: { __BUILD_ID__: JSON.stringify(makeBuildId()) },
   root: "shell",
   publicDir: false,
-  plugins: [react(), ...(underVitest ? [] : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })])],
+  plugins: [react(), desktopUiDev(), ...(underVitest ? [] : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })])],
   resolve: {
     alias: {
       "@shared": r("./shared"),
@@ -33,6 +113,7 @@ export default defineConfig({
       "@features": r("./features"),
     },
   },
+  server: { proxy: externalProxy() },
   build: { outDir: r("./dist"), emptyOutDir: true },
   test: {
     root: ".",

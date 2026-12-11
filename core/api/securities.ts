@@ -7,7 +7,7 @@ import type { AppEnv } from "../../worker/types";
 import { exchangeToMic } from "./exchanges";
 import { isUniqueViolation, newId, parseBody, parseLimit } from "./http";
 
-interface SecurityRow {
+export interface SecurityRow {
   security_id: string;
   symbol: string;
   exchange: string;
@@ -19,7 +19,7 @@ interface SecurityRow {
   version: number;
 }
 
-const COLUMNS = "security_id, symbol, exchange, name, asset_class, currency, isin, active, version";
+export const SECURITY_COLUMNS = "security_id, symbol, exchange, name, asset_class, currency, isin, active, version";
 
 /** What search returns. */
 export interface SecuritySummary {
@@ -46,7 +46,7 @@ const summary = (r: SecurityRow): SecuritySummary => ({
   assetClass: r.asset_class,
   currency: r.currency,
 });
-const detail = (r: SecurityRow): SecurityDetail => ({
+export const detail = (r: SecurityRow): SecurityDetail => ({
   ...summary(r),
   isin: r.isin,
   active: r.active === 1,
@@ -122,7 +122,7 @@ securitiesApp.get("/", async (c) => {
   const includeInactive = c.req.query("includeInactive") === "1";
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${COLUMNS} FROM securities ${includeInactive ? "" : "WHERE active = 1"}
+      `SELECT ${SECURITY_COLUMNS} FROM securities ${includeInactive ? "" : "WHERE active = 1"}
         ORDER BY symbol, exchange LIMIT ? OFFSET ?`,
     )
     .bind(limit, offset)
@@ -142,7 +142,7 @@ securitiesApp.get("/search", async (c) => {
   const upper = q.toUpperCase();
   const { results: prefixRows } = await db
     .prepare(
-      `SELECT ${COLUMNS} FROM securities
+      `SELECT ${SECURITY_COLUMNS} FROM securities
         WHERE active = 1 AND symbol LIKE ? ESCAPE '\\'
         ORDER BY (symbol = ?) DESC, length(symbol), symbol, exchange
         LIMIT ?`,
@@ -155,7 +155,7 @@ securitiesApp.get("/search", async (c) => {
   if (match && rows.length < limit) {
     const { results: ftsRows } = await db
       .prepare(
-        `SELECT ${COLUMNS.split(", ").map((col) => `s.${col}`).join(", ")}
+        `SELECT ${SECURITY_COLUMNS.split(", ").map((col) => `s.${col}`).join(", ")}
            FROM securities_fts
            JOIN securities s ON s.security_id = securities_fts.security_id
           WHERE securities_fts MATCH ? AND s.active = 1
@@ -187,7 +187,7 @@ securitiesApp.get("/resolve/:symbol", async (c) => {
   }
   const { results } = await c.env.DB
     .prepare(
-      `SELECT ${COLUMNS} FROM securities
+      `SELECT ${SECURITY_COLUMNS} FROM securities
         WHERE symbol = ? AND (? IS NULL OR exchange = ?)
         ORDER BY active DESC, exchange`,
     )
@@ -255,7 +255,7 @@ securitiesApp.patch("/:id", requireRole("admin"), async (c) => {
   const body = await parseBody(c.req.raw, patchSchema);
   const db = c.env.DB;
   const before = await db
-    .prepare(`SELECT ${COLUMNS} FROM securities WHERE security_id = ?`)
+    .prepare(`SELECT ${SECURITY_COLUMNS} FROM securities WHERE security_id = ?`)
     .bind(id)
     .first<SecurityRow>();
   if (!before) throw new ApiError("not_found", "No such security.");
@@ -281,8 +281,72 @@ securitiesApp.patch("/:id", requireRole("admin"), async (c) => {
     },
   );
   const after = await db
-    .prepare(`SELECT ${COLUMNS} FROM securities WHERE security_id = ?`)
+    .prepare(`SELECT ${SECURITY_COLUMNS} FROM securities WHERE security_id = ?`)
     .bind(id)
     .first<SecurityRow>();
   return c.json(after ? detail(after) : null);
+});
+
+const promoteSchema = z.strictObject({
+  symbol: symbolField,
+  exchange: exchangeField,
+  name: z.string().trim().min(1).max(200),
+  assetClass: z.enum(["equity", "etf"]),
+  currency: createSchema.shape.currency,
+});
+
+// POST /api/securities/promote  (trade or admin)
+// Same contract as POST /api/directory/:directoryId/promote, but the app sends the ticker from its
+// own local directory. 200 with the existing row (unchanged, even if inactive), or 201 with a new one.
+securitiesApp.post("/promote", requireRole("trade"), async (c) => {
+  const body = await parseBody(c.req.raw, promoteSchema);
+  const db = c.env.DB;
+  const readExisting = () =>
+    db
+      .prepare(`SELECT ${SECURITY_COLUMNS} FROM securities WHERE symbol = ? AND exchange = ?`)
+      .bind(body.symbol, body.exchange)
+      .first<SecurityRow>();
+
+  const existing = await readExisting();
+  if (existing) return c.json(detail(existing), 200);
+
+  const id = newId("sec");
+  const created = {
+    securityId: id,
+    symbol: body.symbol,
+    exchange: body.exchange,
+    name: body.name,
+    assetClass: body.assetClass,
+    currency: body.currency,
+    isin: null,
+    active: true,
+    version: 1,
+  } satisfies SecurityDetail;
+  try {
+    await writeWithAudit(db, {
+      statements: [
+        db
+          .prepare(
+            `INSERT INTO securities (security_id, symbol, exchange, name, asset_class, currency, isin)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(id, body.symbol, body.exchange, body.name, body.assetClass, body.currency, null),
+      ],
+      audit: {
+        userId: c.var.user.userId,
+        feature: "securities",
+        action: "create",
+        tableName: "securities",
+        recordId: id,
+        after: created,
+        requestId: c.var.requestId,
+      },
+    });
+  } catch (e) {
+    if (!isUniqueViolation(e)) throw e;
+    const raced = await readExisting();
+    if (!raced) throw e;
+    return c.json(detail(raced), 200);
+  }
+  return c.json(created, 201);
 });

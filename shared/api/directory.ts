@@ -22,11 +22,21 @@ export interface DirectoryHit {
   securityId: string | null;
 }
 
+/** Body of POST /api/securities/promote: the fields of the local directory row the person picked. */
+export interface PromoteBody {
+  symbol: string;
+  /** MIC */
+  exchange: string;
+  name: string;
+  assetClass: string;
+  currency: string;
+}
+
 /**
- * POST /api/directory/:directoryId/promote  (role trade or admin)
+ * POST /api/securities/promote  (role trade or admin)
  * Creates the securities row for a directory ticker, or returns the existing one unchanged.
- * Body: none. Responds 201 with a new row, 200 with an existing one. 404 when the id is unknown
- * or the directory row is inactive and no securities row exists.
+ * Body: PromoteBody (the device holds the directory, so it sends the row's fields).
+ * Responds 201 with a new row, 200 with an existing one.
  * The response has the same shape as the securities routes (SecurityDetail in core/api/securities.ts).
  */
 export interface PromotedSecurity {

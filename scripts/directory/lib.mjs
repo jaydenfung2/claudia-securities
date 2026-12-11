@@ -178,3 +178,60 @@ export function buildSql(rows, runTimestamp, ciks) {
   lines.push(`UPDATE security_directory SET active = 0 WHERE source = ${src} AND last_seen < ${ts} AND active = 1;`);
   return lines.join("\n") + "\n";
 }
+
+/** Max ids per `WHERE directory_id IN (...)` statement. */
+export const IN_CHUNK = 500;
+
+/**
+ * Builds a minimal import script by diffing the download against the rows already in the database,
+ * so a refresh writes only what changed (D1 bills every row written, including FTS index rows).
+ * Unchanged rows produce no statement. Rows are never deleted.
+ * @param {DirectoryRow[]} rows
+ * @param {{ directory_id: string, name: string, asset_class: string, active: number, cik: string | null }[]} existing
+ *   current rows for source 'nasdaqtrader'
+ * @param {string} runTimestamp UTC ISO timestamp for this run
+ * @param {Map<string, string>} [ciks] from parseSecTickers; when omitted, cik is never touched
+ * @returns {{ sql: string, counts: { inserted: number, updated: number, deactivated: number, unchanged: number } }}
+ */
+export function buildDiffSql(rows, existing, runTimestamp, ciks) {
+  const ts = sqlString(runTimestamp);
+  const src = sqlString(SOURCE);
+  const byId = new Map(existing.map((e) => [e.directory_id, e]));
+  const seen = new Set();
+  /** @type {string[]} */
+  const lines = [];
+  const counts = { inserted: 0, updated: 0, deactivated: 0, unchanged: 0 };
+  for (const r of rows) {
+    seen.add(r.directoryId);
+    const wantCik = ciks ? (ciks.get(secKey(r.symbol)) ?? null) : null;
+    const cur = byId.get(r.directoryId);
+    if (!cur) {
+      counts.inserted++;
+      lines.push(
+        `INSERT INTO security_directory (directory_id, symbol, exchange, name, asset_class, currency, active, source, last_seen${wantCik === null ? "" : ", cik"}) ` +
+          `VALUES (${sqlString(r.directoryId)}, ${sqlString(r.symbol)}, ${sqlString(r.exchange)}, ${sqlString(r.name)}, ${sqlString(r.assetClass)}, 'USD', 1, ${src}, ${ts}${wantCik === null ? "" : `, ${sqlString(wantCik)}`});`,
+      );
+      continue;
+    }
+    /** @type {string[]} */
+    const sets = [];
+    if (cur.name !== r.name) sets.push(`name = ${sqlString(r.name)}`);
+    if (cur.asset_class !== r.assetClass) sets.push(`asset_class = ${sqlString(r.assetClass)}`);
+    if (ciks && (cur.cik ?? null) !== wantCik) sets.push(`cik = ${wantCik === null ? "NULL" : sqlString(wantCik)}`);
+    if (!cur.active) sets.push("active = 1");
+    if (sets.length === 0) {
+      counts.unchanged++;
+      continue;
+    }
+    counts.updated++;
+    lines.push(`UPDATE security_directory SET ${sets.join(", ")}, last_seen = ${ts} WHERE directory_id = ${sqlString(r.directoryId)};`);
+  }
+  const gone = existing.filter((e) => e.active && !seen.has(e.directory_id)).map((e) => e.directory_id);
+  counts.deactivated = gone.length;
+  for (let i = 0; i < gone.length; i += IN_CHUNK) {
+    const ids = gone.slice(i, i + IN_CHUNK).map(sqlString).join(", ");
+    lines.push(`UPDATE security_directory SET active = 0 WHERE source = ${src} AND directory_id IN (${ids});`);
+  }
+  const sql = lines.length === 0 ? "" : `-- Ticker directory diff import (${SOURCE}) ${runTimestamp}\n${lines.join("\n")}\n`;
+  return { sql, counts };
+}

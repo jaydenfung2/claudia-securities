@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT, type JWTVerifyGetKey } from "jose";
+import { clearUserCache } from "./auth/middleware";
 import type { Env } from "./types";
 
 type Bind = string | number | null;
@@ -17,6 +18,11 @@ class FakeStatement {
     return new FakeStatement(this.db, this.sql, params);
   }
   run() {
+    // Real D1 batch returns rows for SELECTs, so the stand-in does too.
+    if (/^\s*(select|with)\b/i.test(this.sql)) {
+      const results = this.db.prepare(this.sql).all(...this.params);
+      return { success: true, results, meta: { changes: 0, last_row_id: 0 } };
+    }
     const r = this.db.prepare(this.sql).run(...this.params);
     return {
       success: true,
@@ -34,6 +40,8 @@ class FakeStatement {
 }
 
 export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
+  // A new database means a new world: forget users cached from an earlier test database.
+  clearUserCache();
   const raw = new DatabaseSync(":memory:");
   // The real core migrations, in order (the build gathers them the same way).
   const dir = resolve(import.meta.dirname, "../core/migrations");

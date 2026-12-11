@@ -14,3 +14,6 @@ exports/
 desktop/src-tauri/target
 desktop/src-tauri/gen
 scripts/sec-live/fixtures/
+
+# Desktop app: bundled screens assembled by scripts/desktop/prepare.mjs
+desktop/.bundle

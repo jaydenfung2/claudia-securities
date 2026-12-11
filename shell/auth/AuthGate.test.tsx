@@ -11,6 +11,7 @@ function respond(status: number, body: unknown) {
 const user = { userId: "u1", email: "a@b.c", username: "ab", initials: "AB", role: "trade" };
 
 beforeEach(() => {
+  localStorage.clear();
   useAuthStore.setState({ phase: "loading", user: null, devFallback: false });
   useSessionStore.getState().reset();
 });
@@ -65,6 +66,28 @@ describe("AuthGate", () => {
     expect(await screen.findByText("terminal")).toBeTruthy();
     expect(screen.getByText("API not running, using local dev user")).toBeTruthy();
     expect(useAuthStore.getState().user?.role).toBe("admin");
+  });
+
+  it("caches the signed-in user, and starts with it when the server cannot be reached", async () => {
+    respond(200, { user });
+    const first = render(<AuthGate><div>terminal</div></AuthGate>);
+    await screen.findByText("terminal");
+    expect(JSON.parse(localStorage.getItem("claudia.me") ?? "null")).toEqual(user);
+    first.unmount();
+
+    useAuthStore.setState({ phase: "loading", user: null, devFallback: false });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("down"))));
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(await screen.findByText("terminal")).toBeTruthy();
+    expect(useAuthStore.getState().user).toEqual(user);
+    expect(useAuthStore.getState().devFallback).toBe(false);
+  });
+
+  it("does not use the cached user for a 401", async () => {
+    localStorage.setItem("claudia.me", JSON.stringify(user));
+    respond(401, { error: { code: "unauthenticated", message: "no" } });
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    await screen.findByText("Not signed in. Reload to sign in.");
   });
 
   it("never falls back for a real 401 even in dev", async () => {

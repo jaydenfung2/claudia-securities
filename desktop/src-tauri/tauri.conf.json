@@ -4,13 +4,15 @@
   "version": "0.1.0",
   "identifier": "com.jaydenfung.claudiasecurities",
   "build": {
-    "frontendDist": "../ui"
+    "frontendDist": "../.bundle",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "node ../scripts/desktop/prepare.mjs"
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; style-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: https:"
     }
   },
   "bundle": {

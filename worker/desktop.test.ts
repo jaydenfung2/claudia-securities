@@ -125,3 +125,15 @@ describe("/api/meta", () => {
     expect(await dflt.json()).toMatchObject({ minAppVersion: "0.0.0" });
   });
 });
+
+describe("/desktop/signed-in", () => {
+  it("serves a tiny uncached page with no data", async () => {
+    const res = await call("/desktop/signed-in");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/html");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const text = await res.text();
+    expect(text).toContain("Signed in. You can close this window.");
+    expect(text.length).toBeLessThan(500);
+  });
+});
