@@ -296,8 +296,7 @@ const promoteSchema = z.strictObject({
 });
 
 // POST /api/securities/promote  (trade or admin)
-// Same contract as POST /api/directory/:directoryId/promote, but the app sends the ticker from its
-// own local directory. 200 with the existing row (unchanged, even if inactive), or 201 with a new one.
+// The app sends the ticker from its own local directory (built on the device). 200 with the existing row (unchanged, even if inactive), or 201 with a new one.
 securitiesApp.post("/promote", requireRole("trade"), async (c) => {
   const body = await parseBody(c.req.raw, promoteSchema);
   const db = c.env.DB;

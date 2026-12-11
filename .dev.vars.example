@@ -1,5 +1,5 @@
 # Copy to .dev.vars (git-ignored). Local development only.
 AUTH_MODE=dev
 DEV_USER_EMAIL=jaydenfung1@gmail.com
-# Twelve Data price provider. Get a key at twelvedata.com: account > API keys. Never commit it.
+# Twelve Data key, read only by the Vite dev proxy for browser development. Never commit it.
 # TWELVE_DATA_API_KEY=

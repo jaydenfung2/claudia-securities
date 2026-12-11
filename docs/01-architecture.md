@@ -2,6 +2,8 @@
 
 Draft v0.1, 10 Dec 2026
 
+**Update, 11 Dec 2026 (doc 12).** The app is now the platform. The screens are bundled in the desktop app and read a synced copy of the fund's data kept on the device. The app's native layer fetches outside data (market data and SEC filings) itself, using each person's own Twelve Data key. The Worker keeps only shared fund data and writes, so it no longer holds provider keys, a price cache or an R2 market cache. The browser website is retired. Where the diagram and tables below show the Worker fetching outside data, the Workers Cache API or the `MARKET_CACHE` bucket, read them as the device doing that work.
+
 ## The four layers
 
 ```

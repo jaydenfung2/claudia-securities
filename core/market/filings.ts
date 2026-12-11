@@ -9,8 +9,7 @@ export interface BlobStore {
 }
 
 /**
- * SEC filings and fundamentals flow, free of Worker types: shared by the Worker routes
- * (core/api/fundamentals.ts) and the device (shared/devicedata). Storage is any BlobStore.
+ * SEC filings and fundamentals flow, free of Worker types: used by the device (shared/devicedata). Storage is any BlobStore.
  */
 export const US_MICS: ReadonlySet<string> = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG"]);
 const FRESH_MS = 24 * 3600 * 1000;

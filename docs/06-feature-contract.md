@@ -2,6 +2,8 @@
 
 Draft v0.1, 10 Dec 2026
 
+**Update, 11 Dec 2026 (doc 12).** Features still never call outside services from screen code. Outside data (market data and SEC) is fetched by the desktop app's native layer through the same shared API client, so a feature asks for `/api/market/...` or `/api/fundamentals/...` as before and the device answers. Provider keys are each person's own, kept in their keychain, and never appear in feature code. The server keeps only shared fund data and writes.
+
 This is how every feature must behave and how to add one. The aim is that anyone can build a new feature in their own folder without touching the shell or another person's code, and that every feature feels like part of one terminal.
 
 ## How a feature works on the command line

@@ -17,17 +17,6 @@ import type { BlobCache, LocalData, LocalListing } from "./types";
 import type { SyncPrice, SyncSecurity } from "../api/sync";
 import { deviceDataRoutes } from "../devicedata";
 
-/**
- * Outside data (directory files, SEC, market data) can only be fetched by the desktop app's native
- * layer, or by the Vite dev proxy in local development. A deployed website in a browser keeps using
- * the server's routes for those, so it still works until the browser version is retired.
- */
-function canFetchOutsideData(): boolean {
-  return getPlatform().kind === "app" || import.meta.env.DEV;
-}
-
-const OUTSIDE_DATA_PREFIXES = ["/api/listings", "/api/directory"];
-
 export { registerLocalRoutes, matchLocalRoute } from "./router";
 export { useLocalDataStore } from "./store";
 export { syncNow, syncIfStale } from "./sync";
@@ -125,16 +114,12 @@ export async function startLocalData(me: LocalMe): Promise<void> {
     return;
   }
   setLocalData(localData);
-  if (canFetchOutsideData()) {
-    registerLocalRoutes(localRoutes);
-    registerLocalRoutes(deviceDataRoutes);
-  } else {
-    registerLocalRoutes(localRoutes.filter((r) => !OUTSIDE_DATA_PREFIXES.some((p) => r.pattern.startsWith(p))));
-  }
+  registerLocalRoutes(localRoutes);
+  registerLocalRoutes(deviceDataRoutes);
   void getPlatform().setContactEmail(me.email).catch(() => undefined);
 
   void syncNow().catch(() => undefined);
-  if (canFetchOutsideData()) void refreshDirectoryIfStale();
+  void refreshDirectoryIfStale();
   timer = setInterval(() => void syncNow().catch(() => undefined), SYNC_INTERVAL_MS);
   unsubscribe = useConnectivityStore.subscribe((s, prev) => {
     if (s.reconnects !== prev.reconnects) void syncNow().catch(() => undefined);

@@ -54,6 +54,45 @@ describe("parseSecTickers", () => {
   });
 });
 
+describe("parseSymbolFile edge rules (ported from the retired importer)", () => {
+  const H = "Symbol|Security Name|Test Issue|ETF";
+  it("finds columns by name when the order changes, and tolerates LF endings", () => {
+    const r = parseSymbolFile("Security Name|Symbol|Test Issue|ETF\nAcme Inc|acme|N|N\nFile Creation Time: x\n", { kind: "nasdaq" });
+    expect(r.rows).toEqual([{ directoryId: "XNAS:ACME", symbol: "ACME", exchange: "XNAS", name: "Acme Inc", assetClass: "equity" }]);
+  });
+
+  it("rejects apostrophes, dollar signs and carets as bad symbols, and falls back to the symbol for an empty name", () => {
+    const r = parseSymbolFile(`${H}\nAAA$B|Pref|N|N\nO'NEIL|Co|N|N\nWAR^A|Warrant|N|N\nNONAME||N|N`, { kind: "nasdaq" });
+    expect(r.skippedBadSymbol).toBe(3);
+    expect(r.rows).toEqual([{ directoryId: "XNAS:NONAME", symbol: "NONAME", exchange: "XNAS", name: "NONAME", assetClass: "equity" }]);
+  });
+
+  it("keeps dotted share classes in the other-listed file and counts test issues", () => {
+    const text = "ACT Symbol|Security Name|Exchange|ETF|Test Issue\nBRK.B|Berkshire B|N|N|N\nTST|Test|N|N|Y\nBATSX|Bats|Z|N|N";
+    const r = parseSymbolFile(text, { kind: "other" });
+    expect(r.rows.map((x) => x.directoryId)).toEqual(["XNYS:BRK.B", "BATS:BATSX"]);
+    expect(r.skippedTest).toBe(1);
+  });
+
+  it("mergeParsed sums the skips and counts duplicates", () => {
+    const a = parseSymbolFile(`${H}\nX|First|N|N\nT|t|Y|N`, { kind: "nasdaq" });
+    const b = parseSymbolFile(`${H}\nX|Second|N|N\nY|Why|N|N`, { kind: "nasdaq" });
+    const m = mergeParsed([a, b]);
+    expect(m.rows.map((r) => r.name)).toEqual(["First", "Why"]);
+    expect(m.skippedDuplicate).toBe(1);
+    expect(m.skippedTest).toBe(1);
+  });
+
+  it("parseSecTickers skips rows with a bad cik or no ticker", () => {
+    const m = parseSecTickers({
+      fields: ["cik", "name", "ticker", "exchange"],
+      data: [[320193, "Apple", "AAPL", "Nasdaq"], ["bad", "Bad", "BAD", "NYSE"], [5, "No ticker", "", "NYSE"], [1067983, "B", "BRK-B", "NYSE"]],
+    });
+    expect(m.size).toBe(2);
+    expect(m.get("BRKB")).toBe("0001067983");
+  });
+});
+
 describe("buildDirectory", () => {
   const serve = () => {
     env.platform().onExternal = (source, path) => {

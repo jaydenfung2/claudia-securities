@@ -1,6 +1,6 @@
 /**
- * Small JSON cache for market data. Production uses the Workers Cache API (shared by every
- * request in the data centre); tests and local node use an in-memory Map.
+ * Small JSON cache interface for market data, used by the device data layer (shared/devicedata).
+ * An in-memory Map implementation is kept for tests.
  *
  * Entries are kept for 7 days so a stale copy can be served when the provider or the credit
  * budget fails. Whether a copy is still fresh is decided by the stored fetchedAt + freshSeconds.
@@ -29,39 +29,6 @@ export function createMemoryCache(now: () => number = Date.now): JsonCache {
       store.set(key, { expires: now() + ttlSeconds * 1000, json: JSON.stringify(value) });
     },
   };
-}
-
-/** Workers Cache API with a synthetic https URL as key. Failures read as a miss and never throw. */
-export function createWorkersCache(cache: Cache): JsonCache {
-  const request = (key: string) => new Request(`https://market-cache.invalid/${encodeURIComponent(key)}`);
-  return {
-    async get<T>(key: string): Promise<T | null> {
-      try {
-        const res = await cache.match(request(key));
-        return res ? ((await res.json()) as T) : null;
-      } catch {
-        return null;
-      }
-    },
-    async put(key, value, ttlSeconds) {
-      try {
-        await cache.put(
-          request(key),
-          new Response(JSON.stringify(value), {
-            headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${ttlSeconds}` },
-          }),
-        );
-      } catch {
-        // A cache that cannot be written only costs extra provider calls.
-      }
-    },
-  };
-}
-
-/** The Workers default cache when it exists, else an in-memory Map. */
-export function createDefaultCache(): JsonCache {
-  const store = (globalThis as { caches?: { default?: Cache } }).caches;
-  return store?.default ? createWorkersCache(store.default) : createMemoryCache();
 }
 
 export interface Stamped<T> {
