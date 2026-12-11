@@ -1,6 +1,6 @@
 # 11 Window system
 
-Draft v0.2, 10 Dec 2026. Jayden made the decisions at the end on 10 Dec 2026 at 23:52 UK. When agreed, the rules part goes into doc 07 (see the last section) and this doc becomes the build plan.
+Draft v0.3, 11 Dec 2026. Phases 1 to 3 built. Jayden made the decisions at the end on 10 Dec 2026 at 23:52 UK. When agreed, the rules part goes into doc 07 (see the last section) and this doc becomes the build plan.
 
 The goal is a terminal where every window can be moved, resized, stacked as tabs, maximised, floated, popped out to a second screen and saved as part of a named layout, all from the mouse or the keyboard.
 

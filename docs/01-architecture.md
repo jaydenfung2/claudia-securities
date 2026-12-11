@@ -33,7 +33,8 @@ Python models sit outside this request path. They run on a schedule in GitHub Ac
 | Access | Personal login in front of everything | Free for small teams, no passwords in our database |
 | D1 | Positions, trades, users, securities, NAV history, log book, tasks, audit log, model results | SQL, automatic point-in-time restore |
 | R2 | Research PDFs, exports, weekly D1 backups | File storage |
-| KV | User settings and saved layouts | Few writes, many reads |
+| KV | User settings | Few writes, many reads |
+| D1 `user_layouts` | Saved window layouts and the autosaved current layout (doc 11) | Autosave would use up the KV daily write allowance |
 | Workers Cache API | Latest prices | Free and does not use the KV daily write allowance |
 | Cron Triggers | Price snapshot at UK close | Built into Workers |
 
@@ -56,7 +57,7 @@ These figures must be checked against Cloudflare's current pricing pages before 
 | Workers CPU time | 10 ms per request | No heavy maths on Cloudflare. Models run in GitHub Actions or in the browser |
 | D1 size | 500 MB per database, 5 GB per account | No tick data in D1. Daily closes and snapshots only |
 | D1 restore window | 7 days on the free plan | Weekly export to R2 for a longer record |
-| KV writes | 1,000 a day | KV only for layouts and settings, never prices |
+| KV writes | 1,000 a day | KV only for settings, never prices or layouts |
 | GitHub Actions | 2,000 minutes a month on a private repo | One nightly model run |
 
 ## Where code lives

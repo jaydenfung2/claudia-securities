@@ -104,8 +104,11 @@ All times shown are UK time (GMT or BST as it applies). Nothing on screen shows 
 - The title bar always shows the command, ticker, sub-page, link group, last update time and close.
 - Sub-pages are tabs under the title bar, in manifest order.
 - The status bar always shows data source, data age and row count.
-- Windows tile, resize and snap. Each user's layout is saved per named layout (`LAYOUT SAVE name`, `LAYOUT name`).
-- No floating overlapping windows, no drop shadows, no rounded corners over 2 px, no gradients, no animation beyond a 100 ms fade.
+- Windows tile, resize and snap. Drag a title bar to move a window, onto an edge to split, or onto the centre of another window to stack it as a tab.
+- Dividers are 1 px `border`, `accent` on hover and drag, with a 6 px grab zone. Minimum window size is 240 by 160 px.
+- A window can be maximised or floated above the grid. Floating windows follow the same anatomy, with a 1 px `accent` border and no shadow. Pop-out to a separate OS window comes later (doc 11).
+- The current arrangement saves itself and follows the person between devices. Named layouts are saved with `LAYOUT SAVE name` and loaded with `LAYOUT name`. Presets ship with the terminal.
+- No drop shadows, no rounded corners over 2 px, no gradients, no animation beyond a 100 ms fade.
 
 ## States
 
@@ -138,13 +141,21 @@ All times shown are UK time (GMT or BST as it applies). Nothing on screen shows 
 | Key | Action |
 |---|---|
 | Any letter | Focuses the command bar |
-| Enter | Runs the command |
+| Enter | Runs the command in a new window. Shift+Enter replaces the focused window, Alt+Enter opens a tab |
 | Tab | Accepts the suggestion |
 | Up and Down | Command history when the bar is empty |
 | Esc | Closes the focused window, or clears the command bar |
 | Ctrl+1 to 9 | Focuses window 1 to 9 |
 | Ctrl+Left, Ctrl+Right | Previous and next sub-page tab |
 | F1 | Help for the current page |
+| Alt+Arrow | Focus the window to that side |
+| Alt+Shift+Arrow | Move the focused window to that side |
+| Alt+= and Alt+− | Grow or shrink the focused window |
+| Alt+M | Maximise or restore |
+| Alt+F | Float or dock |
+| Alt+[ and Alt+] | Previous and next tab in the group |
+
+On a Mac, Alt is Option and Ctrl is Control (not Command). HELP shows the right key names for each computer, and `HELP KEYS` shows only the keys.
 
 ## Accessibility
 

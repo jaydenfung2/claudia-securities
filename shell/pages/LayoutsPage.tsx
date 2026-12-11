@@ -1,3 +1,4 @@
+import { formatTimestamp } from "@shared/format";
 import { useEffect, useState } from "react";
 import { EmptyState, ErrorState, LoadingRows } from "@shared/ui";
 import { useRegistry } from "@shell/registryContext";
@@ -47,7 +48,7 @@ export function LayoutsPage({ api = layoutApi }: { api?: LayoutApi }) {
         {state.layouts.map((l) => (
           <li key={l.name}>
             <button type="button" className="page__link" onClick={() => load(l.name)}>
-              <span className="page__link-key">{l.name}</span> saved {l.updatedAt.slice(0, 10)}
+              <span className="page__link-key">{l.name}</span> saved {formatTimestamp(l.updatedAt)}
             </button>
           </li>
         ))}
