@@ -22,7 +22,7 @@
   ],
   // Placeholders. Fill in after Cloudflare Access is set up. Never put AUTH_MODE here.
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
+    "ACCESS_TEAM_DOMAIN": "claudiasecurities.cloudflareaccess.com",
     "ACCESS_AUD": "6ac162a3d60fd9ad16a15e67a6f33aa95b5ace8b1ffbf34cb5814039198e73e1",
     "MIN_APP_VERSION": "0.0.0"
   },
@@ -42,7 +42,7 @@
         { "binding": "MARKET_CACHE", "bucket_name": "pm-market-cache" }
       ],
       "vars": {
-        "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
+        "ACCESS_TEAM_DOMAIN": "claudiasecurities.cloudflareaccess.com",
         "ACCESS_AUD": "REPLACE_PREVIEW_ACCESS_APPLICATION_AUD_TAG",
         "MIN_APP_VERSION": "0.0.0"
       }
