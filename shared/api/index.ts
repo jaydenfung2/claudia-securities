@@ -9,3 +9,4 @@ export * from "./directory";
 export * from "./session";
 export * from "./listings";
 export * from "./fundamentals";
+export * from "./sync";
