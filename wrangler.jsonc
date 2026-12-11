@@ -43,7 +43,7 @@
       ],
       "vars": {
         "ACCESS_TEAM_DOMAIN": "claudiasecurities.cloudflareaccess.com",
-        "ACCESS_AUD": "REPLACE_PREVIEW_ACCESS_APPLICATION_AUD_TAG",
+        "ACCESS_AUD": "4a711841407519cb752128e82b578161018832b76c898f043ab3c18f9e74db95",
         "MIN_APP_VERSION": "0.0.0"
       }
     }
