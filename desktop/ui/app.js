@@ -1,58 +1,61 @@
-// Connect page. Runs on the bundled local origin only, where window.__TAURI__ exists.
+// Settings page. Runs on the bundled local origin only, where window.__TAURI__ exists.
 const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
-const settingsMode = new URLSearchParams(location.search).get("settings") === "1";
 
-function showForm(settings) {
-  $("serverUrl").value = settings.serverUrl;
-  $("channel").value = settings.channel;
-  $("form").hidden = false;
+function show(el, text) {
+  el.textContent = text ? String(text) : "";
+  el.hidden = !text;
 }
 
-async function connect() {
-  const settings = await invoke("get_settings");
-  $("hint").hidden = true;
-  $("actions").hidden = true;
-  $("status").textContent = "Connecting to " + settings.serverUrl + "...";
-  const ok = await invoke("check_server");
-  if (ok) {
-    await invoke("open_server");
-    return;
-  }
-  $("status").textContent = "Can't reach " + settings.serverUrl;
-  $("hint").hidden = false;
-  $("actions").hidden = false;
-  showForm(settings);
+function render(s) {
+  $("serverUrl").value = s.serverUrl;
+  $("channel").value = s.channel;
+  $("account").textContent = s.signedIn ? "Signed in." : "Not signed in.";
+  $("signIn").hidden = s.signedIn;
+  $("signOut").hidden = !s.signedIn;
+  $("keyStatus").textContent = s.hasTwelveDataKey ? "A Twelve Data key is saved." : "No Twelve Data key yet. Prices need one.";
+  $("clearKey").hidden = !s.hasTwelveDataKey;
+  $("twelveDataKey").value = "";
 }
 
-$("retry").addEventListener("click", () => connect().catch(fail));
-
-$("form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("error").hidden = true;
-  try {
-    await invoke("save_settings", {
-      settings: { serverUrl: $("serverUrl").value, channel: $("channel").value },
-    });
-    await connect();
-  } catch (err) {
-    fail(err);
-  }
-});
-
-function fail(err) {
-  $("error").textContent = String(err);
-  $("error").hidden = false;
+async function refresh() {
+  render(await invoke("get_settings"));
 }
 
-async function init() {
-  if (settingsMode) {
-    $("status").textContent = "Server settings";
-    showForm(await invoke("get_settings"));
-    return;
-  }
-  await connect();
+function wire(el, event, fn, errorEl) {
+  el.addEventListener(event, async (e) => {
+    e.preventDefault();
+    if (errorEl) show(errorEl, "");
+    try {
+      await fn();
+    } catch (err) {
+      show(errorEl || $("serverError"), err);
+    }
+  });
 }
 
-init().catch(fail);
+wire($("serverForm"), "submit", async () => {
+  render(await invoke("save_settings", { settings: { serverUrl: $("serverUrl").value, channel: $("channel").value } }));
+}, $("serverError"));
+
+wire($("keyForm"), "submit", async () => {
+  render(await invoke("set_twelve_data_key", { key: $("twelveDataKey").value }));
+}, $("keyError"));
+
+wire($("clearKey"), "click", async () => {
+  render(await invoke("clear_twelve_data_key"));
+}, $("keyError"));
+
+wire($("signIn"), "click", () => invoke("sign_in"), $("serverError"));
+wire($("signOut"), "click", async () => {
+  await invoke("sign_out");
+  await refresh();
+}, $("serverError"));
+
+$("version").textContent = window.__CLAUDIA_APP__ ? `Version ${window.__CLAUDIA_APP__.version} (${window.__CLAUDIA_APP__.platform})` : "";
+
+listen("claudia://signed-in", refresh);
+listen("claudia://signed-out", refresh);
+refresh().catch((err) => show($("serverError"), err));
