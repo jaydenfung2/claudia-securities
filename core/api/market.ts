@@ -1,12 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import type { DailyPrice, FxRate, NoQuoteReason, Quote, QuotesResponse } from "../../shared/api/market";
+import type { Bar, DailyPrice, FxRate, HistoryResponse, LogoResponse, NoQuoteReason, Quote, QuotesResponse } from "../../shared/api/market";
 import { formatDecimal, parseDecimal, sign } from "../../shared/decimal";
 import { requireRole } from "../../worker/auth/middleware";
 import { writeWithAudit } from "../../worker/db/audit";
 import { ApiError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
-import { BudgetExhausted, remainingCredits, spendCredits, usedToday } from "../market/budget";
+import { BudgetExhausted, remainingCredits, secondsUntilMinuteRoom, spendCredits, usedToday } from "../market/budget";
 import {
   CLOSED_FRESH_SECONDS,
   getStamped,
@@ -15,7 +15,8 @@ import {
   putStamped,
   type Stamped,
 } from "../market/cache";
-import { getMarketDeps, marketConfig, type MarketConfig } from "../market/deps";
+import { lastUsCloseBoundary } from "../market/usClose";
+import { getBlobStore, getMarketDeps, marketConfig, type MarketConfig } from "../market/deps";
 import {
   ProviderError,
   type MarketProvider,
@@ -24,6 +25,7 @@ import {
 } from "../market/providers/types";
 import { TwelveDataProvider } from "../market/providers/twelvedata";
 import { parseBody, parseLimit } from "./http";
+import { findListingRow, parseListingId } from "./listings";
 import { isIsoDate, ukToday } from "./trades";
 
 export const marketApp = new Hono<AppEnv>();
@@ -38,7 +40,10 @@ const isLimit = (e: unknown): boolean => e instanceof BudgetExhausted || (e inst
 // ---------------------------------------------------------------------- quotes
 
 interface SecRow {
+  /** The id as the caller sent it (a securityId or a listingId). Results are keyed by it. */
   security_id: string;
+  /** The securities row behind it, for the daily price fallback. Null for directory-only listings. */
+  price_id: string | null;
   symbol: string;
   exchange: string;
   currency: string;
@@ -52,6 +57,7 @@ const quoteJson = (q: ProviderQuote, stale: boolean): Quote => ({
   source: "twelvedata",
   marketOpen: q.marketOpen,
   stale,
+  ...(q.detail ? { detail: q.detail } : {}),
 });
 
 const placeholders = (n: number): string => Array.from({ length: n }, () => "?").join(",");
@@ -71,10 +77,22 @@ marketApp.get("/quotes", async (c) => {
   const nowMs = now.getTime();
   const provider = cfg.apiKey ? makeProvider({ ...cfg, apiKey: cfg.apiKey }) : null;
 
-  const { results: secs } = await db
-    .prepare(`SELECT security_id, symbol, exchange, currency FROM securities WHERE security_id IN (${placeholders(ids.length)})`)
-    .bind(...ids)
-    .all<SecRow>();
+  const secIds = ids.filter((id) => !id.includes(":"));
+  const secs: SecRow[] = [];
+  if (secIds.length > 0) {
+    const { results } = await db
+      .prepare(`SELECT security_id, security_id AS price_id, symbol, exchange, currency FROM securities WHERE security_id IN (${placeholders(secIds.length)})`)
+      .bind(...secIds)
+      .all<SecRow>();
+    secs.push(...results);
+  }
+  for (const id of ids) {
+    if (!id.includes(":")) continue;
+    const parsed = parseListingId(id);
+    if (!parsed) continue;
+    const row = await findListingRow(db, parsed.exchange, parsed.symbol);
+    if (row) secs.push({ security_id: id, price_id: row.securityId, symbol: row.symbol, exchange: row.exchange, currency: row.currency });
+  }
   const byId = new Map(secs.map((s) => [s.security_id, s]));
 
   const quotes: Record<string, Quote> = {};
@@ -108,7 +126,7 @@ marketApp.get("/quotes", async (c) => {
 
   const failed = new Map<string, NoQuoteReason>();
   if (provider && misses.length > 0) {
-    const room = await remainingCredits(db, cfg, now);
+    const room = await remainingCredits(db, cfg, now, "quotes");
     const batch = misses.slice(0, room);
     for (const m of misses.slice(room)) failed.set(m.sec.security_id, "budget");
     if (batch.length > 0) {
@@ -118,7 +136,7 @@ marketApp.get("/quotes", async (c) => {
             batch.map((m) => ({ key: m.sec.security_id, symbol: m.sec.symbol, mic: m.sec.exchange, currency: m.sec.currency })),
           );
           return { value: r.results, credits: r.credits };
-        });
+        }, "quotes");
         for (const m of batch) {
           const r = results.get(m.sec.security_id);
           if (r && !(r instanceof ProviderError)) {
@@ -142,8 +160,9 @@ marketApp.get("/quotes", async (c) => {
 
   // ---- latest daily close for everything still without a quote
   if (fallback.size > 0) {
-    const want = [...fallback.keys()];
-    const { results } = await db
+    const priceIdOf = new Map(secs.map((x) => [x.security_id, x.price_id]));
+    const want = [...new Set([...fallback.keys()].map((k) => priceIdOf.get(k)).filter((x): x is string => !!x))];
+    const { results } = want.length === 0 ? { results: [] } : await db
       .prepare(
         `SELECT p.security_id, p.date, p.close, p.source FROM prices_daily p
           WHERE p.security_id IN (${placeholders(want.length)})
@@ -153,8 +172,8 @@ marketApp.get("/quotes", async (c) => {
       .all<{ security_id: string; date: string; close: string; source: string }>();
     const rows = new Map(results.map((r) => [r.security_id, r]));
     for (const [id, reason] of fallback) {
-      const row = rows.get(id);
       const sec = byId.get(id);
+      const row = sec?.price_id ? rows.get(sec.price_id) : undefined;
       if (row && sec) {
         quotes[id] = {
           price: row.close,
@@ -180,7 +199,7 @@ marketApp.get("/quotes", async (c) => {
     else fxFallback.push(ccy);
   }
   if (provider && fxMisses.length > 0) {
-    const room = await remainingCredits(db, cfg, now);
+    const room = await remainingCredits(db, cfg, now, "quotes");
     const batch = fxMisses.slice(0, room);
     const got = new Map<string, ProviderFxRate>();
     if (batch.length > 0) {
@@ -188,7 +207,7 @@ marketApp.get("/quotes", async (c) => {
         const results = await spendCredits(db, cfg, now, batch.length, async () => {
           const r = await provider.fx(batch.map((m) => ({ key: m.ccy, from: m.ccy, to: base })));
           return { value: r.results, credits: r.credits };
-        });
+        }, "quotes");
         for (const [ccy, r] of results) if (!(r instanceof ProviderError)) got.set(ccy, r);
       } catch {
         // Falls through to stale copies and the daily table below.
@@ -307,4 +326,130 @@ marketApp.put("/prices/:securityId/:date", requireRole("trade"), async (c) => {
     },
   });
   return c.json(after);
+});
+
+// ---------------------------------------------------------------------- history and logos
+
+/** Retry hint when the minute window is what blocks a 1-credit call, null when the daily cap does. */
+function retryAfter(cfg: MarketConfig, now: Date): number | null {
+  const s = secondsUntilMinuteRoom(cfg, now, 1);
+  return s > 0 ? s : null;
+}
+
+interface StoredHistory {
+  fetchedAt: string;
+  currency: string;
+  bars: Bar[];
+}
+
+function readStored<T>(text: string | null, ok: (v: Record<string, unknown>) => boolean): T | null {
+  if (text === null) return null;
+  try {
+    const v = JSON.parse(text) as unknown;
+    return typeof v === "object" && v !== null && ok(v as Record<string, unknown>) ? (v as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+const FX_ID = /^FX:([A-Za-z]{3})([A-Za-z]{3})$/i;
+
+// GET /api/market/history/:listingId  ("<MIC>:<SYMBOL>" or "FX:<FROM><TO>")
+marketApp.get("/history/:listingId", async (c) => {
+  const rawId = c.req.param("listingId").trim();
+  const db = c.env.DB;
+  const cfg = marketConfig(c.env);
+  const now = getMarketDeps().now();
+  const blobs = getBlobStore(c.env);
+
+  const fxMatch = FX_ID.exec(rawId);
+  const parsed = fxMatch ? null : parseListingId(rawId);
+  if (!fxMatch && !parsed) throw new ApiError("not_found", "No such listing.");
+  const fx = fxMatch ? { from: (fxMatch[1] as string).toUpperCase(), to: (fxMatch[2] as string).toUpperCase() } : null;
+  const listing = parsed ? await findListingRow(db, parsed.exchange, parsed.symbol) : null;
+  if (!fx && !listing) throw new ApiError("not_found", "No such listing.");
+
+  const listingId = fx ? `FX:${fx.from}${fx.to}` : (listing?.listingId as string);
+  const empty = (currency: string, reason: NoQuoteReason | null): HistoryResponse => ({
+    listingId, currency, bars: [], source: "manual", fetchedAt: null, stale: false, reason, retryAfterSeconds: null,
+  });
+
+  // Not priced by the plan: manual closes from prices_daily.
+  if (listing && !cfg.pricedMics.has(listing.exchange)) {
+    const { results } = listing.securityId
+      ? await db
+          .prepare("SELECT date, close FROM prices_daily WHERE security_id = ? ORDER BY date ASC")
+          .bind(listing.securityId)
+          .all<{ date: string; close: string }>()
+      : { results: [] };
+    const bars: Bar[] = results.flatMap((r) => {
+      const close = Number(r.close);
+      return Number.isFinite(close) ? [{ date: r.date, open: close, high: close, low: close, close, volume: null }] : [];
+    });
+    const body: HistoryResponse = { ...empty(listing.currency, bars.length > 0 ? null : "not_covered"), bars };
+    return c.json(body);
+  }
+
+  const key = fx ? `history/1day/FX/${fx.from}${fx.to}.json` : `history/1day/${listing?.exchange}/${listing?.symbol}.json`;
+  const stored = readStored<StoredHistory>(await blobs.get(key), (v) => typeof v["fetchedAt"] === "string" && Array.isArray(v["bars"]));
+  const currency = stored?.currency ?? fx?.to ?? (listing?.currency as string);
+  const serve = (s: StoredHistory, stale: boolean, reason: NoQuoteReason | null, retry: number | null = null): Response =>
+    c.json({
+      listingId, currency: s.currency, bars: s.bars, source: "twelvedata", fetchedAt: s.fetchedAt, stale, reason, retryAfterSeconds: retry,
+    } satisfies HistoryResponse);
+  const fallback = (reason: NoQuoteReason, retry: number | null = null): Response =>
+    stored
+      ? serve(stored, true, reason, retry)
+      : c.json({ ...empty(currency, reason), source: "twelvedata", retryAfterSeconds: retry } satisfies HistoryResponse);
+
+  if (stored && new Date(stored.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) return serve(stored, false, null);
+  if (!cfg.apiKey) return fallback("no_key");
+
+  const provider = makeProvider({ ...cfg, apiKey: cfg.apiKey });
+  try {
+    const value = await spendCredits(db, cfg, now, 1, async () => {
+      if (fx) {
+        if (!provider.fxHistory) throw new ProviderError("failed", "Not supported.");
+        return provider.fxHistory(fx.from, fx.to);
+      }
+      if (!provider.dailyHistory || !listing) throw new ProviderError("failed", "Not supported.");
+      return provider.dailyHistory({ symbol: listing.symbol, mic: listing.exchange, currency: listing.currency });
+    });
+    const fresh: StoredHistory = { fetchedAt: now.toISOString(), currency: value.currency, bars: value.bars };
+    await blobs.put(key, JSON.stringify(fresh));
+    return serve(fresh, false, null);
+  } catch (e) {
+    return isLimit(e) ? fallback("budget", retryAfter(cfg, now)) : fallback("provider_error");
+  }
+});
+
+const LOGO_FRESH_MS = 30 * 24 * 3600 * 1000;
+
+// GET /api/market/logo/:listingId  (1 credit, kept 30 days)
+marketApp.get("/logo/:listingId", async (c) => {
+  const parsed = parseListingId(c.req.param("listingId"));
+  const listing = parsed ? await findListingRow(c.env.DB, parsed.exchange, parsed.symbol) : null;
+  if (!listing) throw new ApiError("not_found", "No such listing.");
+  const cfg = marketConfig(c.env);
+  const now = getMarketDeps().now();
+  const blobs = getBlobStore(c.env);
+  const key = `logo/${listing.exchange}/${listing.symbol}.json`;
+  const stored = readStored<{ url: string | null; fetchedAt: string }>(
+    await blobs.get(key),
+    (v) => typeof v["fetchedAt"] === "string" && (typeof v["url"] === "string" || v["url"] === null),
+  );
+  const reply = (url: string | null) => c.json({ url } satisfies LogoResponse);
+  if (stored && now.getTime() - new Date(stored.fetchedAt).getTime() < LOGO_FRESH_MS) return reply(stored.url);
+  if (!cfg.apiKey || !cfg.pricedMics.has(listing.exchange)) return reply(stored?.url ?? null);
+  const provider = makeProvider({ ...cfg, apiKey: cfg.apiKey });
+  try {
+    const url = await spendCredits(c.env.DB, cfg, now, 1, async () => {
+      if (!provider.logo) throw new ProviderError("failed", "Not supported.");
+      return provider.logo({ symbol: listing.symbol, mic: listing.exchange });
+    });
+    await blobs.put(key, JSON.stringify({ url, fetchedAt: now.toISOString() }));
+    return reply(url);
+  } catch {
+    return reply(stored?.url ?? null);
+  }
 });

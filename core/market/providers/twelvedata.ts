@@ -1,9 +1,12 @@
+import type { Bar, QuoteDetail } from "../../../shared/api/market";
 import { formatDecimal, mul, parseDecimal, sign } from "../../../shared/decimal";
 import {
   ProviderError,
   type BatchResult,
   type FxRequest,
+  type HistoryRequest,
   type MarketProvider,
+  type ProviderHistory,
   type ProviderFxRate,
   type ProviderQuote,
   type QuoteRequest,
@@ -108,6 +111,58 @@ function unixToIso(v: unknown): string | null {
   return typeof n === "number" && Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : null;
 }
 
+/** Non-negative decimal text, or null. */
+function nonNegative(v: unknown): string | null {
+  const t = decimalText(v);
+  return t !== null && sign(parseDecimal(t)) >= 0 ? t : null;
+}
+
+/** Open, high, low, volumes and 52-week range from a /quote item. Null when the provider sent none of them. */
+function parseDetail(q: Json, pence: boolean): QuoteDetail | null {
+  const price = (v: unknown): string | null => {
+    const t = decimalText(v);
+    if (!positive(t)) return null;
+    return pence ? times100(t) : t;
+  };
+  const range = isObject(q["fifty_two_week"]) ? q["fifty_two_week"] : {};
+  const detail: QuoteDetail = {
+    open: price(q["open"]),
+    high: price(q["high"]),
+    low: price(q["low"]),
+    volume: nonNegative(q["volume"]),
+    averageVolume: nonNegative(q["average_volume"]),
+    week52Low: price(range["low"]),
+    week52High: price(range["high"]),
+  };
+  return Object.values(detail).every((v) => v === null) ? null : detail;
+}
+
+/** Bars from a /time_series answer, oldest first. Rows with an unusable date or close are skipped. */
+function parseBars(body: unknown, toPence: boolean): { bars: Bar[]; currency: string | null } {
+  if (!isObject(body)) throw new ProviderError("failed", "Twelve Data sent an unreadable answer.");
+  if (isErrorBody(body)) throw itemError(body);
+  const values = body["values"];
+  if (!Array.isArray(values)) throw new ProviderError("failed", "Twelve Data sent no history.");
+  const meta = isObject(body["meta"]) ? body["meta"] : {};
+  const num = (v: unknown, fallback: number): number => {
+    const t = decimalText(v);
+    if (!positive(t)) return fallback;
+    return Number(toPence ? times100(t) : t);
+  };
+  const bars: Bar[] = [];
+  for (const row of values) {
+    if (!isObject(row)) continue;
+    const date = typeof row["datetime"] === "string" ? /^\d{4}-\d{2}-\d{2}/.exec(row["datetime"])?.[0] : undefined;
+    const closeText = decimalText(row["close"]);
+    if (!date || !positive(closeText)) continue;
+    const close = num(closeText, NaN);
+    const vol = nonNegative(row["volume"]);
+    bars.push({ date, open: num(row["open"], close), high: num(row["high"], close), low: num(row["low"], close), close, volume: vol === null ? null : Number(vol) });
+  }
+  bars.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { bars, currency: normaliseCurrency(meta["currency"]) };
+}
+
 export class TwelveDataProvider implements MarketProvider {
   private readonly apiKey: string;
   private readonly fetchFn: typeof fetch;
@@ -169,16 +224,19 @@ export class TwelveDataProvider implements MarketProvider {
     let currency = normaliseCurrency(q["currency"]) ?? req.currency;
     // A London security is stored in pence (GBX). If the provider quotes it in pounds ("GBP"),
     // convert to pence so the price matches the security's currency.
+    let converted = false;
     if (req.currency === "GBX" && currency === "GBP") {
+      converted = true;
       price = times100(price);
       if (previousClose !== null) previousClose = times100(previousClose);
       currency = "GBX";
     }
+    const detail = parseDetail(q, converted);
     const datetime = typeof q["datetime"] === "string" ? /^\d{4}-\d{2}-\d{2}/.exec(q["datetime"])?.[0] : undefined;
     const asOf = unixToIso(q["timestamp"]) ?? (datetime ? `${datetime}T00:00:00Z` : this.now().toISOString());
     const open = q["is_market_open"];
     const marketOpen = open === true || open === "true" ? true : open === false || open === "false" ? false : null;
-    return { price, previousClose, currency, asOf, marketOpen };
+    return detail ? { price, previousClose, currency, asOf, marketOpen, detail } : { price, previousClose, currency, asOf, marketOpen };
   }
 
   async fx(requests: FxRequest[]): Promise<BatchResult<ProviderFxRate>> {
@@ -202,5 +260,31 @@ export class TwelveDataProvider implements MarketProvider {
       );
     }
     return { results, credits: pairs.length };
+  }
+
+  async dailyHistory(req: HistoryRequest): Promise<{ value: ProviderHistory; credits: number }> {
+    const sym = providerSymbol(req.symbol, req.mic);
+    if (!sym) throw new ProviderError("not_found", "Twelve Data exchange is not supported.");
+    const body = await this.get("/time_series", { symbol: sym, interval: "1day", outputsize: "5000", order: "asc" });
+    const metaCurrency = isObject(body) && isObject(body["meta"]) ? normaliseCurrency(body["meta"]["currency"]) : null;
+    const toPence = req.currency === "GBX" && metaCurrency === "GBP";
+    const { bars } = parseBars(body, toPence);
+    return { value: { bars, currency: toPence ? "GBX" : (metaCurrency ?? req.currency) }, credits: 1 };
+  }
+
+  async fxHistory(from: string, to: string): Promise<{ value: ProviderHistory; credits: number }> {
+    const body = await this.get("/time_series", { symbol: `${from}/${to}`, interval: "1day", outputsize: "5000", order: "asc" });
+    const { bars } = parseBars(body, false);
+    return { value: { bars: bars.map((b) => ({ ...b, volume: null })), currency: to }, credits: 1 };
+  }
+
+  async logo(req: { symbol: string; mic: string }): Promise<{ value: string | null; credits: number }> {
+    const sym = providerSymbol(req.symbol, req.mic);
+    if (!sym) throw new ProviderError("not_found", "Twelve Data exchange is not supported.");
+    const body = await this.get("/logo", { symbol: sym });
+    if (!isObject(body)) throw new ProviderError("failed", "Twelve Data sent an unreadable answer.");
+    if (isErrorBody(body)) throw itemError(body);
+    const url = body["url"];
+    return { value: typeof url === "string" && /^https?:\/\//.test(url) ? url : null, credits: 1 };
   }
 }

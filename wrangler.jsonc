@@ -16,7 +16,10 @@
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [{ "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" }],
+  "r2_buckets": [
+    { "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" },
+    { "binding": "MARKET_CACHE", "bucket_name": "pm-market-cache" }
+  ],
   // Placeholders. Fill in after Cloudflare Access is set up. Never put AUTH_MODE here.
   "vars": {
     "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
@@ -34,7 +37,10 @@
           "migrations_dir": "migrations"
         }
       ],
-      "r2_buckets": [{ "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" }],
+      "r2_buckets": [
+        { "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" },
+        { "binding": "MARKET_CACHE", "bucket_name": "pm-market-cache" }
+      ],
       "vars": {
         "ACCESS_TEAM_DOMAIN": "REPLACE_TEAM.cloudflareaccess.com",
         "ACCESS_AUD": "REPLACE_PREVIEW_ACCESS_APPLICATION_AUD_TAG",

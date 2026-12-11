@@ -1,4 +1,4 @@
-import { api } from "@shared/api";
+import { api, type DirectoryHit } from "@shared/api";
 
 export interface TickerSuggestion {
   symbol: string;
@@ -16,7 +16,7 @@ export interface SecurityHit {
   currency: string;
 }
 
-/** One match from GET /api/securities/resolve/:symbol. */
+/** One match from GET /api/listings/resolve/:symbol. */
 interface ResolvedSecurity {
   symbol: string;
   exchange: string;
@@ -45,7 +45,7 @@ export function searchSecurities(q: string, limit = 25): Promise<SecurityHit[]> 
 /**
  * Is this word a security? Returns its canonical display symbol, or null.
  *
- * Calls /api/securities/resolve. The word may be SYMBOL or EXCHANGE:SYMBOL. When the
+ * Calls /api/listings/resolve (fund securities and the US directory). The word may be SYMBOL or EXCHANGE:SYMBOL. When the
  * symbol exists on several exchanges the API lists them all, active first, and we take
  * the first ACTIVE one (so MSFT on two venues still just sets "MSFT"). A word with only
  * inactive matches is not a ticker. Hits are cached for the session, misses (404) for
@@ -62,7 +62,7 @@ export function lookupTicker(word: string): Promise<string | null> {
   if (pending) return pending;
 
   const request = api
-    .get<ResolvedSecurity[]>(`/api/securities/resolve/${encodeURIComponent(key)}`)
+    .get<ResolvedSecurity[]>(`/api/listings/resolve/${encodeURIComponent(key)}`)
     .then((matches) => {
       const symbol = matches.find((m) => m.active)?.symbol ?? null;
       cache.set(key, { symbol, until: symbol === null ? Date.now() + MISS_TTL_MS : Infinity });
@@ -80,24 +80,26 @@ export function lookupTicker(word: string): Promise<string | null> {
 }
 
 /**
- * Ticker autocomplete from /api/securities/search. The command bar debounces
- * (250 ms) before calling this. One suggestion per symbol (the first exchange
- * wins), because the bar inserts the bare symbol. Errors give no suggestions.
+ * Ticker autocomplete from /api/securities/search (first) and /api/directory/search. The
+ * command bar debounces (250 ms) before calling this. One suggestion per symbol (the first
+ * wins), max 10, because the bar inserts the bare symbol. A failing source is skipped.
  */
 export async function suggestTickers(prefix: string): Promise<TickerSuggestion[]> {
   const q = prefix.trim();
   if (q === "") return [];
-  try {
-    const hits = await searchSecurities(q, 10);
-    const seen = new Set<string>();
-    const out: TickerSuggestion[] = [];
-    for (const h of hits) {
-      if (seen.has(h.symbol)) continue;
-      seen.add(h.symbol);
-      out.push({ symbol: h.symbol, name: h.name, exchange: h.exchange });
-    }
-    return out;
-  } catch {
-    return [];
+  const [own, dir] = await Promise.all([
+    searchSecurities(q, 10).catch((): SecurityHit[] => []),
+    api
+      .get<DirectoryHit[]>(`/api/directory/search?q=${encodeURIComponent(q)}&limit=10`)
+      .catch((): DirectoryHit[] => []),
+  ]);
+  const seen = new Set<string>();
+  const out: TickerSuggestion[] = [];
+  for (const h of [...own, ...dir]) {
+    if (seen.has(h.symbol)) continue;
+    seen.add(h.symbol);
+    out.push({ symbol: h.symbol, name: h.name, exchange: h.exchange });
+    if (out.length === 10) break;
   }
+  return out;
 }

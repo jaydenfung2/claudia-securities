@@ -188,4 +188,15 @@ describe("windows store", () => {
       expect(s().focusedId).toBeNull();
     });
   });
+
+  it("merges options into an open window, null removes a key, others ignored", () => {
+    const a = open("AAA");
+    s().setOptions(a, { range: "1Y", size: "1W" });
+    expect(s().windows[0]?.content).toMatchObject({ options: { range: "1Y", size: "1W" } });
+    s().setOptions(a, { range: null, size: "1M" });
+    expect((s().windows[0]?.content as { options: unknown }).options).toEqual({ size: "1M" });
+    const h = s().openWindow({ content: { kind: "help", command: null } });
+    s().setOptions(h, { x: "1" });
+    expect(s().windows[1]?.content).toEqual({ kind: "help", command: null });
+  });
 });

@@ -6,3 +6,4 @@ export * from "./windowActions";
 export * from "./Amount";
 export * from "./DataTable";
 export * from "./forms";
+export * from "./PriceChart";
