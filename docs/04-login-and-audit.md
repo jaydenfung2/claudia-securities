@@ -43,7 +43,7 @@ These need the account owner and cannot be done from code. Claude can walk throu
 
 1. Sign up for a Cloudflare account at dash.cloudflare.com with your own email. Turn on two-factor sign-in for the account, because this account controls who gets into the fund's data.
 2. In the dashboard open Zero Trust, choose a team name (for example `claudia`) and pick the Free plan. The team name becomes `claudia.cloudflareaccess.com` and is shown on the sign-in page.
-3. Under Settings, Authentication, check that One-time PIN is listed. It is on by default. Google sign-in can be added later, but see "Inside the desktop app".
+3. Under Integrations, Identity providers, choose Add new identity provider and pick One-time PIN. New accounts since June 2026 only get the Cloudflare identity provider, which lets in Cloudflare account members only, so the email code must be added by hand. Google sign-in can be added later, but see "Inside the desktop app".
 4. For the first deploy, create the D1 database `pm-prod` and the R2 bucket `pm-desktop`, then deploy the Worker once (doc 09). This gives the address `pm-terminal.<your-subdomain>.workers.dev`.
 5. In Zero Trust, Access, Policies, create a policy called `Terminal users`, action Allow, rule "Emails" with each person's email. This is the allow list.
 6. Add the main Access application under Access, Applications, Add, Self-hosted. The domain is the Worker's address with no path. Attach the `Terminal users` policy. Set the session length (see decisions). Save, then copy the **Application Audience (AUD) tag** from the application's overview.
