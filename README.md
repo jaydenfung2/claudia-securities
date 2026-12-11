@@ -14,7 +14,7 @@ A command-driven portfolio management terminal on Cloudflare Workers (static ass
 Optional. Without a key the terminal runs on typed-in closes only. With one:
 
 1. Sign up at twelvedata.com (free Basic plan), then copy the key from the account's API keys page.
-2. Add `TWELVE_DATA_API_KEY=<key>` to `.dev.vars` and restart `npm run dev`. Never commit it. In Cloudflare it becomes a Worker secret (`wrangler secret put TWELVE_DATA_API_KEY`).
+2. For `npm run dev` in a browser, add `TWELVE_DATA_API_KEY=<key>` to `.dev.vars` (used only by the Vite dev proxy) and restart. Never commit it. In the desktop app each person saves their own key in Settings. The server does not use a key.
 
 The free plan prices US listings and FX only (8 credits a minute, 800 a day). London listings are stored in pence (currency `GBX`) and priced from closes typed in with `SEC <SYMBOL> PRICE`. See `docs/05-market-data-and-request-budget.md`.
 

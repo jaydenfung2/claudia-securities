@@ -2,6 +2,8 @@
 
 Draft v0.1, 10 Dec 2026
 
+**Update, 11 Dec 2026 (doc 12).** The weekly directory import and `.github/workflows/directory-refresh.yml` are removed. Each device builds its own ticker directory. Migration `0008_retire_server_market_data.sql` drops the `security_directory` tables and `provider_usage`. The `MARKET_CACHE` bucket and the `TWELVE_DATA_*` and `SEC_*` Worker settings are no longer used (the Cloudflare bucket and secrets are left in place, unused). Experimental is a beta app on the preview server, and the browser website is retired, so a deployed page shows a notice to install the app. `npm run dev` in a browser still works for local development, with a dev proxy for outside sources.
+
 All code lives in one GitHub repo. Cloudflare deploys `main` to production and every pull request to its own preview link. Data never goes in the repo.
 
 ## Branches and pull requests
@@ -84,6 +86,4 @@ Every pull request needs one approving review from an owner of what it changes, 
 ## When we first deploy to Cloudflare (note, 10 Dec 2026)
 
 - Add the first admin with `npm run db:seed:prod` (and `npm run db:seed:preview`).
-- Load the US ticker directory into the hosted database with `npm run directory:import -- --remote` after applying migrations (done 11 Dec 2026). Add `--env preview` for the experimental database.
-- The import compares with what is already stored and writes only new, renamed, delisted or CIK-changed listings. A full rewrite (`--full`) costs about 77,000 of the free plan's 100,000 daily row writes, so avoid it. `--dry-run` shows what would change. It refuses to delist more than 10% of listings in one run unless given `--allow-mass-delist`.
-- `.github/workflows/directory-refresh.yml` runs it against `pm-prod` every Monday at 06:00 UTC. Add a `SEC_CONTACT_EMAIL` GitHub secret so CIKs stay current.
+- The US ticker directory is no longer loaded into the hosted database. Each device builds its own (doc 12).

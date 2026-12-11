@@ -160,5 +160,5 @@ Phases 1 to 5 still work with today's hosted screens, so each can be tried on ex
 ## Still to do after the first build
 
 - Jayden builds the beta app on his Mac (needs his update signing key) and tries it against the experimental server.
-- Remove the server's market, fundamentals and directory routes, tables and weekly import job once the app is approved.
-- Update docs 01, 05, 06, 09 and 10 to match.
+- Done (11 Dec 2026, Jayden approved). The server's market, fundamentals, listings and directory routes, the directory tables, `provider_usage`, the R2 market cache, the weekly import job and the browser website are removed. Manual prices stay on the server.
+- Done. Docs 01, 05, 06, 09 and 10 carry short notes that match this doc.

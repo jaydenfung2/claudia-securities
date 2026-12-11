@@ -1,11 +1,8 @@
 import type { Hono } from "hono";
 import type { AppEnv } from "../../worker/types";
-import { directoryApp } from "./directory";
 import { layoutsApp } from "./layouts";
-import { fundamentalsApp } from "./fundamentals";
-import { listingsApp } from "./listings";
-import { marketApp } from "./market";
 import { portfolioApp } from "./portfolio";
+import { pricesApp } from "./prices";
 import { securitiesApp } from "./securities";
 import { syncApp } from "./sync";
 import { usersApp } from "./users";
@@ -14,11 +11,8 @@ import { usersApp } from "./users";
 export const coreMounts: { path: string; app: Hono<AppEnv> }[] = [
   { path: "/securities", app: securitiesApp },
   { path: "/portfolio", app: portfolioApp },
-  { path: "/market", app: marketApp },
-  { path: "/listings", app: listingsApp },
-  { path: "/directory", app: directoryApp },
+  { path: "/market/prices", app: pricesApp },
   { path: "/layouts", app: layoutsApp },
   { path: "/users", app: usersApp },
-  { path: "/fundamentals", app: fundamentalsApp },
   { path: "/sync", app: syncApp },
 ];
