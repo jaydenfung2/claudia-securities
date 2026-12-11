@@ -7,3 +7,5 @@ export * from "./market";
 export * from "./connectivity";
 export * from "./directory";
 export * from "./session";
+export * from "./listings";
+export * from "./fundamentals";

@@ -32,10 +32,16 @@ Adapter `core/market/providers/twelvedata.ts`, key in the `TWELVE_DATA_API_KEY` 
 
 ### Credit guard
 
-- `provider_usage` counts credits per provider per UTC day. Calls stop at 95% of the daily limit.
+- `provider_usage` counts credits per provider per UTC day. Two lanes share that total. Live quote polling stops at 70% of the daily limit, and page loads (price history, logos) stop at 95%, so browsing tickers never starves the fund's live prices.
 - An in-Worker minute window never spends more than the minute limit. Symbols that do not fit wait for the next poll and show their last price as stale.
-- While a market is open a quote stays fresh for `390 min × symbols ÷ (80% of the daily limit)`, at least 60 s and at most 30 min, so the day's credits last a full US session. Closed-market quotes stay fresh for an hour.
+- While a market is open a quote stays fresh for `390 min × symbols ÷ (70% of the daily limit)`, at least 60 s and at most 30 min, so the day's credits last a full US session. Closed-market quotes stay fresh for an hour.
 - When no live price is available the API falls back to the last stored close, then reports why (`not_covered`, `budget`, `provider_error`, `no_key`).
+
+### Price history and logos
+
+- `/api/market/history/<MIC>:<SYMBOL>` asks Twelve Data for up to 5,000 daily bars (about 20 years) for 1 credit, stores them in the R2 bucket `pm-market-cache`, and serves every chart range and bar size from that copy. It refetches at most once after each US close (16:30 New York time).
+- `/api/market/logo/<MIC>:<SYMBOL>` costs 1 credit and is kept for 30 days.
+- Tickers that are only browsed are keyed by listing and never written to D1.
 
 ## Flow of a price
 

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { ActiveTickerContext, SubpageContext, WindowStatusContext, type WindowStatus } from "@shared/ui";
+import { ActiveTickerContext, OptionsContext, SubpageContext, WindowStatusContext, type WindowStatus } from "@shared/ui";
 import { formatClock } from "@shell/clock";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
@@ -43,7 +43,7 @@ function FrameInner({ win }: { win: WindowState }) {
   const registry = useRegistry();
   const focused = useWindowsStore((s) => s.focusedId === win.id);
   const index = useWindowsStore((s) => s.windows.findIndex((w) => w.id === win.id));
-  const { focusWindow, closeWindow, cycleLinkGroup, setSubpage } = useWindowsStore.getState();
+  const { focusWindow, closeWindow, cycleLinkGroup, setSubpage, setOptions } = useWindowsStore.getState();
   const [status, setStatus] = useState<WindowStatus>({});
   const patchStatus = useCallback((patch: WindowStatus) => {
     setStatus((prev) => {
@@ -63,6 +63,11 @@ function FrameInner({ win }: { win: WindowState }) {
   );
 
   const openSubpage = useCallback((subpage: string) => setSubpage(win.id, subpage), [setSubpage, win.id]);
+
+  const patchOptions = useCallback(
+    (patch: Record<string, string | null>) => setOptions(win.id, patch),
+    [setOptions, win.id],
+  );
 
   const c = win.content;
   const manifest = c.kind === "open" ? registry.resolve(c.command) : undefined;
@@ -90,6 +95,7 @@ function FrameInner({ win }: { win: WindowState }) {
     <WindowStatusContext.Provider value={patchStatus}>
       <ActiveTickerContext.Provider value={setTicker}>
         <SubpageContext.Provider value={openSubpage}>
+          <OptionsContext.Provider value={patchOptions}>
           <section
             className={focused ? "win win--focused" : "win"}
             aria-label={parts.join(" ")}
@@ -153,6 +159,7 @@ function FrameInner({ win }: { win: WindowState }) {
               )}
             </footer>
           </section>
+          </OptionsContext.Provider>
         </SubpageContext.Provider>
       </ActiveTickerContext.Provider>
     </WindowStatusContext.Provider>

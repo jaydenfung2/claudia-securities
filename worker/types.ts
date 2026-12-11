@@ -7,6 +7,8 @@ export interface Env {
   ASSETS?: Fetcher;
   /** R2 bucket pm-desktop: signed desktop installers served under /desktop/files. */
   DESKTOP_FILES: R2Bucket;
+  /** R2 bucket pm-market-cache: daily price history and logo URLs fetched from the provider. */
+  MARKET_CACHE?: R2Bucket;
   /** Oldest desktop app version allowed to run. Default 0.0.0. */
   MIN_APP_VERSION?: string;
   ACCESS_TEAM_DOMAIN: string;

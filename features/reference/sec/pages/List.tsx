@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useApi } from "@shared/api";
+import { useEffect, useState } from "react";
+import { api, type DirectoryHit } from "@shared/api";
 import { useHasRole } from "@shared/auth";
 import {
   Button,
@@ -14,75 +14,109 @@ import {
   type Column,
 } from "@shared/ui";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import type { Security } from "../types";
+import type { SecurityHit } from "@shell/commandBar/tickerLookup";
+import Des from "./Des";
+import "../sec.css";
 
-const columns = (showActive: boolean): Column<Security>[] => [
-  { key: "symbol", header: "Symbol", render: (s) => s.symbol, sortValue: (s) => s.symbol },
-  { key: "exchange", header: "Exchange", render: (s) => s.exchange, sortValue: (s) => s.exchange },
-  { key: "name", header: "Name", render: (s) => s.name, sortValue: (s) => s.name },
-  { key: "assetClass", header: "Asset class", render: (s) => s.assetClass, sortValue: (s) => s.assetClass },
-  { key: "currency", header: "Ccy", render: (s) => s.currency, sortValue: (s) => s.currency },
-  { key: "isin", header: "ISIN", render: (s) => s.isin ?? "", sortValue: (s) => s.isin ?? "" },
-  ...(showActive
-    ? [{ key: "active", header: "Active", render: (s: Security) => (s.active ? "yes" : "no") }]
-    : []),
+export const DEBOUNCE_MS = 250;
+export const MAX_RESULTS = 25;
+
+export interface SearchRow {
+  key: string;
+  symbol: string;
+  exchange: string;
+  name: string;
+  type: string;
+  /** In the fund's securities table (held or added). */
+  added: boolean;
+}
+
+/** Securities first, then directory hits not already listed, de-duplicated by exchange and symbol, at most 25. */
+export function mergeHits(own: SecurityHit[], dir: DirectoryHit[]): SearchRow[] {
+  const out = new Map<string, SearchRow>();
+  for (const s of own) {
+    const key = `${s.exchange}:${s.symbol}`;
+    if (!out.has(key)) out.set(key, { key, symbol: s.symbol, exchange: s.exchange, name: s.name, type: s.assetClass, added: true });
+  }
+  for (const d of dir) {
+    const key = `${d.exchange}:${d.symbol}`;
+    if (out.has(key)) continue;
+    out.set(key, { key, symbol: d.symbol, exchange: d.exchange, name: d.name, type: d.assetClass, added: d.securityId !== null });
+  }
+  return [...out.values()].slice(0, MAX_RESULTS);
+}
+
+const columns: Column<SearchRow>[] = [
+  { key: "symbol", header: "Symbol", render: (r) => r.symbol },
+  { key: "exchange", header: "Exchange", render: (r) => r.exchange },
+  { key: "name", header: "Name", render: (r) => r.name },
+  { key: "type", header: "Type", render: (r) => r.type },
+  { key: "status", header: "Status", render: (r) => (r.added ? "Held/Added" : "") },
 ];
 
-function matches(s: Security, q: string): boolean {
-  const needle = q.trim().toUpperCase();
-  if (needle === "") return true;
-  return [s.symbol, s.name, s.isin ?? "", s.exchange].some((f) => f.toUpperCase().includes(needle));
-}
+type Result = { rows: SearchRow[] } | { error: string };
 
-function Detail({ ticker }: { ticker: string }) {
-  const { data, updatedAt, loading, error, reload } = useApi<Security[]>(`/api/securities/resolve/${encodeURIComponent(ticker)}`);
-  const isAdmin = useHasRole("admin");
-  const openSubpage = useSetSubpage();
-  useWindowStatus({ source: "securities", rows: data?.length ?? null, updatedAt });
-
-  if (loading && !data) return <LoadingRows rows={3} />;
-  if (error?.status === 404) return <EmptyState>No security {ticker}. Admins add it with SEC ADD.</EmptyState>;
-  if (error) return <ErrorState message="Could not load this security." details={error.message} onRetry={reload} />;
-  if (!data || data.length === 0) return <EmptyState>No security {ticker}. Admins add it with SEC ADD.</EmptyState>;
-  return (
-    <div className="page">
-      <h2 className="page__heading">{ticker}</h2>
-      <DataTable label={`Security ${ticker}`} columns={columns(true)} rows={data} rowKey={(s) => s.securityId} />
-      {isAdmin && (
-        <p>
-          <Button onClick={() => openSubpage("EDIT")}>Edit</Button>
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Browse() {
+function Search() {
   const [query, setQuery] = useState("");
-  const [showInactive, setShowInactive] = useState(false);
+  const [term, setTerm] = useState("");
+  const [result, setResult] = useState<(Result & { term: string }) | null>(null);
+  const [tick, setTick] = useState(0);
   const setActiveTicker = useSetActiveTicker();
-  const isAdmin = useHasRole("admin");
   const openSubpage = useSetSubpage();
-  const path = `/api/securities?limit=1000${showInactive ? "&includeInactive=1" : ""}`;
-  const { data, updatedAt, loading, error, reload } = useApi<Security[]>(path);
-  const rows = useMemo(() => (data ?? []).filter((s) => matches(s, query)), [data, query]);
-  useWindowStatus({ source: "securities", rows: data ? rows.length : null, updatedAt });
+  const isAdmin = useHasRole("admin");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(query.trim()), DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    if (term === "") {
+      setResult(null);
+      return;
+    }
+    let cancelled = false;
+    const q = encodeURIComponent(term);
+    void Promise.allSettled([
+      api.get<SecurityHit[]>(`/api/securities/search?q=${q}&limit=${MAX_RESULTS}`),
+      api.get<DirectoryHit[]>(`/api/directory/search?q=${q}&limit=${MAX_RESULTS}`),
+    ]).then(([own, dir]) => {
+      if (cancelled) return;
+      if (own.status === "rejected" && dir.status === "rejected") {
+        const reason: unknown = own.reason;
+        setResult({ term, error: reason instanceof Error ? reason.message : "Something went wrong." });
+        return;
+      }
+      setResult({
+        term,
+        rows: mergeHits(own.status === "fulfilled" ? own.value : [], dir.status === "fulfilled" ? dir.value : []),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [term, tick]);
+
+  const current = result && result.term === term && term !== "" ? result : null;
+  const rows = current && "rows" in current ? current.rows : null;
+  useWindowStatus({ source: "securities + directory", rows: rows ? rows.length : null });
 
   let body;
-  if (loading && !data) body = <LoadingRows />;
-  else if (error && !data) body = <ErrorState message="Could not load securities." details={error.message} onRetry={reload} />;
-  else if (data && data.length === 0) {
-    body = <EmptyState>No securities yet. An admin adds one with SEC ADD.</EmptyState>;
-  } else if (rows.length === 0) body = <EmptyState>No security matches "{query.trim()}".</EmptyState>;
+  if (term === "" && query.trim() === "") body = <p className="muted">Type a symbol or company name to find a ticker.</p>;
+  else if (!current) body = <LoadingRows rows={4} />;
+  else if ("error" in current) body = <ErrorState message="Could not search." details={current.error} onRetry={() => setTick((n) => n + 1)} />;
+  else if (current.rows.length === 0) body = <EmptyState>No ticker matches "{current.term}".</EmptyState>;
   else {
     body = (
       <DataTable
-        label="Securities"
-        columns={columns(showInactive)}
-        rows={rows}
-        rowKey={(s) => s.securityId}
-        initialSort={{ key: "symbol", dir: "asc" }}
-        onRowClick={(s) => setActiveTicker(s.symbol)}
+        label="Search results"
+        columns={columns}
+        rows={current.rows}
+        rowKey={(r) => r.key}
+        onRowClick={(r) => {
+          setActiveTicker(r.symbol);
+          openSubpage("DES");
+        }}
       />
     );
   }
@@ -90,10 +124,7 @@ function Browse() {
   return (
     <div className="page">
       <div className="ui-form">
-        <TextField label="Search" value={query} onChange={setQuery} placeholder="Symbol, name or ISIN" autoFocus />
-        <label className="ui-form-row__label">
-          <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive
-        </label>
+        <TextField label="Search" value={query} onChange={setQuery} placeholder="Symbol or name" autoFocus />
         {isAdmin && (
           <div>
             <Button onClick={() => openSubpage("ADD")}>Add security</Button>
@@ -105,6 +136,6 @@ function Browse() {
   );
 }
 
-export default function List({ ticker }: FeaturePageProps) {
-  return ticker ? <Detail ticker={ticker} /> : <Browse />;
+export default function List(props: FeaturePageProps) {
+  return props.ticker ? <Des {...props} /> : <Search />;
 }

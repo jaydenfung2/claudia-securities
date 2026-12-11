@@ -1,4 +1,5 @@
 import type { Env } from "../../worker/types";
+import { createMemoryBlobStore, createR2BlobStore, type BlobStore } from "./blobs";
 import { createDefaultCache, type JsonCache } from "./cache";
 
 /** Injectable pieces for tests. Production uses the defaults. */
@@ -6,10 +7,13 @@ export interface MarketDeps {
   fetch: typeof fetch;
   now: () => Date;
   cache: JsonCache;
+  /** Used by getBlobStore(env). */
+  blobs?: BlobStore;
 }
 
 let overrides: Partial<MarketDeps> = {};
 let defaultCache: JsonCache | null = null;
+let memoryBlobs: BlobStore | null = null;
 
 export function setMarketDeps(deps: Partial<MarketDeps>): void {
   overrides = { ...overrides, ...deps };
@@ -18,6 +22,15 @@ export function setMarketDeps(deps: Partial<MarketDeps>): void {
 export function resetMarketDeps(): void {
   overrides = {};
   defaultCache = null;
+  memoryBlobs = null;
+}
+
+/** Blob store for history and logos: the override, else R2 (MARKET_CACHE), else a module-level memory store. */
+export function getBlobStore(env: Env): BlobStore {
+  if (overrides.blobs) return overrides.blobs;
+  if (env.MARKET_CACHE) return createR2BlobStore(env.MARKET_CACHE);
+  memoryBlobs ??= createMemoryBlobStore();
+  return memoryBlobs;
 }
 
 export function getMarketDeps(): MarketDeps {

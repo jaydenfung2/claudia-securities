@@ -37,6 +37,8 @@ interface WindowsState {
   focusByIndex: (n: number) => void;
   cycleLinkGroup: (id: string) => void;
   setSubpage: (id: string, subpage: string) => void;
+  /** Merges a patch into an open window's options (null removes a key). */
+  setOptions: (id: string, patch: Record<string, string | null>) => void;
   /** Replace a window's content, e.g. a menu choosing a sub-page. */
   navigate: (id: string, content: WindowContent) => void;
   /** Set the active ticker of the focused window's link group. */
@@ -115,6 +117,19 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
       windows: get().windows.map((w) =>
         w.id === id && w.content.kind === "open" ? { ...w, content: { ...w.content, subpage } } : w,
       ),
+    }),
+
+  setOptions: (id, patch) =>
+    set({
+      windows: get().windows.map((w) => {
+        if (w.id !== id || w.content.kind !== "open") return w;
+        const options = { ...w.content.options };
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === null) delete options[k];
+          else options[k] = v;
+        }
+        return { ...w, content: { ...w.content, options } };
+      }),
     }),
 
   navigate: (id, content) =>

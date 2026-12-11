@@ -1,12 +1,14 @@
 /**
  * Provider credit guard (doc 05).
  * - Daily: provider_usage in D1, per UTC day, incremented by the credits actually spent.
- *   Calls stop at 95% of the daily limit.
+ *   Two lanes share the same total: live quote polling ("quotes") stops at 70% of the daily limit,
+ *   page loads such as history and logos ("pages") at 95%, so pages never starve quotes.
  * - Per minute: a sliding 60 s window kept in this isolate (module state). It never allows more
  *   than the minute limit. A provider 429 fills the window.
  */
 const PROVIDER = "twelvedata";
-const DAILY_STOP = 0.95;
+export type Lane = "quotes" | "pages";
+const DAILY_STOP: Readonly<Record<Lane, number>> = { quotes: 0.7, pages: 0.95 };
 const WINDOW_MS = 60_000;
 
 export interface BudgetLimits {
@@ -46,11 +48,31 @@ export async function usedToday(db: D1Database, now: Date): Promise<number> {
   return row?.credits ?? 0;
 }
 
-/** Credits that may be spent right now: the smaller of the minute room and the room below 95% of the day. */
-export async function remainingCredits(db: D1Database, limits: BudgetLimits, now: Date): Promise<number> {
-  const dailyRoom = Math.floor(limits.dailyLimit * DAILY_STOP) - (await usedToday(db, now));
+/** Credits that may be spent right now in a lane: the smaller of the minute room and the room below the lane's daily cap. */
+export async function remainingCredits(
+  db: D1Database,
+  limits: BudgetLimits,
+  now: Date,
+  lane: Lane = "pages",
+): Promise<number> {
+  const dailyRoom = Math.floor(limits.dailyLimit * DAILY_STOP[lane]) - (await usedToday(db, now));
   const minuteRoom = limits.minuteLimit - minuteUsed(now.getTime());
   return Math.max(0, Math.min(dailyRoom, minuteRoom));
+}
+
+/**
+ * Seconds until `wanted` credits fit in the minute window (0 when they fit now), at least 1 otherwise.
+ * Ignores the daily cap.
+ */
+export function secondsUntilMinuteRoom(limits: BudgetLimits, now: Date, wanted: number): number {
+  const nowMs = now.getTime();
+  let used = minuteUsed(nowMs);
+  if (used + wanted <= limits.minuteLimit) return 0;
+  for (const s of [...spends].sort((a, b) => a.at - b.at)) {
+    used -= s.credits;
+    if (used + wanted <= limits.minuteLimit) return Math.max(1, Math.ceil((s.at + WINDOW_MS - nowMs) / 1000));
+  }
+  return Math.max(1, Math.ceil(WINDOW_MS / 1000));
 }
 
 /** Treat this minute as used up (the provider said 429). */
@@ -70,8 +92,9 @@ export async function spendCredits<T>(
   now: Date,
   wanted: number,
   run: () => Promise<{ value: T; credits: number }>,
+  lane: Lane = "pages",
 ): Promise<T> {
-  if (wanted <= 0 || (await remainingCredits(db, limits, now)) < wanted) throw new BudgetExhausted();
+  if (wanted <= 0 || (await remainingCredits(db, limits, now, lane)) < wanted) throw new BudgetExhausted();
   const reservation: Spend = { at: now.getTime(), credits: wanted };
   spends.push(reservation);
   let out: { value: T; credits: number };
