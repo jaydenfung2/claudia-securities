@@ -33,4 +33,7 @@ Next steps
 1. Back up ${keyFile} and its password in your password manager now.
    Lose either one and installed copies can never update again.
 2. Commit desktop/updater-pubkey.txt. It is public and safe to commit.
-3. Never commit the key file or upload it anywhere. Releases are signed on this Mac by npm run app:release.`);
+3. Add the key to GitHub so Actions can sign releases. Under Settings > Secrets and variables > Actions, add:
+   TAURI_SIGNING_PRIVATE_KEY           the contents of ${keyFile}
+   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the password you just chose
+   Never commit the key file.`);

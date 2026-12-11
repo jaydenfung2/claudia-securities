@@ -105,7 +105,7 @@ Access service tokens are fixed keys for machines, not people. Putting one insid
 3. The app checks the signature against a public key built into the app. A file that fails the check is never installed.
 4. The person sees "Update ready, restart now or later". On Windows the installer runs with a small progress window.
 
-The update signing key is separate from Apple and Microsoft code signing. Its private half lives only on Jayden's Mac and in a password manager. Losing it means existing installs can never update again, so it needs a second backup.
+The update signing key is separate from Apple and Microsoft code signing. Its private half lives in GitHub repo secrets, on Jayden's Mac and in a password manager. Losing it means existing installs can never update again, so it needs a second backup.
 
 ### Where updates are hosted
 
@@ -193,21 +193,24 @@ The fund data lives on the server, and two people must never book against stale 
 
 Desktop releases are separate from web deploys. Web changes keep shipping on every merge to `main` as in 09.
 
-Nothing is built on GitHub. Anyone can build the app on their own computer and upload it to a draft GitHub release. Only Jayden signs and releases, from his own Mac, so the signing key never leaves it.
+GitHub Actions builds, signs and publishes the app (`.github/workflows/desktop-release.yml`). The signing key is stored in repo secrets, so trusted collaborators can push to `main` and `experimental` and the release happens without Jayden's Mac.
 
-1. Raise the version with `npm run app:version -- 0.2.1` on `experimental`, then commit and push.
-2. Anyone builds with `npm run app:build` (a universal Mac app, or a Windows installer) and runs `npm run app:upload`. This puts the files in a draft GitHub release named `desktop-v0.2.1`. No key is needed.
-3. Jayden runs `npm run app:release -- --version 0.2.1 --channel beta`. It downloads the draft, signs the update files with his key, uploads them to the `pm-desktop` R2 bucket and records them in `desktop_releases`. Beta goes to the experimental server only. Stable (after the code is on `main`) goes to both servers.
-4. Jayden is signing a build made on someone else's computer, so only builds from people he trusts should be released. There is no Apple or Microsoft signing.
+1. Raise the version with `npm run app:version -- 0.2.1` on `experimental` (plain `X.Y.Z`), then commit and push.
+2. Every push to `experimental` that touches app code publishes a beta, `0.2.1-beta.<run number>`, to the experimental server. Betas stop once `0.2.1` is stable.
+3. Merging to `main` publishes `0.2.1` as stable to both servers, once. Later pushes to `main` skip until the version is bumped.
+4. A release builds a universal Mac app and a Windows installer, signs the update files, uploads them to the `pm-desktop` R2 bucket and records them in `desktop_releases`. There is no Apple or Microsoft signing.
+5. Cost. macOS runner minutes are the expensive part, so the workflow only runs when app code changes.
+6. Fallback. `npm run app:upload` and `npm run app:release` still work: anyone builds, and Jayden signs and releases from his Mac.
 
 ### Update key
 
-Jayden creates the update key on Jayden's own Mac with `npm run app:keys`. Claude never sees it. The command saves it in `~/.claudia-securities/`, writes the public half to `desktop/updater-pubkey.txt` for committing, and the key stays on that Mac. Back up the key and password in a password manager.
+Jayden creates the update key on Jayden's own Mac with `npm run app:keys`. Claude never sees it. The command saves it in `~/.claudia-securities/` and writes the public half to `desktop/updater-pubkey.txt` for committing. Jayden then copies the key and its password into GitHub repo secrets. Back up the key and password in a password manager as well.
 
 | Secret | Where |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Not used. The key is read from `~/.claudia-securities/updater.key` on Jayden's Mac, plus a password manager backup |
-| Cloudflare sign-in for `wrangler` | Jayden's Mac only |
+| `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | GitHub repo secrets, used only by the build job. Anyone with write access to the repo could reach them, which Jayden accepted on 11 Dec 2026. A copy also stays on Jayden's Mac and in a password manager |
+| `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` | GitHub repo secrets, used by the plan and publish jobs (and by the web deploy) |
+| Cloudflare sign-in for `wrangler` | Jayden's Mac, for the manual fallback |
 
 ## Where the code goes
 
@@ -215,7 +218,7 @@ Jayden creates the update key on Jayden's own Mac with `npm run app:keys`. Claud
 desktop/
   src-tauri/        Rust native layer, Tauri config, icons, capabilities, updater
   ui/               bundled connect page (server address, channel, can't reach server)
-scripts/desktop/    app:build, app:upload, app:release, app:version, app:keys, app:publish:local
+scripts/desktop/    app:build, app:upload, app:release, app:version, app:keys, app:publish:local, release-plan (used by Actions)
 worker/desktop.ts   update route and update files, outside the login
 shared/desktop/     app detection and version comparison
 shell/version/      new version banner and too-old app block
@@ -233,7 +236,7 @@ When Cloudflare is set up, Access needs a bypass policy for `/desktop/update/*` 
 | 1 | Build number, `X-App-Version`, new version banner, too-old app block, offline read-only mode | Built 10 Dec |
 | 2 | Tauri app that opens the local dev server, with server settings and the connect page | Built 10 Dec, needs a first run on Mac and Windows |
 | 3 | Update route, update files from R2, beta and stable channels, `app:keys`, local publish | Built 10 Dec, full install test waits for https on Cloudflare |
-| 4 | Build anywhere, upload to a draft GitHub release, Jayden signs and releases from his Mac | Built 11 Dec, first run waits for Jayden |
+| 4 | GitHub Actions builds, signs and publishes (beta from `experimental`, stable from `main`); manual upload and release kept as fallback | Built 11 Dec, first run waits for the repo secrets |
 | 5 | Install guide for unsigned Mac and Windows installs | In `desktop/README.md`, download page later |
 | 6 | Paid signing, only if the app goes beyond the group | Not planned |
 | 7 | Native features (pop-out windows, notifications, tray, shortcut) one at a time, each as a feature brief | Later, Jayden picks the order |
@@ -244,7 +247,7 @@ When Cloudflare is set up, Access needs a bypass policy for `/desktop/update/*` 
 1. Tauri 2, not Electron.
 2. Hosted screens. Until Cloudflare exists the app points at the local dev server, `http://localhost:5173`, and the address is a setting.
 3. Unsigned on Mac and Windows, with the one-time Open Anyway or Run anyway step.
-4. Builds happen on people's own computers. Jayden signs and releases from his Mac (changed 11 Dec). No GitHub Actions builds.
+4. GitHub builds and signs, with the key in repo secrets (decided 11 Dec evening, after an earlier same-day local-only plan). The manual local flow stays as a fallback.
 5. App name Claudia Securities, identifier `com.jaydenfung.claudiasecurities`.
 6. The update key is created by Jayden on Jayden's own computer with `npm run app:keys`.
 7. First version is the window, updater, version checks and offline read-only. Native extras come later.

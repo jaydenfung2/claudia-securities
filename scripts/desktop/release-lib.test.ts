@@ -185,3 +185,57 @@ describe("dbTargets and downloadBase", () => {
     expect(() => lib.downloadBase("x")).toThrow();
   });
 });
+
+describe("planRelease", () => {
+  const base = { base: "0.2.1", runNumber: 7 };
+  it("makes a beta version from the run number", () => {
+    expect(lib.betaVersion("0.2.1", 4)).toBe("0.2.1-beta.4");
+    expect(() => lib.betaVersion("0.2.1", 0)).toThrow();
+    expect(() => lib.betaVersion("0.2.1-beta.1", 1)).toThrow();
+    expect(lib.compareVersions("0.2.1-beta.9", "0.2.1-beta.10")).toBeLessThan(0);
+    expect(lib.compareVersions("0.2.1-beta.10", "0.2.1")).toBeLessThan(0);
+    expect(lib.isAllowedAppVersion(lib.betaVersion("0.2.1", 12))).toBe(true);
+  });
+  it("releases a new stable version once", () => {
+    expect(lib.planRelease({ ...base, channel: "stable", alreadyStable: false })).toMatchObject({ release: true, version: "0.2.1" });
+    const skip = lib.planRelease({ ...base, channel: "stable", alreadyStable: true });
+    expect(skip.release).toBe(false);
+    expect(skip.reason).toBe("Version 0.2.1 is already released. Bump it with npm run app:version -- <next> to release again.");
+  });
+  it("releases betas until the version is stable", () => {
+    expect(lib.planRelease({ ...base, channel: "beta", alreadyStable: false })).toMatchObject({ release: true, version: "0.2.1-beta.7" });
+    const skip = lib.planRelease({ ...base, channel: "beta", alreadyStable: true });
+    expect(skip.release).toBe(false);
+    expect(skip.reason).toMatch(/already stable.*never be offered/);
+  });
+  it("rejects bad input", () => {
+    expect(() => lib.planRelease({ ...base, channel: "nope", alreadyStable: false })).toThrow();
+    expect(() => lib.planRelease({ ...base, base: "0.2.1-beta.1", channel: "beta", alreadyStable: false })).toThrow(/plain X.Y.Z/);
+  });
+});
+
+describe("Tauri's real output names", () => {
+  const real = [
+    "/b/universal-apple-darwin/release/bundle/macos/Claudia Securities.app.tar.gz",
+    "/b/universal-apple-darwin/release/bundle/macos/Claudia Securities.app.tar.gz.sig",
+    "/b/universal-apple-darwin/release/bundle/dmg/Claudia Securities_0.2.1-beta.4_universal.dmg",
+    "/b/release/bundle/nsis/Claudia Securities_0.2.1-beta.4_x64-setup.exe",
+    "/b/release/bundle/nsis/Claudia Securities_0.2.1-beta.4_x64-setup.exe.sig",
+  ];
+  it("finds them and treats the nameless .app.tar.gz as universal", () => {
+    const a = lib.findArtifacts(real);
+    expect(a.mac?.arch).toBe("universal");
+    expect(a.mac?.dmg).toMatch(/universal\.dmg$/);
+    expect(a.windows?.updater).toMatch(/x64-setup\.exe$/);
+    expect(lib.macArchFromName("Claudia Securities_0.2.1-beta.4_universal.dmg")).toBe("universal");
+    expect(lib.macArchFromName("Claudia Securities.app.tar.gz")).toBeNull();
+  });
+  it("plans uploads and rows for a beta", () => {
+    const a = lib.findArtifacts(real);
+    expect(lib.plannedUploads("0.2.1-beta.4", a).map((u: { key: string }) => u.key)).toEqual([
+      "0.2.1-beta.4/darwin-universal/Claudia_Securities.app.tar.gz",
+      "0.2.1-beta.4/darwin-universal/Claudia_Securities_0.2.1-beta.4_universal.dmg",
+      "0.2.1-beta.4/windows-x86_64/Claudia_Securities_0.2.1-beta.4_x64-setup.exe",
+    ]);
+  });
+});
