@@ -119,6 +119,6 @@ export default defineConfig({
     root: ".",
     globals: true,
     environment: "jsdom",
-    include: ["{shell,shared,features,core,worker}/**/*.test.{ts,tsx}"],
+    include: ["{shell,shared,features,core,worker,scripts}/**/*.test.{ts,tsx}"],
   },
 });
