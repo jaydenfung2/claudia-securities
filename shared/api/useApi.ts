@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./client";
+import { matchLocalRoute } from "../local/router";
+import { useLocalDataStore } from "../local/store";
 import { useConnectivityStore } from "./connectivity";
 
 export interface ApiResult<T> {
@@ -14,7 +16,9 @@ export interface ApiResult<T> {
 
 /**
  * GET `path` and keep the result. Pass null to wait (for example until the portfolio id is known).
- * A new path clears the old data; `reload()` keeps it while refetching.
+ * A new path clears the old data; `reload()` keeps it while refetching. When the device's local data
+ * changes (a sync brought new rows), paths answered locally are read again quietly: no loading state,
+ * old data stays until the new data is there.
  */
 export function useApi<T>(path: string | null): ApiResult<T> {
   const [state, setState] = useState<{ data: T | null; updatedAt: string | null; error: ApiError | null; loading: boolean }>({
@@ -26,7 +30,9 @@ export function useApi<T>(path: string | null): ApiResult<T> {
   const [tick, setTick] = useState(0);
   // Refetch when the connection comes back. Old data stays on screen meanwhile.
   const reconnects = useConnectivityStore((s) => s.reconnects);
+  const localVersion = useLocalDataStore((s) => s.version);
   const lastPath = useRef<string | null>(null);
+  const lastDeps = useRef({ tick: 0, reconnects, version: localVersion });
 
   useEffect(() => {
     if (path === null) {
@@ -36,22 +42,27 @@ export function useApi<T>(path: string | null): ApiResult<T> {
     }
     let cancelled = false;
     const samePath = lastPath.current === path;
+    const prev = lastDeps.current;
+    lastDeps.current = { tick, reconnects, version: localVersion };
+    // Only the local data version moved: refresh in the background.
+    const background = samePath && prev.tick === tick && prev.reconnects === reconnects && prev.version !== localVersion;
     lastPath.current = path;
-    setState((s) => ({ ...s, data: samePath ? s.data : null, error: null, loading: true }));
+    if (background && !matchLocalRoute(path.split("?")[0] as string)) return;
+    if (!background) setState((s) => ({ ...s, data: samePath ? s.data : null, error: null, loading: true }));
     api
       .get<T>(path)
       .then((data) => {
         if (!cancelled) setState({ data, updatedAt: new Date().toISOString(), error: null, loading: false });
       })
       .catch((e: unknown) => {
-        if (cancelled) return;
+        if (cancelled || background) return;
         const error = e instanceof ApiError ? e : new ApiError(0, "error", "Something went wrong.");
         setState((s) => ({ ...s, error, loading: false }));
       });
     return () => {
       cancelled = true;
     };
-  }, [path, tick, reconnects]);
+  }, [path, tick, reconnects, localVersion]);
 
   const reload = useCallback(() => setTick((n) => n + 1), []);
   return { ...state, reload };

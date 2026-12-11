@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useConnectivityStore } from "@shared/api";
 import { formatTime, formatTimestamp } from "@shared/format";
 import { useAuthStore } from "./auth/authStore";
-import { LOGOUT_URL } from "./auth/logout";
+import { LOGOUT_URL, wipeLocalDataOnSignOut } from "./auth/logout";
 import { selectActiveTicker, useWindowsStore } from "./windows/windowsStore";
 import "./statusLine.css";
 
@@ -59,7 +59,10 @@ function UserMenu({ navigate }: { navigate: (url: string) => void }) {
             <div>{user?.email ?? ""}</div>
             <div className="muted">{user?.role ?? ""}</div>
           </div>
-          <button type="button" role="menuitem" className="statusline__menu-item" onClick={() => navigate(LOGOUT_URL)}>
+          <button type="button" role="menuitem" className="statusline__menu-item" onClick={() => {
+            wipeLocalDataOnSignOut();
+            navigate(LOGOUT_URL);
+          }}>
             Sign out
           </button>
         </div>

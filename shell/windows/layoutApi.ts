@@ -1,5 +1,6 @@
 import { api, ApiError } from "@shared/api/client";
 import { getAppInfo } from "@shared/desktop";
+import { getPlatform } from "@shared/platform";
 import { LAYOUT_SUBCOMMANDS } from "@shell/commands/reserved";
 import { LAYOUT_VERSION, type LayoutRecord } from "./layout";
 
@@ -48,7 +49,7 @@ function appHeaders(): Record<string, string> {
   return app ? { "X-App-Version": app.version, "X-App-Platform": app.platform } : {};
 }
 
-/** The real thing: the shared api helper where it can, plain fetch for DELETE and keepalive. */
+/** The real thing: the shared api helper where it can, the platform directly for the fire-and-forget save on exit. */
 export const layoutApi: LayoutApi = {
   list: async () => (await api.get<{ layouts: LayoutSummary[] }>("/api/layouts")).layouts,
   get: async (name) => {
@@ -61,21 +62,19 @@ export const layoutApi: LayoutApi = {
   },
   put: (name, record) => api.put<LayoutSummary>(path(name), { version: LAYOUT_VERSION, body: record }),
   remove: async (name) => {
-    // The api helper has no DELETE.
-    const res = await fetch(path(name), { method: "DELETE", credentials: "same-origin", headers: appHeaders() });
-    if (res.status === 404) return false;
-    if (!res.ok) throw new ApiError(res.status, "error", `Request failed (${res.status}).`);
-    return true;
+    try {
+      await api.delete(path(name));
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return false;
+      throw e;
+    }
   },
   putOnExit: (name, record) => {
     try {
-      void fetch(path(name), {
-        method: "PUT",
-        keepalive: true,
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", ...appHeaders() },
-        body: JSON.stringify({ version: LAYOUT_VERSION, body: record }),
-      }).catch(() => undefined);
+      void getPlatform()
+        .server("PUT", path(name), JSON.stringify({ version: LAYOUT_VERSION, body: record }), { "Content-Type": "application/json", ...appHeaders() })
+        .catch(() => undefined);
     } catch {
       // best effort
     }

@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { searchSecurities, type SecurityHit } from "@shell/commandBar/tickerLookup";
-import { api, errorText, type DirectoryHit, type PromotedSecurity } from "@shared/api";
+import { api, errorText, type DirectoryHit, type PromoteBody, type PromotedSecurity } from "@shared/api";
 import { todayUk } from "@shared/format";
 import "./ui.css";
 import "./forms.css";
@@ -289,7 +289,8 @@ export function SecurityPicker({
     setOpen(false);
     setPickError(null);
     setBusy(d.symbol);
-    api.post<PromotedSecurity>(`/api/directory/${encodeURIComponent(d.directoryId)}/promote`).then(
+    const body: PromoteBody = { symbol: d.symbol, exchange: d.exchange, name: d.name, assetClass: d.assetClass, currency: d.currency };
+    api.post<PromotedSecurity>("/api/securities/promote", body).then(
       (p) => {
         if (mine !== seq.current) return;
         setBusy(null);
