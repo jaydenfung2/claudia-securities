@@ -1,5 +1,6 @@
 import { useCallback, useEffect, type ReactNode } from "react";
 import { api, ApiError } from "@shared/api";
+import { getAppInfo } from "@shared/desktop/appInfo";
 import { ME_CACHE_KEY, startLocalData } from "@shared/local";
 import { ErrorState, LoadingRows } from "@shared/ui";
 import { useAuthStore, type AuthUser } from "./authStore";
@@ -53,6 +54,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (fake) setUser(fake, true);
       else if (err instanceof ApiError && err.status === 401) setPhase("unauthenticated");
       else if (err instanceof ApiError && err.status === 403) setPhase("forbidden");
+      else if (err instanceof ApiError && err.status === 0) setPhase("unreachable");
       else setPhase("error");
     }
   }, []);
@@ -69,6 +71,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (phase === "unauthenticated") return <div className="auth-screen"><p>Not signed in. Reload to sign in.</p><SignInButton /></div>;
   if (phase === "forbidden") {
     return <div className="auth-screen"><p>Your account is not set up for this terminal. Ask an admin.</p></div>;
+  }
+  if (phase === "unreachable") {
+    const hint = getAppInfo()?.bundled
+      ? "Can't reach the server. Check the server address under Claudia Securities > Settings, then try again."
+      : "Can't reach the server. Check your connection, then try again.";
+    return (
+      <div className="auth-screen">
+        <ErrorState message={hint} onRetry={() => void load()} />
+      </div>
+    );
   }
   if (phase === "error") {
     return (

@@ -52,6 +52,15 @@ describe("AuthGate", () => {
     expect(screen.queryByText("terminal")).toBeNull();
   });
 
+  it("says the server cannot be reached when the network fails and no user is cached", async () => {
+    vi.stubEnv("DEV", false);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    render(<AuthGate><div>terminal</div></AuthGate>);
+    expect(await screen.findByText(/Can't reach the server/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    vi.unstubAllEnvs();
+  });
+
   it("shows an error with Retry on a server error", async () => {
     respond(500, { error: { code: "internal", message: "boom" } });
     render(<AuthGate><div>terminal</div></AuthGate>);
