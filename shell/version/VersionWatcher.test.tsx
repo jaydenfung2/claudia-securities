@@ -23,6 +23,12 @@ afterEach(() => {
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
 describe("evaluateVersion", () => {
+  it("never offers a reload for screens bundled in the app, but still blocks a too-old app", () => {
+    const meta = { buildId: "server", minAppVersion: "0.3.0" };
+    expect(evaluateVersion(meta, "local", "0.2.0", true)).toEqual({ updateAvailable: false, appTooOld: true });
+    expect(evaluateVersion({ ...meta, minAppVersion: "0.0.0" }, "local", "0.2.0", true).updateAvailable).toBe(false);
+  });
+
   it("flags a different build", () => {
     expect(evaluateVersion({ buildId: "b", minAppVersion: "0.0.0" }, "a", null).updateAvailable).toBe(true);
     expect(evaluateVersion({ buildId: "a", minAppVersion: "0.0.0" }, "a", null).updateAvailable).toBe(false);
