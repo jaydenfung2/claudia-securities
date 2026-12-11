@@ -2,6 +2,8 @@
 
 Draft v0.2, 10 Dec 2026. First build done on branch claude/project-thread-h44e64
 
+**Update, 11 Dec 2026 (doc 12).** Option B (bundled screens) is now the plan. The screens are packed in the app and open instantly, even offline, and the native layer makes every outside network call with each person's own Twelve Data key (kept in the keychain, so the "app never holds a provider key" rule no longer applies). The server only holds shared fund data and writes. The browser website is retired and shows a notice to install the latest app, except in local development.
+
 The terminal becomes an installable app for Mac and Windows. The Cloudflare Worker with D1 stays the one shared server that holds the portfolio data. Both platforms are first-class from the first release, built from the same code and updated by the same system.
 
 This doc plans the move. No code changes until Jayden has made the decisions at the end.

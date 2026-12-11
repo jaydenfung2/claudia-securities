@@ -2,6 +2,8 @@
 
 Draft v0.1, 10 Dec 2026
 
+**Update, 11 Dec 2026 (doc 12).** The server no longer fetches market data. The desktop app's native layer fetches quotes, daily history, FX, logos and SEC fundamentals and filings on each device, using the person's own Twelve Data key kept in the computer's keychain. Each device manages its own credit limits and cache (code in `shared/devicedata`, reusing the adapters in `core/market`). The shared credit budget, the lanes, `provider_usage`, the `MARKET_CACHE` R2 bucket, the Workers cache and the routes `/api/market/quotes`, `/history` and `/logo` are gone. The ticker directory is built on the device from the public Nasdaq Trader and SEC files, with no `security_directory` table and no weekly import. What the server still keeps is manual daily prices, `GET` and `PUT /api/market/prices/<securityId>`, as shared fund data. The sections below describe the retired server design and stay as history.
+
 The terminal must stay inside Cloudflare's free daily request allowance and each outside provider's free limits, however many windows people open. It does this with one shared price store in the browser, one batched request a minute and a cache in the Worker.
 
 ## Outside data

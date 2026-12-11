@@ -19,8 +19,7 @@
     }
   ],
   "r2_buckets": [
-    { "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" },
-    { "binding": "MARKET_CACHE", "bucket_name": "pm-market-cache" }
+    { "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" }
   ],
   // Placeholders. Fill in after Cloudflare Access is set up. Never put AUTH_MODE here.
   "vars": {
@@ -41,8 +40,7 @@
         }
       ],
       "r2_buckets": [
-        { "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" },
-        { "binding": "MARKET_CACHE", "bucket_name": "pm-market-cache" }
+        { "binding": "DESKTOP_FILES", "bucket_name": "pm-desktop" }
       ],
       "vars": {
         "ACCESS_TEAM_DOMAIN": "claudiasecurities.cloudflareaccess.com",
