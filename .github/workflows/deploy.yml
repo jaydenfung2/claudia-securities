@@ -62,17 +62,20 @@ jobs:
       - name: Pick target
         if: steps.secrets.outputs.ready == 'true'
         run: |
+          # TARGET_ENV is passed to the build only. Never export CLOUDFLARE_ENV for the
+          # whole job: wrangler deploy would add "-preview" to the already renamed
+          # Worker and create an unprotected pm-terminal-preview-preview.
           if [ "$GITHUB_REF_NAME" = "main" ]; then
-            echo "CLOUDFLARE_ENV=" >> "$GITHUB_ENV"
+            echo "TARGET_ENV=" >> "$GITHUB_ENV"
             echo "MIGRATE=db:migrate:prod" >> "$GITHUB_ENV"
           else
-            echo "CLOUDFLARE_ENV=preview" >> "$GITHUB_ENV"
+            echo "TARGET_ENV=preview" >> "$GITHUB_ENV"
             echo "MIGRATE=db:migrate:preview" >> "$GITHUB_ENV"
           fi
 
       - name: Refuse placeholder settings
         if: steps.secrets.outputs.ready == 'true'
-        run: node scripts/check-deploy-config.mjs "$CLOUDFLARE_ENV"
+        run: node scripts/check-deploy-config.mjs "$TARGET_ENV"
 
       - name: Test
         if: steps.secrets.outputs.ready == 'true'
@@ -82,6 +85,12 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         run: npm run "$MIGRATE"
 
-      - name: Build and deploy
+      - name: Build
         if: steps.secrets.outputs.ready == 'true'
-        run: npm run deploy
+        run: |
+          if [ -n "$TARGET_ENV" ]; then CLOUDFLARE_ENV="$TARGET_ENV" npm run build; else npm run build; fi
+
+      # The build output already names the right Worker, so deploy without CLOUDFLARE_ENV.
+      - name: Deploy
+        if: steps.secrets.outputs.ready == 'true'
+        run: env -u CLOUDFLARE_ENV npx wrangler deploy --config dist/pm_terminal/wrangler.json
