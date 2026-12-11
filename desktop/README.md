@@ -39,32 +39,42 @@ You need Rust installed (https://rustup.rs). On Linux you also need the WebKitGT
 
 Settings are saved in the app config folder as `settings.json`.
 
-## Update keys (once, on your own Mac)
+## Update keys (once, on the owner's Mac)
 
-Updates are verified with a key pair. Run `npm run app:keys` yourself. It creates `~/.claudia-securities/updater.key`, copies the public half to `desktop/updater-pubkey.txt`, and can upload the secrets to GitHub if the GitHub CLI is installed.
+Updates are verified with a key pair. Only the owner (Jayden) holds the private key.
 
-- Back up the key file and its password in a password manager. If either is lost, installed copies can never update again.
+- Run `npm run app:keys` on your own Mac. It creates `~/.claudia-securities/updater.key` and copies the public half to `desktop/updater-pubkey.txt`.
+- The private key stays on that Mac. It never goes to GitHub or anywhere else. Back up the key file and its password in a password manager. If either is lost, installed copies can never update again.
 - Commit `desktop/updater-pubkey.txt`. It is public. Never commit the key file.
 - Do not run the command again with `--force` unless you accept that everyone must reinstall by hand.
+- Building the app does not need the key. The public key is built into the app so it can check updates. The key is used only by `npm run app:release`.
 
 Until the public key file exists, builds work but have no update ability, and the app skips update checks.
 
 ## Releasing
 
-1. Change the version in `desktop/src-tauri/tauri.conf.json` and `desktop/src-tauri/Cargo.toml`.
-2. Commit, then tag and push, for example `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`.
-3. The Desktop release workflow builds Mac (universal) and Windows and attaches them to a draft GitHub release. Check it, then publish it.
-4. Once Cloudflare is set up, upload the built files and signatures to the `pm-desktop` R2 bucket and add rows to `desktop_releases`, so the update endpoint offers them. This step is not automated yet. Locally, `npm run app:publish:local` does it for the dev server.
+Nothing is built on GitHub. Anyone can build the app on their own computer and upload it. Only the owner signs and releases it.
 
-You can also build on your own computer with `npm run app:build`. Outputs land in `desktop/src-tauri/target/release/bundle`.
+1. **Bump the version.** On `experimental`, run `npm run app:version -- 0.2.1` (or `0.2.1-beta.1` for a beta only version). Commit and push. The upload step refuses if you have uncommitted changes, so the build always matches a commit.
+2. **Build and upload.** On a Mac, run `npm run app:build`. It makes one app for both Apple Silicon and Intel, so it needs both Rust targets (if they are missing it prints the `rustup target add` command to run). On a Windows PC, run `npm run app:build` there too. Then run `npm run app:upload`. This needs the GitHub CLI (`gh`) signed in with `gh auth login`. The files go into a draft GitHub release called `desktop-v0.2.1`. A Mac and a Windows build can go into the same draft. No key is needed for any of this.
+3. **Release.** The owner runs `npm run app:release -- --version 0.2.1 --channel beta` on his Mac. It downloads the draft, signs the update files with the local key (it asks for the key password), uploads them to Cloudflare and records the release. Use `--channel stable` once the code is on `main` and the owner approves. Add `--dry-run` to see what it would do without signing or uploading. The GitHub release stays a draft, with a note of when it was released.
 
-GitHub bills macOS runner minutes at about six times the Windows rate, which is why moving builds off GitHub is on the to-do list.
+Things to know:
+
+- A version with a dash, such as `0.2.1-beta.1`, can only go to beta.
+- Beta goes to the experimental server (pm-terminal-preview). Stable goes to both servers, so beta testers get it too.
+- Testers on the experimental server need Access bypass rules for `/desktop/update/*` and `/desktop/files/*` there, or their apps cannot fetch updates.
+- The owner is signing a build made on someone else's computer. Only accept uploads from people the owner trusts, and check the commit shown in the draft release notes.
+- A release with only one platform is allowed, but the script warns which platform is missing. If you build on one chip only (`npm run app:build -- --native`), the release covers that chip only.
+- Installs are still unsigned by Apple and Microsoft (see Installing above).
+- `npm run app:publish` is the lower level script that `app:release` uses. It takes a folder of already signed files and has a `--dry-run` option.
+- Linux builds are for local testing only and cannot be uploaded.
 
 ## Testing an update locally
 
 Installed builds only accept updates over https, so the full install and restart test has to wait for the Cloudflare server. Until then you can test each half locally.
 
-1. Run `npm run app:keys` (skip if already done), then `npm run app:build`.
+1. Run `npm run app:keys` (skip if already done), then build. `npm run app:build` does not make signed update files, so sign the file by hand with `node node_modules/@tauri-apps/cli/tauri.js signer sign -f ~/.claudia-securities/updater.key <the .app.tar.gz>`. Make the .app.tar.gz with `tar -czf` from the .app in `bundle/macos`.
 2. Run `npm run app:publish:local -- --channel beta --notes "Test update"`. This puts the file and signature into the local dev server's storage, in `.wrangler/state`.
 3. Run `npm run dev` and open `http://localhost:5173/desktop/update/darwin/aarch64/0.0.1?channel=beta`. It should show the new version. A version equal to or newer than the release gives an empty 204 answer.
 4. To see the app find it, lower the version in `desktop/src-tauri/tauri.conf.json`, run `npm run app:dev`, set the channel to Beta in Settings and choose Check for updates. Development runs allow plain http with a warning. Put the version back afterwards.

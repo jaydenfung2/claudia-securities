@@ -22,12 +22,14 @@ export function tauri(args, { cwd = desktopDir, env = process.env } = {}) {
 }
 
 /** Runs the locally installed wrangler. */
-export function wrangler(args, { input } = {}) {
+export function wrangler(args, { input, capture = false } = {}) {
   const bin = join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+  // With capture, stdout is returned in result.stdout. stderr always stays on the console.
   return spawnSync(process.execPath, [bin, ...args], {
     cwd: root,
-    stdio: input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
+    stdio: [input === undefined ? "inherit" : "pipe", capture ? "pipe" : "inherit", "inherit"],
     input,
+    encoding: capture ? "utf8" : undefined,
   });
 }
 
