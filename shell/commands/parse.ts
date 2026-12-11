@@ -1,6 +1,6 @@
 import type { FeatureManifest } from "@shared/feature/defineFeature";
 import type { Registry } from "./registry";
-import { isReserved } from "./reserved";
+import { HELP_KEYS_TOPIC, isReserved } from "./reserved";
 
 /** Open a feature page. `subpage` is "" for the default page. */
 export interface OpenResult {
@@ -80,6 +80,7 @@ export async function parseCommand(input: string, ctx: ParseContext): Promise<Pa
     if (first === "HELP") {
       const topic = rest[0];
       if (topic === undefined) return { kind: "help", command: null };
+      if (topic === HELP_KEYS_TOPIC) return { kind: "help", command: HELP_KEYS_TOPIC };
       const target = ctx.registry.resolve(topic);
       if (target) return { kind: "help", command: target.command };
       if (isReserved(topic)) return { kind: "help", command: topic };

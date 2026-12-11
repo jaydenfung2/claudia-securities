@@ -103,6 +103,9 @@ describe("reserved shell commands", () => {
     expect(await p("HELP hedge")).toEqual({ kind: "help", command: "HEDGE" });
     expect(await p("HELP hdg")).toEqual({ kind: "help", command: "HEDGE" });
   });
+  it("HELP KEYS shows only the keys", async () => {
+    expect(await p("HELP keys")).toEqual({ kind: "help", command: "KEYS" });
+  });
   it("HELP unknown is an error line", async () => {
     expect(await p("HELP NOPE")).toEqual({ kind: "error", message: "Unknown command NOPE." });
   });

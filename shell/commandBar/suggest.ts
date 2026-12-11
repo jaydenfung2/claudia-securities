@@ -1,5 +1,6 @@
 import type { Registry } from "@shell/commands/registry";
-import { RESERVED_WORDS } from "@shell/commands/reserved";
+import { HELP_KEYS_TOPIC, RESERVED_WORDS } from "@shell/commands/reserved";
+import { PRESETS } from "@shell/windows/presets";
 
 export interface Suggestion {
   /** Full replacement for the bar text (without trailing space). */
@@ -12,7 +13,7 @@ export const SHELL_COMMAND_HELP: Record<(typeof RESERVED_WORDS)[number], string>
   HELP: "Help for a command or all commands",
   GO: "Go to a saved place (not available yet)",
   MENU: "Terminal menu (not available yet)",
-  LAYOUT: "Save and load layouts (not available yet)",
+  LAYOUT: "List, save and load window layouts, e.g. LAYOUT SAVE MYDESK",
   LOGOUT: "Sign out",
   SET: "Change a setting, e.g. SET THEME DARK",
 };
@@ -37,6 +38,13 @@ function commandWords(registry: Registry): Word[] {
   for (const w of RESERVED_WORDS) out.push({ word: w, detail: SHELL_COMMAND_HELP[w] });
   return out;
 }
+
+const LAYOUT_ARGS: Word[] = [
+  { word: "SAVE", detail: "Save the windows as a layout" },
+  { word: "DELETE", detail: "Delete a saved layout" },
+  { word: "RESET", detail: "Close all windows" },
+  ...PRESETS.map((p) => ({ word: p.name, detail: `Preset: ${p.description}` })),
+];
 
 /**
  * Suggestions for the text in the bar: commands and aliases, then (once a
@@ -67,7 +75,7 @@ export function suggest(input: string, registry: Registry): Suggestion[] {
   const first = (done[0] ?? "").toUpperCase();
 
   if (first === "HELP" && done.length === 1) {
-    return commandWords(registry)
+    return [...commandWords(registry), { word: HELP_KEYS_TOPIC, detail: "Keys for windows and the command bar" }]
       .filter((c) => startsWith(c.word, current))
       .map((c) => make(c.word, c.detail));
   }
@@ -78,6 +86,11 @@ export function suggest(input: string, registry: Registry): Suggestion[] {
       return THEME_NAMES.filter((t) => startsWith(t, current)).map((t) => make(t.toUpperCase(), `${t} theme`));
     }
     return [];
+  }
+
+  if (first === "LAYOUT") {
+    if (done.length !== 1) return [];
+    return LAYOUT_ARGS.filter((a) => startsWith(a.word, current)).map((a) => make(a.word, a.detail));
   }
 
   const manifest = registry.resolve(first);

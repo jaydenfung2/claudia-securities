@@ -1,7 +1,41 @@
 import { useEffect } from "react";
 import type { Registry } from "@shell/commands/registry";
 import { execute } from "@shell/commandBar/execute";
+import { getDockController } from "./layout";
 import { selectFocusedWindow, useWindowsStore } from "./windowsStore";
+
+const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" } as const;
+
+/** Fraction a window grows or shrinks by per Alt+= or Alt+-. */
+export const RESIZE_STEP = 0.1;
+
+/**
+ * Window keys: Alt held, no Ctrl or Meta, matched by physical key (`e.code`)
+ * because Option on a Mac types other characters. Returns true when handled.
+ */
+export function handleWindowKey(e: KeyboardEvent): boolean {
+  if (!e.altKey || e.ctrlKey || e.metaKey) return false;
+  const dock = getDockController();
+  const arrow = ARROWS[e.code as keyof typeof ARROWS];
+  let run: (() => void) | null = null;
+  if (dock) {
+    if (arrow) run = e.shiftKey ? () => dock.moveFocused(arrow) : () => dock.focusDirection(arrow);
+    else if (!e.shiftKey) {
+      if (e.code === "Equal") run = () => dock.resizeFocused(RESIZE_STEP);
+      else if (e.code === "Minus") run = () => dock.resizeFocused(-RESIZE_STEP);
+      else if (e.code === "KeyM") run = () => dock.toggleMaximise();
+      else if (e.code === "KeyF") run = () => dock.toggleFloat();
+      else if (e.code === "BracketLeft") run = () => dock.cycleTab(-1);
+      else if (e.code === "BracketRight") run = () => dock.cycleTab(1);
+    }
+  }
+  const known = arrow || ["Equal", "Minus", "KeyM", "KeyF", "BracketLeft", "BracketRight"].includes(e.code);
+  if (!known) return false;
+  // Swallow the key even without a dock so Option does not type a character into the bar.
+  e.preventDefault();
+  run?.();
+  return true;
+}
 
 /** Switch the focused window's sub-page tab by `delta` (wraps around). */
 export function switchSubpage(registry: Registry, delta: number): void {
@@ -26,13 +60,15 @@ export function openHelpForFocused(registry: Registry): void {
 
 /**
  * Terminal-wide keys that do not belong to the command bar: Ctrl+1..9, Ctrl+Left
- * and Right, F1, and Esc when focus is outside the bar. Handlers that already
+ * and Right, F1, the Alt window keys (also from inside the bar), and Esc when
+ * focus is outside the bar. Handlers that already
  * handled a key call preventDefault, which is skipped here.
  */
 export function useGlobalKeys(registry: Registry): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (handleWindowKey(e)) return;
       const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
       if (ctrl && /^[1-9]$/.test(e.key)) {
         e.preventDefault();

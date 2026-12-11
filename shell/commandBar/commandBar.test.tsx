@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { fixtureRegistry, lookupTicker } from "@shell/commands/fixtures";
 import { RegistryContext } from "@shell/registryContext";
 import { useFeedbackStore } from "@shell/feedbackStore";
-import { useWindowsStore } from "@shell/windows/windowsStore";
+import { takePlacement, useWindowsStore } from "@shell/windows/windowsStore";
 import { CommandBar } from "./CommandBar";
 import type { HistoryStore } from "./historyStore";
 
@@ -141,6 +141,26 @@ describe("CommandBar", () => {
     const { user, input } = setup();
     await user.type(input, "zzzz{Enter}");
     expect(useWindowsStore.getState().windows[0]?.content).toEqual({ kind: "search", text: "ZZZZ" });
+  });
+
+  it("Enter splits, Shift+Enter replaces the focused window and Alt+Enter opens a tab", async () => {
+    const { user, input } = setup();
+    await user.type(input, "opts msft{Enter}");
+    const first = useWindowsStore.getState().windows[0]?.id ?? "";
+    expect(takePlacement(first)).toMatchObject({ mode: "split" });
+
+    await user.type(input, "zzzz{Shift>}{Enter}{/Shift}");
+    let { windows } = useWindowsStore.getState();
+    expect(windows).toHaveLength(1);
+    expect(windows[0]?.id).toBe(first);
+    expect(windows[0]?.content).toEqual({ kind: "search", text: "ZZZZ" });
+
+    await user.type(input, "help{Alt>}{Enter}{/Alt}");
+    windows = useWindowsStore.getState().windows;
+    expect(windows).toHaveLength(2);
+    expect(windows[1]?.content.kind).toBe("help");
+    expect(takePlacement(windows[1]?.id ?? "")).toEqual({ mode: "tab", referenceId: first });
+    expect(input.value).toBe("");
   });
 
   it("a bare ticker sets the active ticker", async () => {

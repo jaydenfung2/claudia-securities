@@ -1,13 +1,19 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { create } from "zustand";
 import { ActiveTickerContext, OptionsContext, SubpageContext, WindowStatusContext, type WindowStatus } from "@shared/ui";
 import { formatClock } from "@shell/clock";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
 import { HelpPage } from "@shell/pages/HelpPage";
+import { LayoutsPage } from "@shell/pages/LayoutsPage";
 import { MenuPage } from "@shell/pages/MenuPage";
 import { SearchPage } from "@shell/pages/SearchPage";
+import { getDockController } from "./layout";
 import { useWindowsStore, type WindowState } from "./windowsStore";
 import "./window.css";
+
+/** "Updated" time per window, published by the frame so the tab header can show it. */
+const useUpdatedStore = create<{ at: Record<string, string | null | undefined> }>()(() => ({ at: {} }));
 
 function ageText(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)} s old`;
@@ -15,18 +21,75 @@ function ageText(seconds: number): string {
   return `${Math.round(seconds / 3600)} h old`;
 }
 
-function titleParts(w: WindowState): string[] {
+/** Title split into the part inactive tabs keep (number, command, ticker) and the detail. */
+function titleParts(w: WindowState): { main: string[]; detail: string[] } {
   const c = w.content;
   switch (c.kind) {
     case "open":
-      return [c.command, w.ticker ?? "", c.subpage].filter(Boolean);
+      return { main: [c.command, w.ticker ?? ""].filter(Boolean), detail: [c.subpage].filter(Boolean) };
     case "menu":
-      return [c.command, w.ticker ?? "", "MENU"].filter(Boolean);
+      return { main: [c.command, w.ticker ?? ""].filter(Boolean), detail: ["MENU"] };
     case "help":
-      return ["HELP", c.command ?? ""].filter(Boolean);
+      return { main: ["HELP", c.command ?? ""].filter(Boolean), detail: [] };
     case "search":
-      return ["SEARCH", c.text];
+      return { main: ["SEARCH", c.text], detail: [] };
+    case "layouts":
+      return { main: ["LAYOUT"], detail: [] };
   }
+}
+
+/**
+ * The window's title bar, rendered by the dock as the group's tab. It is the
+ * drag handle. Inactive tabs show only number, command and ticker (the rest is
+ * hidden by CSS from the dockview tab state). Double-click maximises.
+ */
+export function WindowTab({ id }: { id: string }) {
+  const win = useWindowsStore((s) => s.windows.find((w) => w.id === id));
+  const focused = useWindowsStore((s) => s.focusedId === id);
+  const index = useWindowsStore((s) => s.windows.findIndex((w) => w.id === id));
+  const updated = useUpdatedStore((s) => s.at[id]);
+  if (!win) return null;
+  const { cycleLinkGroup, closeWindow } = useWindowsStore.getState();
+  const { main, detail } = titleParts(win);
+  const link = win.linkGroup;
+  return (
+    <div
+      className={focused ? "win__title win__title--focused" : "win__title"}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        getDockController()?.toggleMaximise();
+      }}
+    >
+      <span className="win__index muted">{index + 1}</span>
+      <span className="win__name">{main.join("  ")}</span>
+      {detail.length > 0 && <span className="win__sub">{detail.join("  ")}</span>}
+      <span className="win__spacer" />
+      <button
+        type="button"
+        className="win__link win__extra"
+        aria-label={link === 0 ? "No link group. Click to link." : `Link group ${link}. Click to change.`}
+        title="Link group"
+        onClick={() => cycleLinkGroup(id)}
+      >
+        <span
+          className={link === 0 ? "win__dot win__dot--none" : "win__dot"}
+          style={link === 0 ? undefined : { background: `var(--color-link${link})` }}
+        />
+        <span className="muted">{link === 0 ? "no link" : `link ${link}`}</span>
+      </button>
+      {win.content.kind === "open" && (
+        <span className="win__updated win__extra muted">updated {updated ? formatClock(updated) : "-"}</span>
+      )}
+      <button
+        type="button"
+        className="win__close win__extra"
+        aria-label="Close window"
+        onClick={() => closeWindow(id)}
+      >
+        ×
+      </button>
+    </div>
+  );
 }
 
 /** Window chrome (doc 07): title bar, sub-page tabs, body, status bar. */
@@ -42,8 +105,7 @@ export function WindowFrame({ id }: { id: string }) {
 function FrameInner({ win }: { win: WindowState }) {
   const registry = useRegistry();
   const focused = useWindowsStore((s) => s.focusedId === win.id);
-  const index = useWindowsStore((s) => s.windows.findIndex((w) => w.id === win.id));
-  const { focusWindow, closeWindow, cycleLinkGroup, setSubpage, setOptions } = useWindowsStore.getState();
+  const { focusWindow, setSubpage, setOptions } = useWindowsStore.getState();
   const [status, setStatus] = useState<WindowStatus>({});
   const patchStatus = useCallback((patch: WindowStatus) => {
     setStatus((prev) => {
@@ -51,6 +113,11 @@ function FrameInner({ win }: { win: WindowState }) {
       return keys.every((k) => prev[k] === patch[k]) ? prev : { ...prev, ...patch };
     });
   }, []);
+
+  useEffect(() => {
+    const at = status.updatedAt;
+    useUpdatedStore.setState((u) => (u.at[win.id] === at ? u : { at: { ...u.at, [win.id]: at } }));
+  }, [win.id, status.updatedAt]);
 
   // Pages set the active ticker of this window's link group (a row click in PORT).
   const setTicker = useCallback(
@@ -72,7 +139,7 @@ function FrameInner({ win }: { win: WindowState }) {
   const c = win.content;
   const manifest = c.kind === "open" ? registry.resolve(c.command) : undefined;
   const tabs = useMemo(() => (manifest ? Object.entries(manifest.subpages) : []), [manifest]);
-  const parts = titleParts(win);
+  const parts = [...titleParts(win).main, ...titleParts(win).detail];
 
   let body;
   switch (c.kind) {
@@ -88,9 +155,11 @@ function FrameInner({ win }: { win: WindowState }) {
     case "search":
       body = <SearchPage text={c.text} />;
       break;
+    case "layouts":
+      body = <LayoutsPage />;
+      break;
   }
 
-  const link = win.linkGroup;
   return (
     <WindowStatusContext.Provider value={patchStatus}>
       <ActiveTickerContext.Provider value={setTicker}>
@@ -102,32 +171,6 @@ function FrameInner({ win }: { win: WindowState }) {
             data-window-id={win.id}
             onMouseDown={() => focusWindow(win.id)}
           >
-            <header className="win__title">
-              <span className="win__index muted">{index + 1}</span>
-              <h1 className="win__name">{parts.join("  ")}</h1>
-              <button
-                type="button"
-                className="win__link"
-                aria-label={link === 0 ? "No link group. Click to link." : `Link group ${link}. Click to change.`}
-                title="Link group"
-                onClick={() => cycleLinkGroup(win.id)}
-              >
-                <span
-                  className={link === 0 ? "win__dot win__dot--none" : "win__dot"}
-                  style={link === 0 ? undefined : { background: `var(--color-link${link})` }}
-                />
-                <span className="muted">{link === 0 ? "no link" : `link ${link}`}</span>
-              </button>
-              <span className="win__spacer" />
-              {c.kind === "open" && (
-                <span className="win__updated muted">
-                  updated {status.updatedAt ? formatClock(status.updatedAt) : "-"}
-                </span>
-              )}
-              <button type="button" className="win__close" aria-label="Close window" onClick={() => closeWindow(win.id)}>
-                ×
-              </button>
-            </header>
             {tabs.length > 1 && c.kind === "open" && (
               <div className="win__tabs" role="tablist">
                 {tabs.map(([key, def]) => (

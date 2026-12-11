@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { selectActiveTicker, useWindowsStore } from "./windowsStore";
+import { selectActiveTicker, takePlacement, useWindowsStore, type WindowState } from "./windowsStore";
 
 const s = () => useWindowsStore.getState();
 const open = (command: string, ticker: string | null = null, takesTicker = true) =>
@@ -82,6 +82,111 @@ describe("windows store", () => {
     const h = s().openWindow({ content: { kind: "help", command: null } });
     s().setSubpage(h, "X");
     expect(s().windows[1]?.content).toEqual({ kind: "help", command: null });
+  });
+
+  describe("placement modes", () => {
+    const help = { kind: "help", command: null } as const;
+
+    it("split is the default and records the focused window as the reference", () => {
+      const a = open("AAA");
+      const b = s().openWindow({ content: help });
+      expect(s().windows).toHaveLength(2);
+      expect(takePlacement(b)).toEqual({ mode: "split", referenceId: a });
+      expect(takePlacement(b)).toBeUndefined(); // cleared after use
+    });
+
+    it("with no focused window there is no reference", () => {
+      const a = s().openWindow({ content: help });
+      expect(takePlacement(a)).toEqual({ mode: "split", referenceId: null });
+    });
+
+    it("tab records the tab mode", () => {
+      const a = open("AAA");
+      const b = s().openWindow({ content: help, mode: "tab" });
+      expect(takePlacement(b)).toEqual({ mode: "tab", referenceId: a });
+    });
+
+    it("replace changes the focused window in place and keeps its id, order and link group", () => {
+      const a = open("AAA", "MSFT");
+      const b = open("BBB", "LLY");
+      s().cycleLinkGroup(b);
+      takePlacement(b); // the dock would have placed it
+      const id = s().openWindow({
+        content: { kind: "open", command: "CCC", subpage: "", options: {} },
+        ticker: "AAPL",
+        takesTicker: true,
+        mode: "replace",
+      });
+      expect(id).toBe(b);
+      expect(s().windows.map((w) => w.id)).toEqual([a, b]);
+      const w = s().windows[1];
+      expect(w?.content).toMatchObject({ command: "CCC" });
+      expect(w?.linkGroup).toBe(1);
+      expect(w?.ticker).toBe("AAPL");
+      expect(s().tickers[1]).toBe("AAPL");
+      expect(s().focusedId).toBe(b);
+      expect(takePlacement(id)).toBeUndefined();
+    });
+
+    it("replace by a window that takes no ticker clears the ticker", () => {
+      const a = open("AAA", "MSFT");
+      s().openWindow({ content: help, mode: "replace" });
+      expect(s().windows[0]).toMatchObject({ id: a, ticker: null, takesTicker: false });
+    });
+
+    it("replace in a link group moves the group's other windows to the new ticker", () => {
+      const a = open("AAA", "MSFT");
+      const b = open("BBB", "MSFT");
+      s().cycleLinkGroup(a);
+      s().cycleLinkGroup(b);
+      s().openWindow({
+        content: { kind: "open", command: "BBB", subpage: "", options: {} },
+        ticker: "LLY",
+        takesTicker: true,
+        mode: "replace",
+      });
+      expect(s().windows.map((w) => w.ticker)).toEqual(["LLY", "LLY"]);
+    });
+
+    it("replace with no focused window falls back to a split", () => {
+      const id = s().openWindow({ content: help, mode: "replace" });
+      expect(s().windows).toHaveLength(1);
+      expect(takePlacement(id)).toEqual({ mode: "split", referenceId: null });
+    });
+
+    it("closing a window drops its pending hint", () => {
+      open("AAA");
+      const b = s().openWindow({ content: help });
+      s().closeWindow(b);
+      expect(takePlacement(b)).toBeUndefined();
+    });
+  });
+
+  describe("load", () => {
+    const win = (id: string): WindowState => ({
+      id,
+      content: { kind: "help", command: null },
+      ticker: null,
+      takesTicker: false,
+      linkGroup: 0,
+    });
+
+    it("replaces windows, tickers and focus, and moves the id counter past restored ids", () => {
+      open("OLD");
+      s().load([win("w41"), win("w7")], { 0: null, 1: "MSFT", 2: null, 3: null, 4: null }, "w7");
+      expect(s().windows.map((w) => w.id)).toEqual(["w41", "w7"]);
+      expect(s().focusedId).toBe("w7");
+      expect(s().tickers[1]).toBe("MSFT");
+      const fresh = s().openWindow({ content: { kind: "search", text: "X" } });
+      expect(fresh).toBe("w42");
+    });
+
+    it("falls back to the last window when the focused id is unknown", () => {
+      s().load([win("w1"), win("w2")], { 0: null, 1: null, 2: null, 3: null, 4: null }, "nope");
+      expect(s().focusedId).toBe("w2");
+      s().load([], { 0: null, 1: null, 2: null, 3: null, 4: null }, null);
+      expect(s().focusedId).toBeNull();
+    });
   });
 
   it("merges options into an open window, null removes a key, others ignored", () => {
