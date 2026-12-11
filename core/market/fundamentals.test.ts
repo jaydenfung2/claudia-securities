@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SecFact } from "./providers/sec";
-import { latestShares, reduceFundamentals, type Candidate } from "./fundamentals";
+import { decodeEntities, latestReportFiling, latestShares, reduceFundamentals, type Candidate } from "./fundamentals";
 
 const f = (start: string | undefined, end: string, val: number, fy: number, fp: string, form: string, filed: string): SecFact => ({
   ...(start ? { start } : {}), end, val, fy, fp, form, filed, accn: `a-${filed}`,
@@ -74,6 +74,56 @@ describe("reduceFundamentals", () => {
     expect(r.annual[0]).toMatchObject({ label: "FY2022", fiscalYear: 2022, form: "10-K", filed: "2025-02-01", values: { revenue: 1 } });
   });
 
+  it("keeps the annual form 10-K when a later 10-Q repeats the figure, and the value follows the latest filed", () => {
+    const rev = cand("Revenues", {
+      USD: [
+        f("2024-01-01", "2024-12-31", 100, 2024, "FY", "10-K", "2025-02-01"),
+        f("2024-01-01", "2024-12-31", 101, 2025, "Q1", "10-Q", "2025-05-01"),
+        f("2025-01-01", "2025-03-31", 30, 2025, "Q1", "10-Q", "2025-05-01"),
+        f("2025-01-01", "2025-03-31", 31, 2025, "Q1", "10-Q/A", "2025-06-01"),
+      ],
+    });
+    const r = reduceFundamentals({ candidates: { revenue: [rev] } });
+    expect(r.annual[0]).toMatchObject({ form: "10-K", filed: "2025-02-01", values: { revenue: 101 } });
+    expect(r.quarterly.find((p) => p.end === "2025-03-31")).toMatchObject({ form: "10-Q/A", filed: "2025-06-01", values: { revenue: 31 } });
+  });
+
+  it("derives Q2 and Q3 cash flow from 6M and 9M year-to-date facts, but not per-share lines", () => {
+    const cf = cand("NetCashProvidedByUsedInOperatingActivities", {
+      USD: [
+        f("2024-01-01", "2024-03-31", 10, 2024, "Q1", "10-Q", "2024-05-01"),
+        f("2024-01-01", "2024-06-30", 25, 2024, "Q2", "10-Q", "2024-08-01"),
+        f("2024-01-01", "2024-09-30", 45, 2024, "Q3", "10-Q", "2024-11-01"),
+        f("2024-01-01", "2024-12-31", 70, 2024, "FY", "10-K", "2025-02-01"),
+      ],
+    });
+    const eps = cand("EarningsPerShareDiluted", {
+      "USD/shares": [
+        f("2024-01-01", "2024-03-31", 1, 2024, "Q1", "10-Q", "2024-05-01"),
+        f("2024-01-01", "2024-06-30", 3, 2024, "Q2", "10-Q", "2024-08-01"),
+      ],
+    });
+    const r = reduceFundamentals({ candidates: { operatingCashFlow: [cf], epsDiluted: [eps] } });
+    expect(r.quarterly.map((p) => [p.label, p.values.operatingCashFlow])).toEqual([
+      ["Q1 FY2024", 10], ["Q2 FY2024", 15], ["Q3 FY2024", 20], ["Q4 FY2024", 25],
+    ]);
+    expect(r.quarterly[1]).toMatchObject({ derived: ["operatingCashFlow"], form: "10-Q", filed: "2024-08-01", values: { epsDiluted: null } });
+    expect(r.quarterly[2]?.derived).toEqual(["operatingCashFlow"]);
+  });
+
+  it("nulls sharesOutstanding when it trails the latest period by more than 18 months", () => {
+    const rev = cand("Revenues", { USD: [f("2024-01-01", "2024-12-31", 9, 2024, "FY", "10-K", "2025-02-01")] });
+    const dei = (end: string) => ({ units: { shares: [f(undefined, end, 5, 2011, "FY", "10-K", "x")] } });
+    expect(reduceFundamentals({ candidates: { revenue: [rev] }, dei: dei("2011-04-29") }).sharesOutstanding).toBeNull();
+    expect(reduceFundamentals({ candidates: { revenue: [rev] }, dei: dei("2023-08-01") }).sharesOutstanding).toEqual({ value: 5, asOf: "2023-08-01" });
+  });
+
+  it("decodes entity names", () => {
+    const rev = cand("Revenues", { USD: [f("2024-01-01", "2024-12-31", 9, 2024, "FY", "10-K", "2025-02-01")] });
+    rev.concept.entityName = "Johnson &amp; Johnson";
+    expect(reduceFundamentals({ candidates: { revenue: [rev] } }).entityName).toBe("Johnson & Johnson");
+  });
+
   it("returns an empty shape when nothing matched", () => {
     expect(reduceFundamentals({ candidates: {} })).toMatchObject({ annual: [], quarterly: [], currency: null, taxonomy: null, sharesOutstanding: null });
   });
@@ -83,5 +133,19 @@ describe("latestShares", () => {
   it("takes the latest end date", () => {
     expect(latestShares({ units: { shares: [f(undefined, "2024-01-01", 1, 1, "FY", "10-K", "x"), f(undefined, "2025-01-01", 2, 1, "FY", "10-K", "y")] } })).toEqual({ value: 2, asOf: "2025-01-01" });
     expect(latestShares(null)).toBeNull();
+  });
+});
+
+describe("latestReportFiling", () => {
+  it("takes the latest filed report-form fact and ignores other forms", () => {
+    const d = { units: { shares: [f(undefined, "2024-01-31", 1, 1, "FY", "10-K", "2024-02-10"), f(undefined, "2024-05-01", 1, 1, "Q1", "10-Q/A", "2024-05-10"), f(undefined, "2024-06-01", 1, 1, "Q1", "8-K", "2024-06-10")] } };
+    expect(latestReportFiling(d)).toEqual({ form: "10-Q/A", filed: "2024-05-10", accession: "a-2024-05-10", end: "2024-05-01" });
+    expect(latestReportFiling(null)).toBeNull();
+  });
+});
+
+describe("decodeEntities", () => {
+  it("decodes named and numeric entities in one pass", () => {
+    expect(decodeEntities("A &amp; B &lt;&gt; &quot;&#39;&#x41;&#65; &amp;lt; &bogus; &#0;")).toBe("A & B <> \"'AA &lt; &bogus; &#0;");
   });
 });
