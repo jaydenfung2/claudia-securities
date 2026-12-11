@@ -16,8 +16,6 @@ interface TauriGlobal {
 declare global {
   interface Window {
     __TAURI__?: TauriGlobal;
-    /** Optional hook the shell can set. The native layer calls it on sign out, just before reloading. */
-    __CLAUDIA_SIGN_OUT__?: () => void;
   }
 }
 
