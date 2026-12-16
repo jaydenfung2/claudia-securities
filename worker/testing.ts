@@ -1,6 +1,6 @@
 // Test helpers only: an in-memory D1 fake backed by node:sqlite, running the real migration.
 import { DatabaseSync } from "node:sqlite";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT, type JWTVerifyGetKey } from "jose";
 import { clearUserCache } from "./auth/middleware";
@@ -43,10 +43,23 @@ export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
   // A new database means a new world: forget users cached from an earlier test database.
   clearUserCache();
   const raw = new DatabaseSync(":memory:");
-  // The real core migrations, in order (the build gathers them the same way).
-  const dir = resolve(import.meta.dirname, "../core/migrations");
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
-    raw.exec(readFileSync(resolve(dir, file), "utf8"));
+  // The real core migrations, then feature migrations in deterministic order (matching gather-migrations.mjs).
+  const coreDir = resolve(import.meta.dirname, "../core/migrations");
+  for (const file of readdirSync(coreDir).filter((f) => f.endsWith(".sql")).sort()) {
+    raw.exec(readFileSync(resolve(coreDir, file), "utf8"));
+  }
+  const featuresDir = resolve(import.meta.dirname, "../features");
+  if (existsSync(featuresDir)) {
+    for (const group of readdirSync(featuresDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
+      const groupDir = resolve(featuresDir, group);
+      for (const feat of readdirSync(groupDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
+        const mdir = resolve(groupDir, feat, "migrations");
+        if (!existsSync(mdir)) continue;
+        for (const file of readdirSync(mdir).filter((f) => f.endsWith(".sql")).sort()) {
+          raw.exec(readFileSync(resolve(mdir, file), "utf8"));
+        }
+      }
+    }
   }
   const d1 = {
     prepare: (sql: string) => new FakeStatement(raw, sql),

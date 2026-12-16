@@ -87,13 +87,14 @@ pub(crate) fn allow_navigation(app: &AppHandle, kind: NavKind, url: &Url) -> boo
     false
 }
 
-/// What the Settings page sees. The Twelve Data key itself is never included.
+/// What the Settings page sees. Keys themselves are never included.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsView {
     #[serde(flatten)]
     settings: Settings,
     has_twelve_data_key: bool,
+    has_fred_key: bool,
     signed_in: bool,
 }
 
@@ -103,6 +104,7 @@ fn view(app: &AppHandle) -> SettingsView {
     SettingsView {
         settings,
         has_twelve_data_key: native.has_twelve_data_key(),
+        has_fred_key: native.has_fred_key(),
         signed_in: native.signed_in(),
     }
 }
@@ -134,6 +136,18 @@ async fn set_twelve_data_key(app: AppHandle, native: State<'_, NativeState>, key
 #[tauri::command]
 async fn clear_twelve_data_key(app: AppHandle, native: State<'_, NativeState>) -> Result<SettingsView, String> {
     native.clear_twelve_data_key()?;
+    Ok(view(&app))
+}
+
+#[tauri::command]
+async fn set_fred_key(app: AppHandle, native: State<'_, NativeState>, key: String) -> Result<SettingsView, String> {
+    native.set_fred_key(&key)?;
+    Ok(view(&app))
+}
+
+#[tauri::command]
+async fn clear_fred_key(app: AppHandle, native: State<'_, NativeState>) -> Result<SettingsView, String> {
+    native.clear_fred_key()?;
     Ok(view(&app))
 }
 
@@ -250,6 +264,8 @@ pub fn run() {
             save_settings,
             set_twelve_data_key,
             clear_twelve_data_key,
+            set_fred_key,
+            clear_fred_key,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

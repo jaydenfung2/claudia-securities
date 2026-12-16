@@ -5,6 +5,14 @@ const SOURCES: Readonly<Record<string, ExternalSource>> = {
   "api.twelvedata.com": "twelvedata",
   "data.sec.gov": "sec-data",
   "www.sec.gov": "sec-www",
+  "www.nasdaqtrader.com": "nasdaqtrader",
+  "gamma-api.polymarket.com": "polymarket-gamma",
+  "clob.polymarket.com": "polymarket-clob",
+  "cdn.cboe.com": "cboe",
+  "news.google.com": "google-news",
+  "home.treasury.gov": "treasury",
+  "api.fiscaldata.treasury.gov": "fiscaldata",
+  "api.stlouisfed.org": "fred",
 };
 
 /**
@@ -19,6 +27,7 @@ export const platformFetch: typeof fetch = async (input) => {
   const source = SOURCES[url.hostname];
   if (!source) throw new Error(`No outside source for host ${url.hostname}.`);
   url.searchParams.delete("apikey");
+  url.searchParams.delete("api_key");
   const query = url.searchParams.toString();
   const res = await getPlatform().external(source, `${url.pathname}${query ? `?${query}` : ""}`);
   return new Response(res.body, {

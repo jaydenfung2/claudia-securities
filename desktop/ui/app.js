@@ -18,6 +18,9 @@ function render(s) {
   $("keyStatus").textContent = s.hasTwelveDataKey ? "A Twelve Data key is saved." : "No Twelve Data key yet. Prices need one.";
   $("clearKey").hidden = !s.hasTwelveDataKey;
   $("twelveDataKey").value = "";
+  $("fredStatus").textContent = s.hasFredKey ? "A FRED API key is saved." : "No FRED key saved (optional; Treasury yields work without one).";
+  $("clearFredKey").hidden = !s.hasFredKey;
+  $("fredKey").value = "";
 }
 
 async function refresh() {
@@ -47,6 +50,14 @@ wire($("keyForm"), "submit", async () => {
 wire($("clearKey"), "click", async () => {
   render(await invoke("clear_twelve_data_key"));
 }, $("keyError"));
+
+wire($("fredForm"), "submit", async () => {
+  render(await invoke("set_fred_key", { key: $("fredKey").value }));
+}, $("fredError"));
+
+wire($("clearFredKey"), "click", async () => {
+  render(await invoke("clear_fred_key"));
+}, $("fredError"));
 
 wire($("signIn"), "click", () => invoke("sign_in"), $("serverError"));
 wire($("signOut"), "click", async () => {

@@ -40,5 +40,9 @@
     "features",
     "vite.config.ts",
     "eslint.config.js"
+  ],
+  "exclude": [
+    "features/**/api.ts",
+    "features/**/api.test.ts"
   ]
 }

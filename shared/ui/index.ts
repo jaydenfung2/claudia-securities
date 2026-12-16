@@ -1,3 +1,4 @@
+import "./research.css";
 export * from "./LoadingRows";
 export * from "./EmptyState";
 export * from "./ErrorState";
@@ -7,3 +8,4 @@ export * from "./Amount";
 export * from "./DataTable";
 export * from "./forms";
 export * from "./PriceChart";
+export * from "./XyChart";

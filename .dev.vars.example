@@ -3,3 +3,5 @@ AUTH_MODE=dev
 DEV_USER_EMAIL=jaydenfung1@gmail.com
 # Twelve Data key, read only by the Vite dev proxy for browser development. Never commit it.
 # TWELVE_DATA_API_KEY=
+# Optional free FRED API key for MACRO series (CPI, GDP, credit spreads). Never commit it.
+# FRED_API_KEY=

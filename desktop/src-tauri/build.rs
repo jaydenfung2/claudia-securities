@@ -13,6 +13,8 @@ fn main() {
             "save_settings",
             "set_twelve_data_key",
             "clear_twelve_data_key",
+            "set_fred_key",
+            "clear_fred_key",
         ])),
     )
     .expect("failed to run tauri-build");

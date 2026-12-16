@@ -44,12 +44,20 @@ const EXTERNAL_BASES = {
   "sec-www": "https://www.sec.gov",
   twelvedata: "https://api.twelvedata.com",
   nasdaqtrader: "https://www.nasdaqtrader.com",
+  "polymarket-gamma": "https://gamma-api.polymarket.com",
+  "polymarket-clob": "https://clob.polymarket.com",
+  cboe: "https://cdn.cboe.com",
+  "google-news": "https://news.google.com",
+  treasury: "https://home.treasury.gov",
+  fiscaldata: "https://api.fiscaldata.treasury.gov",
+  fred: "https://api.stlouisfed.org",
 } as const;
 
 function externalProxy(): Record<string, ProxyOptions> {
   const vars = { ...devVars(), ...process.env };
   const contact = vars["SEC_CONTACT_EMAIL"] || vars["DEV_USER_EMAIL"] || "";
   const apiKey = vars["TWELVE_DATA_API_KEY"] || "";
+  const fredKey = vars["FRED_API_KEY"] || "";
   const proxies: Record<string, ProxyOptions> = {};
   for (const [source, target] of Object.entries(EXTERNAL_BASES)) {
     const prefix = `/ext/${source}`;
@@ -59,10 +67,13 @@ function externalProxy(): Record<string, ProxyOptions> {
       secure: true,
       rewrite: (path) => {
         const rest = path.slice(prefix.length) || "/";
-        if (source !== "twelvedata") return rest;
+        if (source !== "twelvedata" && source !== "fred") return rest;
+        const param = source === "fred" ? "api_key" : "apikey";
+        const key = source === "fred" ? fredKey : apiKey;
         const [p, q = ""] = rest.split("?");
-        const kept = q.split("&").filter((kv) => kv && !/^apikey=/i.test(kv));
-        if (apiKey) kept.push(`apikey=${encodeURIComponent(apiKey)}`);
+        const re = new RegExp(`^${param}=`, "i");
+        const kept = q.split("&").filter((kv) => kv && !re.test(kv));
+        if (key) kept.push(`${param}=${encodeURIComponent(key)}`);
         return kept.length ? `${p}?${kept.join("&")}` : (p ?? "/");
       },
       configure: (proxy) => {
@@ -73,8 +84,8 @@ function externalProxy(): Record<string, ProxyOptions> {
           }
         });
         proxy.on("error", (err) => {
-          // Error text can contain the request URL, which holds the key for twelvedata.
-          console.warn(`[ext/${source}] ${String(err.message).replace(/apikey=[^&\s)"']*/gi, "apikey=***")}`);
+          // Error text can contain the request URL, which holds keys for twelvedata/fred.
+          console.warn(`[ext/${source}] ${String(err.message).replace(/(apikey|api_key)=[^&\s)"']*/gi, "$1=***")}`);
         });
       },
     };

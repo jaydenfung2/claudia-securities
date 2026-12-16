@@ -32,7 +32,7 @@ A Mac and Windows app (Tauri) that opens this terminal in its own window and upd
 |---|---|
 | `shell/` | Command bar, parser and registry (`shell/commands`), windows, built-in pages |
 | `shared/` | Theme config (`shared/theme/themes.ts`, the only place colours live), UI kit, API client, formatters, manifest types |
-| `features/<group>/<command>/` | One folder per feature (none yet). See `docs/06-feature-contract.md` |
+| `features/<group>/<command>/` | One folder per feature (`PORT`, `SEC`, `TRADE`, `USERS`, `POLY`, `HEDGE`, `COMP`, `OPTS`, `NEWS`, `MACRO`). See `docs/06-feature-contract.md` |
 | `worker/` | Cloudflare Worker: Access login, roles, audit helpers, API routes |
 | `core/` | Core migrations and local seed data |
 | `scripts/` | Build helpers (migration gathering, desktop app build, keys and local publish) |

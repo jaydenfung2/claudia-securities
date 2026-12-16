@@ -16,7 +16,21 @@ export type ExternalSource =
   /** https://api.twelvedata.com. Native layer adds the person's own API key (apikey=...). */
   | "twelvedata"
   /** https://www.nasdaqtrader.com (symbol directory files). */
-  | "nasdaqtrader";
+  | "nasdaqtrader"
+  /** https://gamma-api.polymarket.com (Polymarket events and markets metadata). */
+  | "polymarket-gamma"
+  /** https://clob.polymarket.com (Polymarket orderbook and price history). */
+  | "polymarket-clob"
+  /** https://cdn.cboe.com (Cboe 15-minute delayed US options chains). */
+  | "cboe"
+  /** https://news.google.com (Google News RSS feed). */
+  | "google-news"
+  /** https://home.treasury.gov (US Treasury daily yield curve rates). */
+  | "treasury"
+  /** https://api.fiscaldata.treasury.gov (US Treasury Fiscal Data JSON API). */
+  | "fiscaldata"
+  /** https://api.stlouisfed.org (FRED macro series; optional user api_key). */
+  | "fred";
 
 export interface RawResponse {
   status: number;
@@ -35,6 +49,8 @@ export class PlatformNetworkError extends Error {
 export interface ExternalStatus {
   /** True when market data can be fetched (the app has the person's Twelve Data key, or dev proxy has one). */
   twelvedata: boolean;
+  /** True when an optional FRED API key is configured. */
+  fred?: boolean;
 }
 
 export interface Platform {
@@ -88,7 +104,7 @@ export const webPlatform: Platform = {
     return { status: res.status, body: await res.text(), contentType: res.headers.get("Content-Type") };
   },
   async externalStatus() {
-    return { twelvedata: true };
+    return { twelvedata: true, fred: true };
   },
   async setContactEmail() {
     // The dev proxy uses DEV_USER_EMAIL from .dev.vars.

@@ -1,18 +1,27 @@
 import { Hono } from "hono";
 import type { JWTVerifyGetKey } from "jose";
 import { coreMounts } from "../core/api";
+import { compApp } from "../features/analytics/comp/api";
+import { hedgeApp } from "../features/analytics/hedge/api";
+import { macroApp } from "../features/analytics/macro/api";
+import { newsApp } from "../features/analytics/news/api";
+import { optsApp } from "../features/analytics/opts/api";
+import { polyApp } from "../features/analytics/poly/api";
 import { BUILD_ID } from "../shared/build/buildId";
 import { desktop } from "./desktop";
 import { authenticate } from "./auth/middleware";
 import { ApiError, errorBody } from "./errors";
 import type { AppEnv } from "./types";
 
-/**
- * Feature api modules (mounted later from feature manifests). No features
- * exist yet; do not build the mounting mechanism before then.
- * Each entry will be { path: string; app: Hono<AppEnv> } mounted under /api.
- */
-const featureMounts: { path: string; app: Hono<AppEnv> }[] = [];
+/** Feature API modules mounted under /api/<command>. Always behind authenticate. */
+const featureMounts: { path: string; app: Hono<AppEnv> }[] = [
+  { path: "/poly", app: polyApp },
+  { path: "/hedge", app: hedgeApp },
+  { path: "/comp", app: compApp },
+  { path: "/opts", app: optsApp },
+  { path: "/news", app: newsApp },
+  { path: "/macro", app: macroApp },
+];
 
 export interface AppDeps {
   /** Test injection for Access signing keys (no network). */

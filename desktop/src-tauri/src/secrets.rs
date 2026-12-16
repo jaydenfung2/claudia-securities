@@ -7,6 +7,7 @@ use keyring::Entry;
 const SERVICE: &str = "com.jaydenfung.claudiasecurities";
 pub const ACCESS_TOKEN: &str = "cf-authorization";
 pub const TWELVE_DATA_KEY: &str = "twelvedata-api-key";
+pub const FRED_KEY: &str = "fred-api-key";
 
 fn entry(name: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, name).map_err(|_| "Could not open the system keychain.".to_string())

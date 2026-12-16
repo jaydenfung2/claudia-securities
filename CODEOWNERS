@@ -5,6 +5,14 @@
 /scripts/   @jaydenfung2
 /features/reference/sec/    @jaydenfung2
 /features/operations/trade/ @jaydenfung2
+/features/operations/users/ @jaydenfung2
 /features/reference/port/   @jaydenfung2
+/features/analytics/poly/   @jaydenfung2
+/features/analytics/hedge/  @jaydenfung2
+/features/analytics/comp/   @jaydenfung2
+/features/analytics/opts/   @jaydenfung2
+/features/analytics/news/   @jaydenfung2
+/features/analytics/macro/  @jaydenfung2
+/desktop/                   @jaydenfung2
 /.github/ @jaydenfung2
 /CODEOWNERS @jaydenfung2

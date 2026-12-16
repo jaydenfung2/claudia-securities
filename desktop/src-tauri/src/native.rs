@@ -30,6 +30,7 @@ pub struct NativeState {
     external_client: reqwest::Client,
     token: Mutex<Option<String>>,
     twelve_data_key: Mutex<Option<String>>,
+    fred_key: Mutex<Option<String>>,
     contact_email: Mutex<Option<String>>,
 }
 
@@ -62,6 +63,7 @@ impl NativeState {
             external_client,
             token: Mutex::new(secrets::get(secrets::ACCESS_TOKEN).filter(|t| valid_token(t))),
             twelve_data_key: Mutex::new(secrets::get(secrets::TWELVE_DATA_KEY)),
+            fred_key: Mutex::new(secrets::get(secrets::FRED_KEY)),
             contact_email: Mutex::new(None),
         })
     }
@@ -72,6 +74,10 @@ impl NativeState {
 
     pub fn has_twelve_data_key(&self) -> bool {
         self.twelve_data_key.lock().unwrap().is_some()
+    }
+
+    pub fn has_fred_key(&self) -> bool {
+        self.fred_key.lock().unwrap().is_some()
     }
 
     pub fn set_twelve_data_key(&self, key: &str) -> Result<(), String> {
@@ -87,6 +93,22 @@ impl NativeState {
     pub fn clear_twelve_data_key(&self) -> Result<(), String> {
         secrets::delete(secrets::TWELVE_DATA_KEY)?;
         *self.twelve_data_key.lock().unwrap() = None;
+        Ok(())
+    }
+
+    pub fn set_fred_key(&self, key: &str) -> Result<(), String> {
+        let key = key.trim();
+        if !valid_api_key(key) {
+            return Err("That does not look like a FRED key.".into());
+        }
+        secrets::set(secrets::FRED_KEY, key)?;
+        *self.fred_key.lock().unwrap() = Some(key.to_string());
+        Ok(())
+    }
+
+    pub fn clear_fred_key(&self) -> Result<(), String> {
+        secrets::delete(secrets::FRED_KEY)?;
+        *self.fred_key.lock().unwrap() = None;
         Ok(())
     }
 
@@ -116,6 +138,7 @@ pub struct RawResponse {
 #[derive(Serialize)]
 pub struct ExternalStatus {
     pub twelvedata: bool,
+    pub fred: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -173,6 +196,13 @@ pub fn external_base(source: &str) -> Option<&'static str> {
         "sec-www" => Some("https://www.sec.gov"),
         "twelvedata" => Some("https://api.twelvedata.com"),
         "nasdaqtrader" => Some("https://www.nasdaqtrader.com"),
+        "polymarket-gamma" => Some("https://gamma-api.polymarket.com"),
+        "polymarket-clob" => Some("https://clob.polymarket.com"),
+        "cboe" => Some("https://cdn.cboe.com"),
+        "google-news" => Some("https://news.google.com"),
+        "treasury" => Some("https://home.treasury.gov"),
+        "fiscaldata" => Some("https://api.fiscaldata.treasury.gov"),
+        "fred" => Some("https://api.stlouisfed.org"),
         _ => None,
     }
 }
@@ -223,7 +253,7 @@ pub fn build_server_url(server: &str, path: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Builds the outside URL. For twelvedata, any apikey the caller sent is dropped and ours is added.
+/// Builds the outside URL. For keyed sources (twelvedata, fred), any caller key is dropped and ours is added.
 pub fn build_external_url(source: &str, path: &str, api_key: Option<&str>) -> Result<Url, String> {
     let base = external_base(source).ok_or("Unknown data source")?;
     validate_external_path(path)?;
@@ -232,11 +262,16 @@ pub fn build_external_url(source: &str, path: &str, api_key: Option<&str>) -> Re
     if url.origin() != base_url.origin() {
         return Err("That path is not allowed".into());
     }
-    if source == "twelvedata" {
-        let key = api_key.ok_or("Add your Twelve Data key in Settings first.")?;
+    let key_param = match source {
+        "twelvedata" => Some(("apikey", "Add your Twelve Data key in Settings first.")),
+        "fred" => Some(("api_key", "Add your FRED API key in Settings first.")),
+        _ => None,
+    };
+    if let Some((param, missing_msg)) = key_param {
+        let key = api_key.ok_or(missing_msg)?;
         let kept: Vec<(String, String)> = url
             .query_pairs()
-            .filter(|(k, _)| !k.eq_ignore_ascii_case("apikey"))
+            .filter(|(k, _)| !k.eq_ignore_ascii_case(param))
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
         url.set_query(None);
@@ -244,29 +279,34 @@ pub fn build_external_url(source: &str, path: &str, api_key: Option<&str>) -> Re
         for (k, v) in &kept {
             q.append_pair(k, v);
         }
-        q.append_pair("apikey", key);
+        q.append_pair(param, key);
         drop(q);
     }
     Ok(url)
 }
 
-/// Removes anything that looks like apikey=... from a message.
+/// Removes anything that looks like apikey=... or api_key=... from a message.
 pub fn strip_apikey(msg: &str) -> String {
-    let lower = msg.to_ascii_lowercase();
-    let mut out = String::with_capacity(msg.len());
-    let mut i = 0;
-    while let Some(pos) = lower[i..].find("apikey=") {
-        let start = i + pos;
-        out.push_str(&msg[i..start]);
-        out.push_str("apikey=***");
-        let rest = start + "apikey=".len();
-        let end = msg[rest..]
-            .find(['&', ' ', '"', '\'', ')', '>', '\n'])
-            .map_or(msg.len(), |e| rest + e);
-        i = end;
+    let mut current = msg.to_string();
+    for pat in ["apikey=", "api_key="] {
+        let lower = current.to_ascii_lowercase();
+        let mut out = String::with_capacity(current.len());
+        let mut i = 0;
+        while let Some(pos) = lower[i..].find(pat) {
+            let start = i + pos;
+            out.push_str(&current[i..start]);
+            out.push_str(pat);
+            out.push_str("***");
+            let rest = start + pat.len();
+            let end = current[rest..]
+                .find(['&', ' ', '"', '\'', ')', '>', '\n'])
+                .map_or(current.len(), |e| rest + e);
+            i = end;
+        }
+        out.push_str(&current[i..]);
+        current = out;
     }
-    out.push_str(&msg[i..]);
-    out
+    current
 }
 
 fn sec_user_agent(email: &str) -> String {
@@ -332,7 +372,11 @@ pub async fn server_request(
 
 #[tauri::command]
 pub async fn external_get(native: State<'_, NativeState>, source: String, path: String) -> Result<RawResponse, String> {
-    let key = native.twelve_data_key.lock().unwrap().clone();
+    let key = match source.as_str() {
+        "twelvedata" => native.twelve_data_key.lock().unwrap().clone(),
+        "fred" => native.fred_key.lock().unwrap().clone(),
+        _ => None,
+    };
     let url = build_external_url(&source, &path, key.as_deref())?;
     let mut req = native.external_client.get(url);
     if is_sec(&source) {
@@ -349,7 +393,10 @@ pub async fn external_get(native: State<'_, NativeState>, source: String, path: 
 
 #[tauri::command]
 pub fn external_status(native: State<'_, NativeState>) -> ExternalStatus {
-    ExternalStatus { twelvedata: native.has_twelve_data_key() }
+    ExternalStatus {
+        twelvedata: native.has_twelve_data_key(),
+        fred: native.has_fred_key(),
+    }
 }
 
 #[tauri::command]
@@ -455,7 +502,7 @@ pub fn finish_sign_out(app: &AppHandle) {
                     }
                 }
             }
-            let _ = main.eval("try { window.__CLAUDIA_SIGN_OUT__?.(); } catch (_) {} location.reload();");
+            let _ = main.eval("Promise.resolve().then(() => window.__CLAUDIA_SIGN_OUT__?.()).catch(() => {}).finally(() => location.reload());");
         }
         let _ = app.emit("claudia://signed-out", ());
     });
@@ -508,6 +555,13 @@ mod tests {
         assert_eq!(external_base("sec-www"), Some("https://www.sec.gov"));
         assert_eq!(external_base("twelvedata"), Some("https://api.twelvedata.com"));
         assert_eq!(external_base("nasdaqtrader"), Some("https://www.nasdaqtrader.com"));
+        assert_eq!(external_base("polymarket-gamma"), Some("https://gamma-api.polymarket.com"));
+        assert_eq!(external_base("polymarket-clob"), Some("https://clob.polymarket.com"));
+        assert_eq!(external_base("cboe"), Some("https://cdn.cboe.com"));
+        assert_eq!(external_base("google-news"), Some("https://news.google.com"));
+        assert_eq!(external_base("treasury"), Some("https://home.treasury.gov"));
+        assert_eq!(external_base("fiscaldata"), Some("https://api.fiscaldata.treasury.gov"));
+        assert_eq!(external_base("fred"), Some("https://api.stlouisfed.org"));
         assert_eq!(external_base("example"), None);
         assert_eq!(external_base(""), None);
         assert!(is_sec("sec-data") && is_sec("sec-www") && !is_sec("twelvedata"));
@@ -540,6 +594,10 @@ mod tests {
         assert_eq!(u.as_str(), "https://api.twelvedata.com/quote?symbol=AAPL&apikey=ourkey");
         let u = build_external_url("twelvedata", "/price", Some("k")).unwrap();
         assert_eq!(u.as_str(), "https://api.twelvedata.com/price?apikey=k");
+        // FRED key is injected as api_key and caller values are dropped.
+        assert!(build_external_url("fred", "/fred/series/observations?series_id=CPIAUCSL", None).is_err());
+        let u = build_external_url("fred", "/fred/series/observations?series_id=CPIAUCSL&api_key=theirs", Some("fk")).unwrap();
+        assert_eq!(u.as_str(), "https://api.stlouisfed.org/fred/series/observations?series_id=CPIAUCSL&api_key=fk");
         // Other sources never get a key.
         let u = build_external_url("sec-data", "/x?a=1", Some("k")).unwrap();
         assert_eq!(u.as_str(), "https://data.sec.gov/x?a=1");
@@ -549,6 +607,7 @@ mod tests {
     fn apikey_is_stripped_from_messages() {
         assert_eq!(strip_apikey("error sending request for url (https://api.twelvedata.com/q?a=1&apikey=SECRET&b=2)"), "error sending request for url (https://api.twelvedata.com/q?a=1&apikey=***&b=2)");
         assert_eq!(strip_apikey("x ApiKey=SECRET"), "x apikey=***");
+        assert_eq!(strip_apikey("https://api.stlouisfed.org/x?api_key=MYFRED&file_type=json"), "https://api.stlouisfed.org/x?api_key=***&file_type=json");
         assert_eq!(strip_apikey("nothing here"), "nothing here");
     }
 

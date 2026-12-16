@@ -48,6 +48,19 @@
         <p class="hint">The key is kept in your computer's keychain and is sent only to Twelve Data.</p>
       </form>
 
+      <form id="fredForm" autocomplete="off">
+        <h2>Macro data (optional)</h2>
+        <p id="fredStatus" class="status">Checking...</p>
+        <label for="fredKey">FRED API key</label>
+        <input id="fredKey" name="fredKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your free FRED key" />
+        <p id="fredError" class="error" hidden></p>
+        <div class="row">
+          <button type="submit">Save key</button>
+          <button id="clearFredKey" type="button" class="secondary">Remove key</button>
+        </div>
+        <p class="hint">Optional free key from fred.stlouisfed.org for CPI, GDP and credit spreads in MACRO.</p>
+      </form>
+
       <p id="version" class="hint"></p>
     </main>
     <script src="app.js"></script>

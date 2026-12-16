@@ -1,0 +1,27 @@
+/* XY line chart (numeric X axis: payoffs, IV skew, yield curves). Theme tokens only. */
+.xyc { position: relative; outline: none; margin: 8px 0; }
+.xyc__svg { display: block; width: 100%; user-select: none; }
+.xyc__grid { stroke: var(--color-border); stroke-width: 1; }
+.xyc__zero { stroke: var(--color-text-muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.xyc__spot { stroke: var(--color-accent); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.7; }
+.xyc__axis-text { font-size: 11px; fill: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.xyc__line { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.xyc__line--primary { stroke: var(--color-chart1); }
+.xyc__line--secondary { stroke: var(--color-chart2); }
+.xyc__line--muted { stroke: var(--color-chart3); }
+.xyc__line--up { stroke: var(--color-up); }
+.xyc__line--down { stroke: var(--color-down); }
+.xyc__line--dashed { stroke-dasharray: 4 3; }
+.xyc__dot { stroke: var(--color-bg); stroke-width: 1; }
+.xyc__dot--primary { fill: var(--color-chart1); }
+.xyc__dot--secondary { fill: var(--color-chart2); }
+.xyc__dot--muted { fill: var(--color-chart3); }
+.xyc__dot--up { fill: var(--color-up); }
+.xyc__dot--down { fill: var(--color-down); }
+.xyc__legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--color-text-muted); margin-top: 4px; }
+.xyc__swatch { display: inline-block; width: 10px; height: 2px; margin-right: 5px; vertical-align: middle; }
+.xyc__swatch--primary { background: var(--color-chart1); }
+.xyc__swatch--secondary { background: var(--color-chart2); }
+.xyc__swatch--muted { background: var(--color-chart3); }
+.xyc__swatch--up { background: var(--color-up); }
+.xyc__swatch--down { background: var(--color-down); }

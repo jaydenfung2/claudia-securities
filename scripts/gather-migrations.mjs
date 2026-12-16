@@ -13,11 +13,24 @@ const sqlFiles = (dir) =>
 const sources = [{ name: "core", dir: join(root, "core", "migrations") }];
 const featuresDir = join(root, "features");
 if (existsSync(featuresDir)) {
-  const features = readdirSync(featuresDir, { withFileTypes: true })
+  const groups = readdirSync(featuresDir, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
-  for (const f of features) sources.push({ name: f, dir: join(featuresDir, f, "migrations") });
+  for (const g of groups) {
+    const groupDir = join(featuresDir, g);
+    // Support both features/<group>/<feature>/migrations and legacy features/<feature>/migrations.
+    const direct = join(groupDir, "migrations");
+    if (existsSync(direct)) sources.push({ name: g, dir: direct });
+    const feats = readdirSync(groupDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name !== "migrations")
+      .map((d) => d.name)
+      .sort();
+    for (const f of feats) {
+      const mdir = join(groupDir, f, "migrations");
+      if (existsSync(mdir)) sources.push({ name: f, dir: mdir });
+    }
+  }
 }
 
 rmSync(out, { recursive: true, force: true });

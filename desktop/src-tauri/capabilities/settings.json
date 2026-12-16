@@ -10,6 +10,8 @@
     "allow-save-settings",
     "allow-set-twelve-data-key",
     "allow-clear-twelve-data-key",
+    "allow-set-fred-key",
+    "allow-clear-fred-key",
     "allow-sign-in",
     "allow-sign-out"
   ]
