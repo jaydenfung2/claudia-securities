@@ -23,6 +23,7 @@ import {
   fmtProb,
   fmtUsdCompact,
   impliedMultiple,
+  isOpenMarket,
   type PolyEvent,
   type PolyMarket,
   type ProbPoint,
@@ -79,7 +80,10 @@ export default function Event({ ticker, options }: FeaturePageProps) {
     };
   }, [slug]);
 
-  const activeMarket: PolyMarket | undefined = ev?.markets.find((m) => m.id === selectedId) ?? ev?.markets[0];
+  const openMarkets = ev ? ev.markets.filter((m) => isOpenMarket(m)) : [];
+  const visibleMarkets = openMarkets.length > 0 ? openMarkets : (ev?.markets ?? []);
+  const activeMarket: PolyMarket | undefined =
+    visibleMarkets.find((m) => m.id === selectedId) ?? visibleMarkets[0];
 
   useEffect(() => {
     const token = activeMarket?.yesTokenId;
@@ -225,7 +229,7 @@ export default function Event({ ticker, options }: FeaturePageProps) {
         <p className="rs-note">No historical CLOB points returned for this market range.</p>
       )}
 
-      <DataTable label="Event markets" columns={marketCols} rows={ev.markets} rowKey={(m) => m.id || m.question} />
+      <DataTable label="Event markets" columns={marketCols} rows={visibleMarkets} rowKey={(m) => m.id || m.question} />
 
       <div className="rs-card">
         <h3 className="rs-card__title">Link selected market to research book</h3>

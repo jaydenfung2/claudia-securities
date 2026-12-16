@@ -47,6 +47,7 @@ const EXTERNAL_BASES = {
   "polymarket-gamma": "https://gamma-api.polymarket.com",
   "polymarket-clob": "https://clob.polymarket.com",
   cboe: "https://cdn.cboe.com",
+  "nasdaq-api": "https://api.nasdaq.com",
   "google-news": "https://news.google.com",
   treasury: "https://home.treasury.gov",
   fiscaldata: "https://api.fiscaldata.treasury.gov",
@@ -81,6 +82,12 @@ function externalProxy(): Record<string, ProxyOptions> {
           proxyReq.removeHeader("cookie");
           if (source === "sec-data" || source === "sec-www") {
             proxyReq.setHeader("User-Agent", `Claudia Securities ${contact || "set-SEC_CONTACT_EMAIL-in-.dev.vars"}`);
+          } else if (source === "nasdaq-api") {
+            proxyReq.setHeader(
+              "User-Agent",
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            );
+            proxyReq.setHeader("Accept", "application/json");
           }
         });
         proxy.on("error", (err) => {

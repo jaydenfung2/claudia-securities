@@ -11,6 +11,7 @@
     "allow-external-status",
     "allow-set-contact-email",
     "allow-sign-in",
-    "allow-sign-out"
+    "allow-sign-out",
+    "allow-open-url"
   ]
 }

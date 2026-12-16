@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use reqwest::header::{HeaderName, HeaderValue, CONTENT_TYPE, COOKIE, USER_AGENT};
+use reqwest::header::{HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, USER_AGENT};
 use reqwest::redirect::Policy;
 use reqwest::Method;
 use serde::Serialize;
@@ -199,6 +199,7 @@ pub fn external_base(source: &str) -> Option<&'static str> {
         "polymarket-gamma" => Some("https://gamma-api.polymarket.com"),
         "polymarket-clob" => Some("https://clob.polymarket.com"),
         "cboe" => Some("https://cdn.cboe.com"),
+        "nasdaq-api" => Some("https://api.nasdaq.com"),
         "google-news" => Some("https://news.google.com"),
         "treasury" => Some("https://home.treasury.gov"),
         "fiscaldata" => Some("https://api.fiscaldata.treasury.gov"),
@@ -383,6 +384,13 @@ pub async fn external_get(native: State<'_, NativeState>, source: String, path: 
         let email = native.contact_email.lock().unwrap().clone();
         let email = email.ok_or("SEC data needs a contact email. Sign in first, or set one in Settings.")?;
         req = req.header(USER_AGENT, sec_user_agent(&email));
+    } else if source == "nasdaq-api" {
+        req = req
+            .header(
+                USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )
+            .header(ACCEPT, "application/json");
     }
     let res = match req.send().await {
         Ok(r) => r,
@@ -515,6 +523,16 @@ pub fn open_external(app: &AppHandle, url: &Url) {
     }
 }
 
+#[tauri::command]
+pub fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    let parsed = Url::parse(url.trim()).map_err(|_| "That link is not a valid URL.".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Only http and https links can be opened.".into());
+    }
+    open_external(&app, &parsed);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,6 +576,7 @@ mod tests {
         assert_eq!(external_base("polymarket-gamma"), Some("https://gamma-api.polymarket.com"));
         assert_eq!(external_base("polymarket-clob"), Some("https://clob.polymarket.com"));
         assert_eq!(external_base("cboe"), Some("https://cdn.cboe.com"));
+        assert_eq!(external_base("nasdaq-api"), Some("https://api.nasdaq.com"));
         assert_eq!(external_base("google-news"), Some("https://news.google.com"));
         assert_eq!(external_base("treasury"), Some("https://home.treasury.gov"));
         assert_eq!(external_base("fiscaldata"), Some("https://api.fiscaldata.treasury.gov"));

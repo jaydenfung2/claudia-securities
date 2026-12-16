@@ -21,8 +21,10 @@ export type ExternalSource =
   | "polymarket-gamma"
   /** https://clob.polymarket.com (Polymarket orderbook and price history). */
   | "polymarket-clob"
-  /** https://cdn.cboe.com (Cboe 15-minute delayed US options chains). */
+  /** https://cdn.cboe.com (Cboe delayed quotes). */
   | "cboe"
+  /** https://api.nasdaq.com (Nasdaq public delayed US equity & ETF options chains). */
+  | "nasdaq-api"
   /** https://news.google.com (Google News RSS feed). */
   | "google-news"
   /** https://home.treasury.gov (US Treasury daily yield curve rates). */
@@ -72,6 +74,8 @@ export interface Platform {
   externalStatus(): Promise<ExternalStatus>;
   /** The signed-in person's email, used as the SEC contact in the User-Agent (SEC fair-access policy). */
   setContactEmail(email: string): Promise<void>;
+  /** Opens an external http(s) URL in the user's system browser. */
+  openExternal?(url: string): Promise<void>;
 }
 
 /** Browser implementation, for local development (`npm run dev`). Outside sources go through the Vite proxy at /ext/<source>. */
@@ -109,6 +113,9 @@ export const webPlatform: Platform = {
   async setContactEmail() {
     // The dev proxy uses DEV_USER_EMAIL from .dev.vars.
   },
+  async openExternal(url: string) {
+    if (typeof window !== "undefined") window.open(url, "_blank", "noopener,noreferrer");
+  },
 };
 
 let current: Platform | null = null;
@@ -123,6 +130,17 @@ export function registerNativePlatform(factory: () => Platform | null): void {
 export function getPlatform(): Platform {
   if (!current) current = nativeFactory?.() ?? webPlatform;
   return current;
+}
+
+/** Opens an external http(s) link via the native shell in the desktop app, or a new tab in browser dev. */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!/^https?:\/\//i.test(url)) return;
+  const p = getPlatform();
+  if (p.openExternal) {
+    await p.openExternal(url);
+  } else if (typeof window !== "undefined") {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 /** Test hook. Pass null to go back to the default. */

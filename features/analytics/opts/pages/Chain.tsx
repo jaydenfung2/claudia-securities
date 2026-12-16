@@ -11,7 +11,7 @@ import {
   useWindowStatus,
   type Column,
 } from "@shared/ui";
-import { expiryMetrics, fetchCboeChain, type OptionContract, type OptionsChain } from "../cboe";
+import { expiryMetrics, fetchOptionsChain, type OptionContract, type OptionsChain } from "../cboe";
 
 const fmtOpt = (n: number | null, dp = 2) => (n !== null && Number.isFinite(n) ? n.toFixed(dp) : "—");
 const fmtIv = (n: number | null) => (n !== null && Number.isFinite(n) && n > 0 ? `${(n * 100).toFixed(1)}%` : "—");
@@ -24,14 +24,19 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
   const setSubpage = useSetSubpage();
 
   const [chain, setChain] = useState<OptionsChain | null>(null);
+  const [monthRange, setMonthRange] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMonthRange("");
+  }, [sym]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void fetchCboeChain(sym).then(
+    void fetchOptionsChain(sym, monthRange || undefined).then(
       (data) => {
         if (!cancelled) {
           setChain(data);
@@ -40,7 +45,7 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
       },
       (e) => {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "Could not load Cboe options chain.");
+          setError(e instanceof Error ? e.message : "Could not load options chain.");
           setLoading(false);
         }
       },
@@ -48,7 +53,7 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
     return () => {
       cancelled = true;
     };
-  }, [sym]);
+  }, [sym, monthRange]);
 
   const expiry = useMemo(() => {
     if (!chain || chain.expiries.length === 0) return "";
@@ -69,9 +74,9 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
   }, [chain, expiry, side, nearOnly]);
 
   useWindowStatus({
-    source: "Cboe 15-min delayed options",
+    source: chain?.source ?? "Nasdaq delayed options + Black-Scholes IV/Greeks",
     rows: rows.length,
-    updatedAt: chain?.timestamp ?? null,
+    updatedAt: null,
     stale: false,
   });
 
@@ -153,6 +158,26 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
           <span className="rs-cell__value">{metrics?.maxPain ? `$${metrics.maxPain.toFixed(2)}` : "n/a"}</span>
         </div>
       </div>
+
+      {chain.monthFilters.length > 1 && (
+        <div className="rs-controls">
+          <div className="rs-group" role="group" aria-label="Expiry month">
+            <span className="rs-group__label">Month</span>
+            {chain.monthFilters.slice(0, 8).map((m, idx) => (
+              <Button
+                key={m.value}
+                className={(monthRange === m.value || (!monthRange && idx === 0)) ? "rs-on" : ""}
+                onClick={() => {
+                  setMonthRange(m.value);
+                  setOptions({ exp: null });
+                }}
+              >
+                {m.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="rs-controls">
         <div className="rs-group" role="group" aria-label="Expiry">

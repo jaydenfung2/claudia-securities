@@ -43,6 +43,10 @@ describe("nativePlatform", () => {
     invoke.mockResolvedValueOnce(null);
     await nativePlatform.setContactEmail("a@b.com");
     expect(invoke).toHaveBeenLastCalledWith("set_contact_email", { email: "a@b.com" });
+
+    invoke.mockResolvedValueOnce(null);
+    await nativePlatform.openExternal?.("https://example.com/news");
+    expect(invoke).toHaveBeenLastCalledWith("open_url", { url: "https://example.com/news" });
   });
 
   it('turns the native "network" error into PlatformNetworkError', async () => {

@@ -68,9 +68,9 @@ export default function Skew({ ticker, options }: FeaturePageProps) {
   }, [chain]);
 
   useWindowStatus({
-    source: "Cboe implied volatility smile & term structure",
+    source: chain?.source ?? "Nasdaq options IV smile & term structure",
     rows: smile.calls.length + smile.puts.length,
-    updatedAt: chain?.timestamp ?? null,
+    updatedAt: null,
     stale: false,
   });
 

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { api, errorText, useApi, type Filing, type FilingsResponse } from "@shared/api";
+import { openExternalUrl } from "@shared/platform";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatDay } from "@shared/format";
 import { useListing } from "@shared/market";
@@ -65,7 +66,14 @@ export default function Insider({ ticker }: FeaturePageProps) {
       key: "desc",
       header: "Document",
       render: (f) => (
-        <a className="rs-link" href={f.url} target="_blank" rel="noreferrer">
+        <a
+          className="rs-link"
+          href={f.url}
+          onClick={(e) => {
+            e.preventDefault();
+            void openExternalUrl(f.url);
+          }}
+        >
           {f.description || f.accession}
         </a>
       ),

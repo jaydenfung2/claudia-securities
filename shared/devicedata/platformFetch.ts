@@ -9,6 +9,7 @@ const SOURCES: Readonly<Record<string, ExternalSource>> = {
   "gamma-api.polymarket.com": "polymarket-gamma",
   "clob.polymarket.com": "polymarket-clob",
   "cdn.cboe.com": "cboe",
+  "api.nasdaq.com": "nasdaq-api",
   "news.google.com": "google-news",
   "home.treasury.gov": "treasury",
   "api.fiscaldata.treasury.gov": "fiscaldata",

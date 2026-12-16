@@ -260,6 +260,7 @@ pub fn run() {
             native::set_contact_email,
             native::sign_in,
             native::sign_out,
+            native::open_url,
             get_settings,
             save_settings,
             set_twelve_data_key,

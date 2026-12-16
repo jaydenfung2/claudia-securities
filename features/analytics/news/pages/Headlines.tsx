@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, useApi } from "@shared/api";
+import { openExternalUrl } from "@shared/platform";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatDay } from "@shared/format";
 import {
@@ -98,7 +99,14 @@ export default function Headlines({ ticker, options }: FeaturePageProps) {
       key: "title",
       header: "Headline",
       render: (h) => (
-        <a className="rs-link" href={h.url} target="_blank" rel="noreferrer">
+        <a
+          className="rs-link"
+          href={h.url}
+          onClick={(e) => {
+            e.preventDefault();
+            void openExternalUrl(h.url);
+          }}
+        >
           {h.title}
         </a>
       ),
@@ -149,7 +157,14 @@ export default function Headlines({ ticker, options }: FeaturePageProps) {
               <span className={sentimentClass(p.sentiment)}>{p.sentiment.toUpperCase()}</span>
               {p.ticker && <strong>{p.ticker}</strong>}
               {p.url ? (
-                <a className="rs-link" href={p.url} target="_blank" rel="noreferrer">
+                <a
+                  className="rs-link"
+                  href={p.url}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternalUrl(p.url as string);
+                  }}
+                >
                   {p.title}
                 </a>
               ) : (

@@ -72,6 +72,9 @@ export const nativePlatform: Platform = {
   async setContactEmail(email: string) {
     await call<void>("set_contact_email", { email });
   },
+  async openExternal(url: string) {
+    await call<void>("open_url", { url });
+  },
 };
 
 /** Opens the sign-in window. When it finishes, the page reloads (see listenForSignIn). */

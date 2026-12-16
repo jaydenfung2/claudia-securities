@@ -9,6 +9,7 @@ fn main() {
             "set_contact_email",
             "sign_in",
             "sign_out",
+            "open_url",
             "get_settings",
             "save_settings",
             "set_twelve_data_key",

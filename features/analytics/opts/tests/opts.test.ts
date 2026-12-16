@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateStrategy, expiryMetrics, parseCboeChain, parseOccSymbol } from "../cboe";
+import { evaluateStrategy, expiryMetrics, parseCboeChain, parseNasdaqChain, parseOccSymbol, solveImpliedVol } from "../cboe";
 
 describe("OPTS Cboe parser & strategy math", () => {
   it("parses OCC symbols and computes expiry metrics", () => {
@@ -36,5 +36,57 @@ describe("OPTS Cboe parser & strategy math", () => {
     expect(out.netDebit).toBeCloseTo(300);
     expect(out.minPnl).toBeCloseTo(-300);
     expect(out.maxPnl).toBeCloseTo(700);
+  });
+
+  it("parses Nasdaq option-chain JSON and solves Black-Scholes IV & Greeks", () => {
+    const chain = parseNasdaqChain(
+      "NVDA",
+      {
+        data: {
+          lastTrade: "LAST TRADE: $120.00 (AS OF DEC 15, 2026)",
+          filterlist: {
+            fromdate: {
+              filter: [
+                { label: "January 2027", value: "2027-01-15|2027-01-15" },
+                { label: "All", value: "all" },
+              ],
+            },
+          },
+          table: {
+            rows: [
+              { expirygroup: "January 15, 2027" },
+              {
+                strike: "120.00",
+                c_Bid: "6.40",
+                c_Ask: "6.80",
+                c_Last: "6.60",
+                c_Volume: "1200",
+                c_Openinterest: "5400",
+                p_Bid: "5.90",
+                p_Ask: "6.30",
+                p_Last: "6.10",
+                p_Volume: "900",
+                p_Openinterest: "4100",
+              },
+            ],
+          },
+        },
+      },
+      Date.parse("2026-12-16T00:00:00Z"),
+    );
+    expect(chain.spot).toBeCloseTo(120);
+    expect(chain.expiries).toEqual(["2027-01-15"]);
+    expect(chain.monthFilters).toHaveLength(1);
+    expect(chain.contracts).toHaveLength(2);
+    const call = chain.contracts.find((c) => c.kind === "call")!;
+    expect(call.iv).not.toBeNull();
+    expect(call.iv!).toBeGreaterThan(0.2);
+    expect(call.iv!).toBeLessThan(1.0);
+    expect(call.delta).toBeGreaterThan(0.45);
+    expect(call.delta).toBeLessThan(0.65);
+
+    const iv = solveImpliedVol("call", 6.6, 120, 120, 30 / 365, 0.045);
+    expect(iv).not.toBeNull();
+    expect(iv!).toBeGreaterThan(0.35);
   });
 });
