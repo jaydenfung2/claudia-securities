@@ -159,7 +159,7 @@ describe("DCF API (/api/dcf/models)", () => {
     expect(delAgain.status).toBe(404);
 
     const auditRows = raw
-      .prepare("SELECT action FROM audit_log WHERE feature = 'dcf' AND table_name = 'dcf_models'")
+      .prepare("SELECT action FROM audit_log WHERE feature = 'dcf' AND table_name = 'dcf_models' ORDER BY rowid")
       .all() as { action: string }[];
     expect(auditRows.map((r) => r.action)).toEqual(["create", "create", "update", "delete"]);
   });

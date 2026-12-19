@@ -1,5 +1,6 @@
-// Gathers migrations into root migrations/: core first, then features by name.
+// Gathers migrations into root migrations/: core first, then features by locked sequence.
 // Files are prefixed so wrangler (which sorts by filename) applies them in order.
+// /migrations/ is git-ignored, so LOCKED_KEYS guarantees identical numbering on fresh CI checkouts.
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,17 +8,48 @@ import { fileURLToPath } from "node:url";
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const out = join(root, "migrations");
 
+const LOCKED_KEYS = [
+  "core_core_users_audit.sql",
+  "core_core_reference_and_book.sql",
+  "core_market.sql",
+  "core_desktop_releases.sql",
+  "core_security_directory.sql",
+  "core_security_directory_cik.sql",
+  "core_user_layouts.sql",
+  "core_retire_server_market_data.sql",
+  "comp_comp_groups.sql",
+  "hedge_hedge_scenarios.sql",
+  "macro_macro_notes.sql",
+  "news_news_pins.sql",
+  "opts_opts_strategies.sql",
+  "poly_poly_links.sql",
+  "attr_attr_benchmarks.sql",
+  "btst_btst_strategies.sql",
+  "cal_cal_events.sql",
+  "dcf_dcf_models.sql",
+  "eqs_eqs_screens.sql",
+  "ern_ern_notes.sql",
+  "mon_mon_lists.sql",
+  "own_own_watches.sql",
+  "rebal_rebal_models.sql",
+  "risk_risk_limits.sql",
+  "thesis_thesis_memos.sql",
+  "alert_alert_rules.sql",
+];
+
 const sqlFiles = (dir) =>
   existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".sql")).sort() : [];
 
 const existingSeq = new Map();
-let maxExisting = 0;
+let maxExisting = LOCKED_KEYS.length;
+LOCKED_KEYS.forEach((key, idx) => existingSeq.set(key, idx + 1));
+
 if (existsSync(out)) {
   for (const file of sqlFiles(out)) {
     const m = /^(\d{4})_(.+)$/.exec(file);
     if (!m) continue;
     const seq = Number(m[1]);
-    if (Number.isInteger(seq) && seq > 0) {
+    if (Number.isInteger(seq) && seq > 0 && !existingSeq.has(m[2])) {
       existingSeq.set(m[2], seq);
       if (seq > maxExisting) maxExisting = seq;
     }
