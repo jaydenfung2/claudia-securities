@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useApi, type Filing, type FilingsResponse, type Listing } from "@shared/api";
+import { openExternalUrl } from "@shared/platform";
 import { formatDay } from "@shared/format";
 import { Button, DataTable, EmptyState, ErrorState, LoadingRows, useWindowStatus, type Column } from "@shared/ui";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
@@ -24,7 +25,15 @@ const columns: Column<Filing>[] = [
     key: "link",
     header: "Link",
     render: (f) => (
-      <a href={f.url} target="_blank" rel="noopener noreferrer">
+      <a
+        href={f.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => {
+          e.preventDefault();
+          void openExternalUrl(f.url);
+        }}
+      >
         Open
       </a>
     ),

@@ -36,7 +36,7 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void fetchOptionsChain(sym, monthRange || undefined).then(
+    void fetchOptionsChain(sym).then(
       (data) => {
         if (!cancelled) {
           setChain(data);
@@ -74,7 +74,7 @@ export default function Chain({ ticker, options }: FeaturePageProps) {
   }, [chain, expiry, side, nearOnly]);
 
   useWindowStatus({
-    source: chain?.source ?? "Nasdaq delayed options + Black-Scholes IV/Greeks",
+    source: chain?.source ?? "Cboe delayed options",
     rows: rows.length,
     updatedAt: null,
     stale: false,

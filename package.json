@@ -27,7 +27,12 @@
     "app:upload": "node scripts/desktop/upload.mjs",
     "app:release": "node scripts/desktop/release.mjs",
     "app:publish": "node scripts/desktop/publish.mjs",
-    "app:version": "node scripts/desktop/version.mjs"
+    "app:version": "node scripts/desktop/version.mjs",
+    "verify:parity": "node scripts/verify-parity.mjs",
+    "verify:static": "node scripts/verify-static.mjs",
+    "verify:live": "node scripts/verify-live-sources.mjs",
+    "verify:e2e": "node scripts/verify-e2e.mjs",
+    "verify:prepush": "node scripts/verify-prepush.mjs"
   },
   "dependencies": {
     "dockview": "^8.11.1",
@@ -53,6 +58,7 @@
     "fake-indexeddb": "^6.2.9",
     "globals": "^17.15.0",
     "jsdom": "^31.0.1",
+    "playwright": "^1.66.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
     "vite": "^8.4.2",

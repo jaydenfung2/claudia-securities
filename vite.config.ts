@@ -46,7 +46,8 @@ const EXTERNAL_BASES = {
   nasdaqtrader: "https://www.nasdaqtrader.com",
   "polymarket-gamma": "https://gamma-api.polymarket.com",
   "polymarket-clob": "https://clob.polymarket.com",
-  cboe: "https://cdn.cboe.com",
+  "polymarket-data": "https://data-api.polymarket.com",
+  cboe: "https://cdn-api.cboe.com",
   "nasdaq-api": "https://api.nasdaq.com",
   "google-news": "https://news.google.com",
   treasury: "https://home.treasury.gov",
@@ -82,12 +83,24 @@ function externalProxy(): Record<string, ProxyOptions> {
           proxyReq.removeHeader("cookie");
           if (source === "sec-data" || source === "sec-www") {
             proxyReq.setHeader("User-Agent", `Claudia Securities ${contact || "set-SEC_CONTACT_EMAIL-in-.dev.vars"}`);
+            for (const h of ["referer", "origin", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"]) {
+              proxyReq.removeHeader(h);
+            }
+          } else if (source === "cboe") {
+            proxyReq.setHeader("Referer", "https://www.cboe.com/");
+            proxyReq.setHeader("Accept", "application/json");
+            proxyReq.removeHeader("origin");
           } else if (source === "nasdaq-api") {
             proxyReq.setHeader(
               "User-Agent",
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             );
-            proxyReq.setHeader("Accept", "application/json");
+            proxyReq.setHeader("Accept", "application/json, text/plain, */*");
+            proxyReq.setHeader("Accept-Language", "en-US,en;q=0.9");
+            proxyReq.setHeader("Accept-Encoding", "gzip, deflate, br");
+            proxyReq.setHeader("Sec-Fetch-Mode", "cors");
+            proxyReq.removeHeader("origin");
+            proxyReq.removeHeader("referer");
           }
         });
         proxy.on("error", (err) => {
@@ -119,8 +132,13 @@ function desktopUiDev(): Plugin {
   };
 }
 
+const runtimeVars = { ...devVars(), ...process.env };
+
 export default defineConfig({
-  define: { __BUILD_ID__: JSON.stringify(makeBuildId()) },
+  define: {
+    __BUILD_ID__: JSON.stringify(makeBuildId()),
+    __DEV_HAS_FRED__: JSON.stringify(Boolean(runtimeVars["FRED_API_KEY"])),
+  },
   root: "shell",
   publicDir: false,
   plugins: [react(), desktopUiDev(), ...(underVitest ? [] : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })])],

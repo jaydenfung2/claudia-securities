@@ -34,15 +34,15 @@ export interface OptionsChain {
   contracts: OptionContract[];
 }
 
-const OCC_RE = /^[A-Z0-9._-]+?(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/;
+const OCC_RE = /^([A-Z0-9._-]+?)(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/;
 
 /** Parses an OCC option symbol like NVDA261218C00150000 into expiry, kind and strike. */
 export function parseOccSymbol(sym: string): { expiry: string; kind: "call" | "put"; strike: number } | null {
   const m = OCC_RE.exec(sym.trim().toUpperCase());
   if (!m) return null;
-  const expiry = `20${m[1]}-${m[2]}-${m[3]}`;
-  const kind = m[4] === "C" ? "call" : "put";
-  const strike = Number(m[5]) / 1000;
+  const expiry = `20${m[2]}-${m[3]}-${m[4]}`;
+  const kind = m[5] === "C" ? "call" : "put";
+  const strike = Number(m[6]) / 1000;
   return Number.isFinite(strike) && strike > 0 ? { expiry, kind, strike } : null;
 }
 
@@ -236,42 +236,58 @@ export function parseNasdaqChain(symbol: string, raw: unknown, nowMs = Date.now(
   };
 }
 
-/** Parses Cboe delayed options JSON response (kept for compatibility). */
-export function parseCboeChain(symbol: string, raw: unknown): OptionsChain {
+/** Parses Cboe delayed options JSON response (full multi-expiry chain with exchange IV and Greeks). */
+export function parseCboeChain(symbol: string, raw: unknown, nowMs?: number): OptionsChain {
   const root = (raw as { data?: Record<string, unknown>; timestamp?: string } | null) ?? {};
   const data = root.data ?? {};
   const spot = num0(data["current_price"] ?? data["close"] ?? data["last"]);
   const rawOptions = Array.isArray(data["options"]) ? (data["options"] as Record<string, unknown>[]) : [];
 
-  const contracts: OptionContract[] = [];
-  const expirySet = new Set<string>();
+  const cleanRoot = symbol.trim().toUpperCase().replace(/^_/, "");
+  const allContracts: { root: string; contract: OptionContract }[] = [];
   for (const row of rawOptions) {
-    const occ = String(row["option"] ?? "");
+    const occ = String(row["option"] ?? "").trim().toUpperCase();
+    const m = OCC_RE.exec(occ);
     const parsed = parseOccSymbol(occ);
-    if (!parsed) continue;
+    if (!parsed || !m) continue;
     const bid = num0(row["bid"]);
     const ask = num0(row["ask"]);
     const last = num0(row["last_trade_price"]);
     const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : last || ask || bid;
-    expirySet.add(parsed.expiry);
-    contracts.push({
-      contract: occ,
-      expiry: parsed.expiry,
-      kind: parsed.kind,
-      strike: parsed.strike,
-      bid,
-      ask,
-      mid,
-      last,
-      volume: num0(row["volume"]),
-      openInterest: num0(row["open_interest"]),
-      iv: numOrNull(row["iv"]),
-      delta: numOrNull(row["delta"]),
-      gamma: numOrNull(row["gamma"]),
-      theta: numOrNull(row["theta"]),
-      vega: numOrNull(row["vega"]),
+    allContracts.push({
+      root: m[1]!,
+      contract: {
+        contract: occ,
+        expiry: parsed.expiry,
+        kind: parsed.kind,
+        strike: parsed.strike,
+        bid,
+        ask,
+        mid,
+        last,
+        volume: num0(row["volume"]),
+        openInterest: num0(row["open_interest"]),
+        iv: numOrNull(row["iv"]),
+        delta: numOrNull(row["delta"]),
+        gamma: numOrNull(row["gamma"]),
+        theta: numOrNull(row["theta"]),
+        vega: numOrNull(row["vega"]),
+      },
     });
   }
+
+  // Prefer standard root contracts (excluding adjusted roots like B1VDA / NVDA1) when available.
+  const stdContracts = allContracts.filter((x) => x.root === cleanRoot || (cleanRoot === "SPX" && (x.root === "SPX" || x.root === "SPXW")));
+  let contracts = (stdContracts.length > 0 ? stdContracts : allContracts).map((x) => x.contract);
+
+  // Exclude already-expired contracts when future expiries exist (only when nowMs is provided or live fetch).
+  if (nowMs !== undefined) {
+    const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+    const future = contracts.filter((c) => c.expiry >= todayIso);
+    if (future.length > 0) contracts = future;
+  }
+
+  const expirySet = new Set(contracts.map((c) => c.expiry));
   const expiries = [...expirySet].sort();
   contracts.sort((a, b) => a.expiry.localeCompare(b.expiry) || a.strike - b.strike || a.kind.localeCompare(b.kind));
   return {
@@ -285,25 +301,24 @@ export function parseCboeChain(symbol: string, raw: unknown): OptionsChain {
   };
 }
 
-/** Fetches delayed US equity/ETF options chain from Nasdaq public JSON API. */
-export async function fetchOptionsChain(symbol: string, monthRange?: string): Promise<OptionsChain> {
-  const clean = symbol.trim().toUpperCase().replace(/[^A-Z0-9.-]/g, "");
+/** Fetches delayed US equity, ETF, or index options chain from Cboe public JSON API. */
+export async function fetchOptionsChain(symbol: string): Promise<OptionsChain> {
+  const clean = symbol.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, "");
   if (!clean) throw new Error("Ticker symbol is required.");
   const platform = getPlatform();
-  const rangeParam = monthRange ? `&fromdate=${encodeURIComponent(monthRange.split("|")[0] ?? "")}&todate=${encodeURIComponent(monthRange.split("|")[1] ?? "")}` : "";
-  for (const assetclass of ["stocks", "etf"] as const) {
-    const path = `/api/quote/${encodeURIComponent(clean)}/option-chain?assetclass=${assetclass}&limit=500&money=all${rangeParam}`;
-    const res = await platform.external("nasdaq-api", path);
+  const candidates = clean.startsWith("_") ? [clean] : [clean, `_${clean}`];
+  for (const cand of candidates) {
+    const res = await platform.external("cboe", `/api/global/delayed_quotes/options/${encodeURIComponent(cand)}.json`);
     if (res.status >= 200 && res.status < 300) {
       try {
-        const chain = parseNasdaqChain(clean, JSON.parse(res.body));
+        const chain = parseCboeChain(clean, JSON.parse(res.body), Date.now());
         if (chain.contracts.length > 0) return chain;
       } catch {
-        // try next assetclass
+        // try next candidate
       }
     }
   }
-  throw new Error(`No US options chain available from Nasdaq for ${clean}.`);
+  throw new Error(`No US options chain available from Cboe for ${clean}.`);
 }
 
 export const fetchCboeChain = fetchOptionsChain;

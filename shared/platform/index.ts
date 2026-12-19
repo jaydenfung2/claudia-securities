@@ -19,9 +19,11 @@ export type ExternalSource =
   | "nasdaqtrader"
   /** https://gamma-api.polymarket.com (Polymarket events and markets metadata). */
   | "polymarket-gamma"
-  /** https://clob.polymarket.com (Polymarket orderbook and price history). */
+  /** https://clob.polymarket.com (Polymarket orderbook). */
   | "polymarket-clob"
-  /** https://cdn.cboe.com (Cboe delayed quotes). */
+  /** https://data-api.polymarket.com (Polymarket v2 price history). */
+  | "polymarket-data"
+  /** https://cdn-api.cboe.com (Cboe delayed quotes & options chains). */
   | "cboe"
   /** https://api.nasdaq.com (Nasdaq public delayed US equity & ETF options chains). */
   | "nasdaq-api"
@@ -78,6 +80,8 @@ export interface Platform {
   openExternal?(url: string): Promise<void>;
 }
 
+declare const __DEV_HAS_FRED__: boolean | undefined;
+
 /** Browser implementation, for local development (`npm run dev`). Outside sources go through the Vite proxy at /ext/<source>. */
 export const webPlatform: Platform = {
   kind: "web",
@@ -108,7 +112,7 @@ export const webPlatform: Platform = {
     return { status: res.status, body: await res.text(), contentType: res.headers.get("Content-Type") };
   },
   async externalStatus() {
-    return { twelvedata: true, fred: true };
+    return { twelvedata: true, fred: typeof __DEV_HAS_FRED__ !== "undefined" ? __DEV_HAS_FRED__ : false };
   },
   async setContactEmail() {
     // The dev proxy uses DEV_USER_EMAIL from .dev.vars.

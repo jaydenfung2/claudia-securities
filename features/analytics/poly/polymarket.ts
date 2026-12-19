@@ -197,14 +197,15 @@ export function fmtProb(p: number | null): string {
   return `${(p * 100).toFixed(1)}%`;
 }
 
-/** Converts CLOB history [{ t: unixSec, p: 0..1 }] into daily-keyed percentage points for PriceChart. */
+/** Converts Polymarket v2 { data: [{ timestamp, price }] } or legacy { history: [{ t, p }] } into daily percentage points. */
 export function parseHistory(raw: unknown): ProbPoint[] {
-  const hist = (raw as { history?: unknown } | null)?.history;
-  if (!Array.isArray(hist)) return [];
+  const obj = raw as { data?: unknown; history?: unknown } | null;
+  const rows = Array.isArray(obj?.data) ? obj.data : Array.isArray(obj?.history) ? obj.history : [];
   const byDay = new Map<string, number>();
-  for (const pt of hist) {
-    const t = Number((pt as { t?: unknown }).t);
-    const p = Number((pt as { p?: unknown }).p);
+  for (const pt of rows) {
+    const rec = pt as { timestamp?: unknown; price?: unknown; t?: unknown; p?: unknown };
+    const t = Number(rec.timestamp ?? rec.t);
+    const p = Number(rec.price ?? rec.p);
     if (!Number.isFinite(t) || !Number.isFinite(p)) continue;
     const day = new Date(t * 1000).toISOString().slice(0, 10);
     byDay.set(day, Number((p * 100).toFixed(2)));
@@ -214,7 +215,7 @@ export function parseHistory(raw: unknown): ProbPoint[] {
     .map(([date, value]) => ({ date, value }));
 }
 
-async function getJson(source: "polymarket-gamma" | "polymarket-clob", path: string): Promise<unknown> {
+async function getJson(source: "polymarket-gamma" | "polymarket-clob" | "polymarket-data", path: string): Promise<unknown> {
   const res = await getPlatform().external(source, path);
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`Polymarket answered HTTP ${res.status}`);
@@ -272,9 +273,9 @@ export async function fetchEventBySlug(slug: string): Promise<PolyEvent | null> 
   return null;
 }
 
-/** Fetches CLOB probability history for one outcome token id. */
+/** Fetches Polymarket Data API v2 probability history for one outcome token id. */
 export async function fetchTokenHistory(tokenId: string, range: "1w" | "1m" | "max" = "1m"): Promise<ProbPoint[]> {
-  const qs = new URLSearchParams({ market: tokenId, interval: range, fidelity: range === "1w" ? "60" : "720" });
-  const data = await getJson("polymarket-clob", `/prices-history?${qs.toString()}`);
+  const qs = new URLSearchParams({ tokenId, interval: range });
+  const data = await getJson("polymarket-data", `/v2/prices-history?${qs.toString()}`);
   return parseHistory(data);
 }

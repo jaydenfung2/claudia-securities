@@ -198,7 +198,8 @@ pub fn external_base(source: &str) -> Option<&'static str> {
         "nasdaqtrader" => Some("https://www.nasdaqtrader.com"),
         "polymarket-gamma" => Some("https://gamma-api.polymarket.com"),
         "polymarket-clob" => Some("https://clob.polymarket.com"),
-        "cboe" => Some("https://cdn.cboe.com"),
+        "polymarket-data" => Some("https://data-api.polymarket.com"),
+        "cboe" => Some("https://cdn-api.cboe.com"),
         "nasdaq-api" => Some("https://api.nasdaq.com"),
         "google-news" => Some("https://news.google.com"),
         "treasury" => Some("https://home.treasury.gov"),
@@ -371,6 +372,29 @@ pub async fn server_request(
     read_response(res).await
 }
 
+fn apply_external_headers(mut req: reqwest::RequestBuilder, source: &str, contact_email: Option<&str>) -> Result<reqwest::RequestBuilder, String> {
+    if is_sec(source) {
+        let email = contact_email.ok_or("SEC data needs a contact email. Sign in first, or set one in Settings.")?;
+        req = req.header(USER_AGENT, sec_user_agent(email));
+    } else if source == "cboe" {
+        // Cboe's CDN API requires a cboe.com Referer header to pass Cloudflare WAF cleanly.
+        req = req
+            .header("Referer", "https://www.cboe.com/")
+            .header(ACCEPT, "application/json");
+    } else if source == "nasdaq-api" {
+        // Akamai on api.nasdaq.com tarpits requests missing a browser-like Accept-Language / Sec-Fetch-Mode tuple.
+        req = req
+            .header(
+                USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )
+            .header(ACCEPT, "application/json, text/plain, */*")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Sec-Fetch-Mode", "cors");
+    }
+    Ok(req)
+}
+
 #[tauri::command]
 pub async fn external_get(native: State<'_, NativeState>, source: String, path: String) -> Result<RawResponse, String> {
     let key = match source.as_str() {
@@ -379,19 +403,12 @@ pub async fn external_get(native: State<'_, NativeState>, source: String, path: 
         _ => None,
     };
     let url = build_external_url(&source, &path, key.as_deref())?;
-    let mut req = native.external_client.get(url);
-    if is_sec(&source) {
-        let email = native.contact_email.lock().unwrap().clone();
-        let email = email.ok_or("SEC data needs a contact email. Sign in first, or set one in Settings.")?;
-        req = req.header(USER_AGENT, sec_user_agent(&email));
-    } else if source == "nasdaq-api" {
-        req = req
-            .header(
-                USER_AGENT,
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            )
-            .header(ACCEPT, "application/json");
-    }
+    let email = if is_sec(&source) {
+        native.contact_email.lock().unwrap().clone()
+    } else {
+        None
+    };
+    let req = apply_external_headers(native.external_client.get(url), &source, email.as_deref())?;
     let res = match req.send().await {
         Ok(r) => r,
         Err(_) => return Err("network".into()),
@@ -575,7 +592,8 @@ mod tests {
         assert_eq!(external_base("nasdaqtrader"), Some("https://www.nasdaqtrader.com"));
         assert_eq!(external_base("polymarket-gamma"), Some("https://gamma-api.polymarket.com"));
         assert_eq!(external_base("polymarket-clob"), Some("https://clob.polymarket.com"));
-        assert_eq!(external_base("cboe"), Some("https://cdn.cboe.com"));
+        assert_eq!(external_base("polymarket-data"), Some("https://data-api.polymarket.com"));
+        assert_eq!(external_base("cboe"), Some("https://cdn-api.cboe.com"));
         assert_eq!(external_base("nasdaq-api"), Some("https://api.nasdaq.com"));
         assert_eq!(external_base("google-news"), Some("https://news.google.com"));
         assert_eq!(external_base("treasury"), Some("https://home.treasury.gov"));
@@ -650,6 +668,25 @@ mod tests {
         assert!(!is_signed_in_url(&Url::parse("https://evil.test/desktop/signed-in").unwrap(), &server));
         assert_eq!(pick_token([("a", "b"), ("CF_Authorization", "abc.def")]), Some("abc.def".into()));
         assert_eq!(pick_token([("CF_Authorization", "bad value")]), None);
+    }
+
+    #[test]
+    #[ignore = "hits live cdn-api.cboe.com; run via verify:live or cargo test -- --ignored"]
+    fn live_cboe_options_chain_via_reqwest() {
+        let state = NativeState::load().expect("NativeState::load");
+        for sym in ["NVDA", "SPY"] {
+            let path = format!("/api/global/delayed_quotes/options/{sym}.json");
+            let url = build_external_url("cboe", &path, None).expect("url");
+            let req = apply_external_headers(state.external_client.get(url), "cboe", None).expect("headers");
+            let resp = tauri::async_runtime::block_on(async {
+                let res = req.send().await.expect("cboe request failed");
+                read_response(res).await.expect("read_response failed")
+            });
+            assert_eq!(resp.status, 200, "unexpected HTTP status for {sym}: {}", resp.status);
+            let parsed: serde_json::Value = serde_json::from_str(&resp.body).expect("invalid JSON from cboe");
+            let opts = parsed["data"]["options"].as_array().expect("missing data.options");
+            assert!(opts.len() > 100, "expected >100 options for {sym}, got {}", opts.len());
+        }
     }
 }
 

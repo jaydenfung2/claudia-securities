@@ -34,15 +34,15 @@ describe("POLY parsers & math", () => {
     expect(fmtUsdCompact(12_500_000)).toBe("$12.50M");
   });
 
-  it("normalises CLOB history to daily percentage points", () => {
-    const pts = parseHistory({
-      history: [
-        { t: Date.UTC(2026, 11, 10, 10) / 1000, p: 0.42 },
-        { t: Date.UTC(2026, 11, 10, 18) / 1000, p: 0.48 },
-        { t: Date.UTC(2026, 11, 11, 12) / 1000, p: 0.55 },
+  it("normalises Polymarket v2 and legacy CLOB history to daily percentage points", () => {
+    const v2 = parseHistory({
+      data: [
+        { timestamp: Date.UTC(2026, 11, 10, 10) / 1000, price: 0.42 },
+        { timestamp: Date.UTC(2026, 11, 10, 18) / 1000, price: 0.48 },
+        { timestamp: Date.UTC(2026, 11, 11, 12) / 1000, price: 0.55 },
       ],
     });
-    expect(pts).toEqual([
+    expect(v2).toEqual([
       { date: "2026-12-10", value: 48 },
       { date: "2026-12-11", value: 55 },
     ]);
