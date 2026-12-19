@@ -46,7 +46,8 @@ const ROLE_OPTIONS = [
 
 export default function Users() {
   const me = useCurrentUser();
-  const { data, updatedAt, error, reload } = useApi<{ users: UserRecord[]; accessSync?: AccessSyncConfigStatus }>("/api/users");
+  const { data, updatedAt, error, reload } = useApi<{ users: UserRecord[] }>("/api/users");
+  const accessStatus = useApi<AccessSyncConfigStatus>("/api/users/access-status");
   useWindowStatus({ source: "users", rows: data?.users.length ?? null, updatedAt });
 
   const [email, setEmail] = useState("");
@@ -56,8 +57,8 @@ export default function Users() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
-  const accessConfigured = data?.accessSync?.configured === true;
-  const accessMode = data?.accessSync?.mode;
+  const accessConfigured = accessStatus.data?.configured === true;
+  const accessMode = accessStatus.data?.mode ?? null;
 
   const add = async () => {
     if (busy) return;

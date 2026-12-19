@@ -155,10 +155,14 @@ describe("PATCH /api/users/:id", () => {
 });
 
 describe("Cloudflare Access allowlist sync", () => {
-  it("POST /api/users/access-sync is admin only and returns 400 when unconfigured", async () => {
+  it("GET /api/users/access-status and POST /api/users/access-sync are admin only", async () => {
     for (const as of ["view", "trade"] as const) {
+      expect((await call("GET", "/api/users/access-status", { as })).status).toBe(403);
       expect((await call("POST", "/api/users/access-sync", { as, body: {} })).status).toBe(403);
     }
+    const st = await call("GET", "/api/users/access-status");
+    expect(st.status).toBe(200);
+    expect(st.json).toEqual({ configured: false, mode: null });
     const r = await call("POST", "/api/users/access-sync", { body: {} });
     expect(r.status).toBe(400);
     expect(r.json.error.message).toContain("CF_ACCESS_API_TOKEN");

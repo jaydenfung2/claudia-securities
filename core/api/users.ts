@@ -202,6 +202,11 @@ const accessSyncSchema = z.strictObject({
   allow: z.boolean().optional(),
 });
 
+// GET /api/users/access-status -> live server-only check (not intercepted by local IndexedDB mirror).
+usersApp.get("/access-status", (c) => {
+  return c.json(getAccessSyncStatus(c.env));
+});
+
 // POST /api/users/access-sync -> admin-only manual add/remove or full reconcile with Cloudflare Access.
 usersApp.post("/access-sync", async (c) => {
   const raw = await c.req.text();
