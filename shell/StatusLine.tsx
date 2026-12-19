@@ -73,13 +73,25 @@ function UserMenu({ navigate }: { navigate: (url: string) => void }) {
 /** Bottom line: who is signed in, the active ticker, and UK time. */
 export function StatusLine({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
   const ticker = useWindowsStore(selectActiveTicker);
+  const clearActiveTicker = useWindowsStore((s) => s.clearActiveTicker);
   const now = useNow();
   const online = useConnectivityStore((s) => s.online);
   return (
     <footer className="statusline">
       <UserMenu navigate={navigate} />
-      <span>
+      <span className="statusline__ticker">
         <span className="muted">Ticker</span> {ticker ?? "-"}
+        {ticker && (
+          <button
+            type="button"
+            className="statusline__clear"
+            aria-label={`Clear active ticker ${ticker}`}
+            title="Unselect active ticker (or type SET TICKER NONE)"
+            onClick={() => clearActiveTicker()}
+          >
+            ×
+          </button>
+        )}
       </span>
       {!online && <OfflineNote />}
       <span className="statusline__spacer" />

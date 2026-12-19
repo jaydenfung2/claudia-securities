@@ -14,6 +14,15 @@ export interface Env {
   /** "dev" enables the local bypass. Set only in .dev.vars. */
   AUTH_MODE?: string;
   DEV_USER_EMAIL?: string;
+  /** Optional Cloudflare Zero Trust API token (set via `wrangler secret put`) for admin Access allowlist sync. */
+  CF_ACCESS_API_TOKEN?: string;
+  /** Cloudflare Account ID for Zero Trust Access API calls. */
+  CF_ACCOUNT_ID?: string;
+  /** Recommended: reusable Cloudflare Access Group ID whose include list holds allowed emails. */
+  CF_ACCESS_GROUP_ID?: string;
+  /** Alternative to Access Group: direct Access App ID + Policy ID. */
+  CF_ACCESS_APP_ID?: string;
+  CF_ACCESS_POLICY_ID?: string;
 }
 
 export interface AuthUser {

@@ -14,7 +14,7 @@ export default defineFeature({
     SKEW: { title: "IV & Skew", page: () => import("./pages/Skew") },
     CALC: { title: "Strategy Calc", page: () => import("./pages/Calc") },
   },
-  options: { exp: "string", side: "string", range: "string" },
+  options: { exp: "string", side: "string", range: "string", view: "string" },
   examples: ["OPTS NVDA", "OPTS SPY side=put", "OPTS NVDA SKEW", "OPTS NVDA CALC"],
   api: "./api",
   reads: ["securities"],

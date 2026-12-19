@@ -73,3 +73,28 @@
   background: var(--color-accent-soft);
   outline: none;
 }
+
+.statusline__ticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.statusline__clear {
+  font: inherit;
+  line-height: 1;
+  color: var(--color-text-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.statusline__clear:hover,
+.statusline__clear:focus-visible {
+  color: var(--color-text);
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  outline: none;
+}

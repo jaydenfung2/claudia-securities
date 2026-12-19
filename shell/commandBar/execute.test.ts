@@ -34,6 +34,14 @@ describe("execute shell commands", () => {
     expect(useThemeStore.getState().name).toBe("light");
   });
 
+  it("SET TICKER NONE clears the active ticker", () => {
+    useWindowsStore.getState().setActiveTicker("NVDA");
+    expect(useWindowsStore.getState().tickers[0]).toBe("NVDA");
+    execute({ kind: "shell", command: "SET", args: ["TICKER", "NONE"] }, { registry });
+    expect(useWindowsStore.getState().tickers[0]).toBeNull();
+    expect(useFeedbackStore.getState().message).toBe("Active ticker cleared");
+  });
+
   it.each(["GO", "MENU"])("%s is not available yet", (command) => {
     execute({ kind: "shell", command, args: [] }, { registry });
     expect(useFeedbackStore.getState().message).toBe("Not available yet");

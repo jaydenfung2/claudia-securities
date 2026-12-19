@@ -65,6 +65,8 @@ interface WindowsState {
   navigate: (id: string, content: WindowContent) => void;
   /** Set the active ticker of the focused window's link group. */
   setActiveTicker: (ticker: string) => void;
+  /** Clear the active ticker of the focused window's link group. */
+  clearActiveTicker: () => void;
   /** Replace every window, e.g. when a saved layout is restored. */
   load: (windows: WindowState[], tickers: Record<LinkGroup, string | null>, focusedId: string | null) => void;
   reset: () => void;
@@ -180,6 +182,12 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
     const { windows, focusedId, tickers } = get();
     const g = windows.find((w) => w.id === focusedId)?.linkGroup ?? 0;
     set({ tickers: { ...tickers, [g]: ticker }, windows: applyTicker(windows, g, ticker, focusedId) });
+  },
+
+  clearActiveTicker: () => {
+    const { windows, focusedId, tickers } = get();
+    const g = windows.find((w) => w.id === focusedId)?.linkGroup ?? 0;
+    set({ tickers: { ...tickers, [g]: null } });
   },
 
   load: (windows, tickers, focusedId) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateStrategy, expiryMetrics, parseCboeChain, parseNasdaqChain, parseOccSymbol, solveImpliedVol } from "../cboe";
+import { evaluateStrategy, expiryMetrics, pairStraddleRows, parseCboeChain, parseNasdaqChain, parseOccSymbol, solveImpliedVol } from "../cboe";
 
 describe("OPTS Cboe parser & strategy math", () => {
   it("parses OCC symbols and computes expiry metrics", () => {
@@ -88,5 +88,24 @@ describe("OPTS Cboe parser & strategy math", () => {
     const iv = solveImpliedVol("call", 6.6, 120, 120, 30 / 365, 0.045);
     expect(iv).not.toBeNull();
     expect(iv!).toBeGreaterThan(0.35);
+  });
+
+  it("pairs calls and puts by strike into sorted straddle rows", () => {
+    const chain = parseCboeChain("NVDA", {
+      data: {
+        current_price: 150,
+        options: [
+          { option: "NVDA270115P00155000", bid: 8.1, ask: 8.4, iv: 0.45 },
+          { option: "NVDA270115C00150000", bid: 5.0, ask: 5.2, iv: 0.48 },
+          { option: "NVDA270115P00150000", bid: 4.8, ask: 5.0, iv: 0.5 },
+        ],
+      },
+    });
+    const rows = pairStraddleRows(chain.contracts);
+    expect(rows.map((r) => r.strike)).toEqual([150, 155]);
+    expect(rows[0]!.call?.kind).toBe("call");
+    expect(rows[0]!.put?.kind).toBe("put");
+    expect(rows[1]!.call).toBeNull();
+    expect(rows[1]!.put?.strike).toBe(155);
   });
 });

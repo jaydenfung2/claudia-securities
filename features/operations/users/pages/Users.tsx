@@ -26,6 +26,18 @@ interface UserRecord {
   version: number;
 }
 
+interface AccessSyncConfigStatus {
+  configured: boolean;
+  mode: "group" | "policy" | null;
+}
+
+interface AccessSyncResult {
+  configured: boolean;
+  synced: boolean;
+  action: string;
+  message: string;
+}
+
 const ROLE_OPTIONS = [
   { value: "view", label: "view" },
   { value: "trade", label: "trade" },
@@ -34,7 +46,7 @@ const ROLE_OPTIONS = [
 
 export default function Users() {
   const me = useCurrentUser();
-  const { data, updatedAt, error, reload } = useApi<{ users: UserRecord[] }>("/api/users");
+  const { data, updatedAt, error, reload } = useApi<{ users: UserRecord[]; accessSync?: AccessSyncConfigStatus }>("/api/users");
   useWindowStatus({ source: "users", rows: data?.users.length ?? null, updatedAt });
 
   const [email, setEmail] = useState("");
@@ -44,13 +56,24 @@ export default function Users() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
+  const accessConfigured = data?.accessSync?.configured === true;
+  const accessMode = data?.accessSync?.mode;
+
   const add = async () => {
     if (busy) return;
     setBusy(true);
     setMessage(null);
     try {
-      const r = await api.post<{ user: UserRecord }>("/api/users", { email, username, initials, role });
-      setMessage({ kind: "success", text: `Added ${r.user.username} as ${r.user.role}.` });
+      const r = await api.post<{ user: UserRecord; accessSync?: AccessSyncResult }>("/api/users", { email, username, initials, role });
+      const syncNote = r.accessSync?.configured
+        ? r.accessSync.synced
+          ? ` ${r.accessSync.message}`
+          : ` Warning: Cloudflare Access sync failed (${r.accessSync.message}).`
+        : "";
+      setMessage({
+        kind: r.accessSync?.configured && !r.accessSync.synced ? "error" : "success",
+        text: `Added ${r.user.username} as ${r.user.role}.${syncNote}`,
+      });
       setEmail("");
       setUsername("");
       setInitials("");
@@ -68,11 +91,36 @@ export default function Users() {
     setBusy(true);
     setMessage(null);
     try {
-      await api.patch<{ user: UserRecord }>(`/api/users/${encodeURIComponent(u.userId)}`, { version: u.version, ...patch });
-      setMessage({ kind: "success", text: `Updated ${u.username}.` });
+      const r = await api.patch<{ user: UserRecord; accessSync?: AccessSyncResult }>(`/api/users/${encodeURIComponent(u.userId)}`, {
+        version: u.version,
+        ...patch,
+      });
+      const syncNote = r.accessSync?.configured
+        ? r.accessSync.synced
+          ? ` ${r.accessSync.message}`
+          : ` Warning: Cloudflare Access sync failed (${r.accessSync.message}).`
+        : "";
+      setMessage({
+        kind: r.accessSync?.configured && !r.accessSync.synced ? "error" : "success",
+        text: `Updated ${u.username}.${syncNote}`,
+      });
       reload();
     } catch (err) {
       setMessage({ kind: "error", text: errorText(err, { versioned: true }) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const syncAccess = async (target?: { email: string; allow: boolean }) => {
+    if (busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const r = await api.post<{ accessSync: AccessSyncResult }>("/api/users/access-sync", target ?? {});
+      setMessage({ kind: "success", text: r.accessSync.message });
+    } catch (err) {
+      setMessage({ kind: "error", text: errorText(err) });
     } finally {
       setBusy(false);
     }
@@ -108,9 +156,16 @@ export default function Users() {
       key: "actions",
       header: "",
       render: (u) => (
-        <Button disabled={busy || u.userId === me?.userId} onClick={() => void change(u, { active: !u.active })}>
-          {u.active ? "Deactivate" : "Reactivate"}
-        </Button>
+        <div className="rs-actions">
+          {accessConfigured && u.active && (
+            <Button disabled={busy} onClick={() => void syncAccess({ email: u.email, allow: true })}>
+              Allow in Access
+            </Button>
+          )}
+          <Button disabled={busy || u.userId === me?.userId} onClick={() => void change(u, { active: !u.active })}>
+            {u.active ? "Deactivate" : "Reactivate"}
+          </Button>
+        </div>
       ),
     },
   ];
@@ -133,7 +188,25 @@ export default function Users() {
           Add person
         </Button>
       </form>
-      <p>Also add their email to the Cloudflare Access allow list, or they cannot sign in.</p>
+      <div className="rs-card">
+        {accessConfigured ? (
+          <div className="rs-head">
+            <span className="rs-note">
+              Cloudflare Access auto-sync is <strong>active</strong> ({accessMode === "group" ? "Access Group" : "App Policy"}). Adding,
+              deactivating, or reactivating users updates the allowlist automatically.
+            </span>
+            <Button disabled={busy} onClick={() => void syncAccess()}>
+              Sync all active users to Access
+            </Button>
+          </div>
+        ) : (
+          <p className="rs-note">
+            Also add their email to the Cloudflare Access allow list, or they cannot sign in. To automate this from the app (admin only), set
+            Worker secrets <code>CF_ACCESS_API_TOKEN</code>, <code>CF_ACCOUNT_ID</code>, and <code>CF_ACCESS_GROUP_ID</code> (or{" "}
+            <code>CF_ACCESS_APP_ID</code> + <code>CF_ACCESS_POLICY_ID</code>) via <code>wrangler secret put</code>.
+          </p>
+        )}
+      </div>
       <FormMessage kind={message?.kind ?? "info"}>{message?.text ?? ""}</FormMessage>
       {error && !data ? (
         <ErrorState message="Could not load users." details={error.message} onRetry={reload} />

@@ -23,8 +23,9 @@ describe("suggest", () => {
   it("suggests option names", () => expect(labels("hedge msft puts t")).toEqual(["tenor="]));
   it("completes HELP and SET words", () => {
     expect(labels("help op")).toEqual(["OPTS"]);
-    expect(labels("set ")).toEqual(["THEME"]);
+    expect(labels("set ")).toEqual(["THEME", "TICKER"]);
     expect(labels("set theme d")).toEqual(["DARK"]);
+    expect(labels("set ticker ")).toEqual(["NONE", "CLEAR"]);
   });
   it("works with an empty registry", () => {
     expect(suggest("he", buildRegistry([]).registry).map((s) => s.label)).toEqual(["HELP"]);

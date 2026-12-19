@@ -414,3 +414,46 @@ export function evaluateStrategy(legs: readonly OptionLeg[], spot: number, dte =
   const maxPnl = Math.max(...points.map((p) => p.expiryPnl));
   return { netDebit, minPnl, maxPnl, points };
 }
+
+export interface StraddleRow {
+  strike: number;
+  call: OptionContract | null;
+  put: OptionContract | null;
+}
+
+/** Pairs calls and puts into strike-aligned straddle rows (sorted ascending by strike). */
+export function pairStraddleRows(contracts: readonly OptionContract[]): StraddleRow[] {
+  const byStrike = new Map<number, StraddleRow>();
+  for (const c of contracts) {
+    let row = byStrike.get(c.strike);
+    if (!row) {
+      row = { strike: c.strike, call: null, put: null };
+      byStrike.set(c.strike, row);
+    }
+    if (c.kind === "call") row.call = c;
+    else row.put = c;
+  }
+  return [...byStrike.values()].sort((a, b) => a.strike - b.strike);
+}
+
+export interface CalcSeed {
+  ticker: string;
+  spot: number;
+  dte: number;
+  leg: OptionLeg;
+  label: string;
+}
+
+let pendingCalcSeed: CalcSeed | null = null;
+
+/** Stashes a clicked contract from the chain so Strategy Calc opens pre-filled with it. */
+export function setPendingCalcSeed(seed: CalcSeed): void {
+  pendingCalcSeed = seed;
+}
+
+export function takePendingCalcSeed(ticker: string): CalcSeed | null {
+  if (!pendingCalcSeed || pendingCalcSeed.ticker.toUpperCase() !== ticker.toUpperCase()) return null;
+  const seed = pendingCalcSeed;
+  pendingCalcSeed = null;
+  return seed;
+}

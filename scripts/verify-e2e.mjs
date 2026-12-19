@@ -156,6 +156,14 @@ try {
 
   await checkScreen("OPTS NVDA Chain", "OPTS NVDA", async () => {
     await page.locator("table[aria-label='Options chain for NVDA'] tbody tr").first().waitFor({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Straddle · Greeks" }).click();
+    await page.locator("table[aria-label='Options chain for NVDA'] tbody td.opts-board__side").first().click();
+    await page.getByRole("region", { name: "Selected option contract" }).waitFor({ timeout: 5_000 });
+    // Also verify status-bar ticker clear button unselects NVDA cleanly.
+    const clearTickerBtn = page.getByRole("button", { name: /Clear active ticker/i });
+    await clearTickerBtn.waitFor({ timeout: 5_000 });
+    await clearTickerBtn.click();
+    await page.getByRole("button", { name: /Clear active ticker/i }).waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await checkScreen("OPTS NVDA Skew", "OPTS NVDA SKEW", async () => {
@@ -211,6 +219,11 @@ try {
 
   await checkScreen("PORT Holdings", "PORT", async () => {
     await page.getByText("Holdings", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("USERS Admin + Access Sync Panel", "USERS", async () => {
+    await page.getByText("Add person", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("Cloudflare Access", { exact: false }).first().waitFor({ timeout: 5_000 });
   });
 
   if (pageErrors.length > 0) {

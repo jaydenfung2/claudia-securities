@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../../worker/index";
 import { createFakeD1, createKeys, makeEnv, seedUsers } from "../../worker/testing";
+import { syncAllUsersToAccess, updateAccessEmail } from "./cloudflareAccess";
 
 let keys: Awaited<ReturnType<typeof createKeys>>;
 let ctx: ReturnType<typeof createFakeD1>;
@@ -150,5 +151,59 @@ describe("PATCH /api/users/:id", () => {
     expect(r.status).toBe(400);
     const active = ctx.raw.prepare("SELECT count(*) AS n FROM users WHERE role='admin' AND active=1").get();
     expect(active).toEqual({ n: 1 });
+  });
+});
+
+describe("Cloudflare Access allowlist sync", () => {
+  it("POST /api/users/access-sync is admin only and returns 400 when unconfigured", async () => {
+    for (const as of ["view", "trade"] as const) {
+      expect((await call("POST", "/api/users/access-sync", { as, body: {} })).status).toBe(403);
+    }
+    const r = await call("POST", "/api/users/access-sync", { body: {} });
+    expect(r.status).toBe(400);
+    expect(r.json.error.message).toContain("CF_ACCESS_API_TOKEN");
+  });
+
+  it("adds and removes emails in an Access Group while preserving non-email rules", async () => {
+    const env = {
+      ...makeEnv(ctx.d1),
+      CF_ACCESS_API_TOKEN: "secret-tok",
+      CF_ACCOUNT_ID: "acc_123",
+      CF_ACCESS_GROUP_ID: "grp_456",
+    };
+    let storedInclude: unknown[] = [{ email_domain: { domain: "partner.com" } }, { email: { email: "admin@example.com" } }];
+    const mockFetch: typeof fetch = async (_url, init) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { include: unknown[] };
+        storedInclude = body.include;
+        return new Response(JSON.stringify({ success: true, result: { name: "Team", include: storedInclude } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, result: { name: "Team", include: storedInclude, exclude: [], require: [] } }), {
+        status: 200,
+      });
+    };
+
+    const added = await updateAccessEmail(env, "New.User@Example.com", true, mockFetch);
+    expect(added).toMatchObject({ configured: true, synced: true, action: "added" });
+    expect(storedInclude).toEqual([
+      { email_domain: { domain: "partner.com" } },
+      { email: { email: "admin@example.com" } },
+      { email: { email: "new.user@example.com" } },
+    ]);
+
+    const removed = await updateAccessEmail(env, "new.user@example.com", false, mockFetch);
+    expect(removed).toMatchObject({ configured: true, synced: true, action: "removed" });
+    expect(storedInclude).toEqual([
+      { email_domain: { domain: "partner.com" } },
+      { email: { email: "admin@example.com" } },
+    ]);
+
+    const reconciled = await syncAllUsersToAccess(env, ["admin@example.com", "trader@example.com"], ["gone@example.com"], mockFetch);
+    expect(reconciled).toMatchObject({ configured: true, synced: true, action: "reconciled" });
+    expect(storedInclude).toEqual([
+      { email_domain: { domain: "partner.com" } },
+      { email: { email: "admin@example.com" } },
+      { email: { email: "trader@example.com" } },
+    ]);
   });
 });

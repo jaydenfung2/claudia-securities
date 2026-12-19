@@ -5,6 +5,7 @@ import { versionedUpdate, writeWithAudit } from "../../worker/db/audit";
 import { ApiError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
 import { isUniqueViolation, newId, parseBody } from "./http";
+import { getAccessSyncStatus, syncAllUsersToAccess, updateAccessEmail } from "./cloudflareAccess";
 
 export interface UserRow {
   user_id: string;
@@ -81,12 +82,12 @@ const patchSchema = z
 export const usersApp = new Hono<AppEnv>();
 usersApp.use("*", requireRole("admin"));
 
-// GET /api/users -> { users }, active first then username.
+// GET /api/users -> { users, accessSync }, active first then username.
 usersApp.get("/", async (c) => {
   const { results } = await c.env.DB
     .prepare(`SELECT ${USER_COLUMNS} FROM users ORDER BY active DESC, username COLLATE NOCASE`)
     .all<UserRow>();
-  return c.json({ users: results.map(detail) });
+  return c.json({ users: results.map(detail), accessSync: getAccessSyncStatus(c.env) });
 });
 
 // POST /api/users
@@ -131,7 +132,8 @@ usersApp.post("/", async (c) => {
   clearUserCache(body.email);
   const created = await db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
   if (!created) throw new ApiError("internal", "Could not read the new user.");
-  return c.json({ user: detail(created) }, 201);
+  const accessSync = await updateAccessEmail(c.env, body.email, true);
+  return c.json({ user: detail(created), accessSync }, 201);
 });
 
 // PATCH /api/users/:id  (versioned: 409 when stale)
@@ -191,5 +193,46 @@ usersApp.patch("/:id", async (c) => {
   }
   clearUserCache(before.email);
   const row = await db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE user_id = ?`).bind(id).first<UserRow>();
-  return c.json({ user: row ? detail(row) : after });
+  const accessSync = body.active !== undefined ? await updateAccessEmail(c.env, before.email, body.active) : undefined;
+  return c.json({ user: row ? detail(row) : after, ...(accessSync ? { accessSync } : {}) });
+});
+
+const accessSyncSchema = z.strictObject({
+  email: emailField.optional(),
+  allow: z.boolean().optional(),
+});
+
+// POST /api/users/access-sync -> admin-only manual add/remove or full reconcile with Cloudflare Access.
+usersApp.post("/access-sync", async (c) => {
+  const raw = await c.req.text();
+  const parsed = raw.trim() ? await parseBody(new Request(c.req.url, { method: "POST", body: raw, headers: c.req.raw.headers }), accessSyncSchema) : {};
+  if (!getAccessSyncStatus(c.env).configured) {
+    throw new ApiError("bad_request", "Cloudflare Access sync is not configured on this server (set CF_ACCESS_API_TOKEN, CF_ACCOUNT_ID, and CF_ACCESS_GROUP_ID).");
+  }
+  const db = c.env.DB;
+  let result;
+  if (parsed.email) {
+    result = await updateAccessEmail(c.env, parsed.email, parsed.allow ?? true);
+  } else {
+    const { results } = await db.prepare("SELECT email, active FROM users").all<{ email: string; active: number }>();
+    const activeEmails = results.filter((r) => r.active === 1).map((r) => r.email);
+    const inactiveEmails = results.filter((r) => r.active === 0).map((r) => r.email);
+    result = await syncAllUsersToAccess(c.env, activeEmails, inactiveEmails);
+  }
+  if (!result.synced) {
+    throw new ApiError("bad_request", result.message);
+  }
+  await writeWithAudit(db, {
+    statements: [],
+    audit: {
+      userId: c.var.user.userId,
+      feature: "users",
+      action: "access_sync",
+      tableName: "users",
+      recordId: parsed.email ?? "all",
+      after: result,
+      requestId: c.var.requestId,
+    },
+  });
+  return c.json({ accessSync: result });
 });

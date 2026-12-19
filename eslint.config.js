@@ -3,7 +3,7 @@ import tseslint from "typescript-eslint";
 import globals from "globals";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "docs", ".wrangler", "desktop/src-tauri/target", "desktop/src-tauri/gen"] },
+  { ignores: ["dist", "node_modules", "docs", ".wrangler", "desktop/.bundle", "desktop/src-tauri/target", "desktop/src-tauri/gen"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

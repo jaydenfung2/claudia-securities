@@ -15,7 +15,7 @@ import {
   type Column,
 } from "@shared/ui";
 import type { OptionLeg, OptsStrategy } from "../types";
-import { evaluateStrategy } from "../cboe";
+import { evaluateStrategy, takePendingCalcSeed } from "../cboe";
 
 const PRESETS: Record<string, (spot: number) => OptionLeg[]> = {
   "Bull Call Spread": (s) => [
@@ -42,10 +42,11 @@ export default function Calc({ ticker }: FeaturePageProps) {
   const sym = (ticker ?? "SPY").toUpperCase();
   const setSubpage = useSetSubpage();
 
-  const [spotStr, setSpotStr] = useState("100");
-  const [dteStr, setDteStr] = useState("45");
-  const [legs, setLegs] = useState<OptionLeg[]>(() => PRESETS["Bull Call Spread"]!(100));
-  const [name, setName] = useState(`${sym} Bull Call Spread`);
+  const [initialSeed] = useState(() => takePendingCalcSeed(sym));
+  const [spotStr, setSpotStr] = useState(() => (initialSeed ? String(initialSeed.spot.toFixed(2)) : "100"));
+  const [dteStr, setDteStr] = useState(() => (initialSeed ? String(initialSeed.dte) : "45"));
+  const [legs, setLegs] = useState<OptionLeg[]>(() => (initialSeed ? [initialSeed.leg] : PRESETS["Bull Call Spread"]!(100)));
+  const [name, setName] = useState(() => (initialSeed ? initialSeed.label : `${sym} Bull Call Spread`));
   const [note, setNote] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 

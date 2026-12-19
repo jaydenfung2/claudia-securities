@@ -87,8 +87,17 @@ function runShell(command: string, args: string[], navigate: (url: string) => vo
       return;
     case "SET": {
       const [what, value] = args;
+      if (what === "TICKER") {
+        if (!value || value === "NONE" || value === "CLEAR" || value === "-") {
+          useWindowsStore.getState().clearActiveTicker();
+          feedback.notice("Active ticker cleared");
+          return;
+        }
+        feedback.error("SET TICKER takes NONE or CLEAR to unselect the active ticker.");
+        return;
+      }
       if (what !== "THEME") {
-        feedback.error("SET takes THEME <name>, e.g. SET THEME DARK.");
+        feedback.error("SET takes THEME <name> or TICKER NONE, e.g. SET THEME DARK.");
         return;
       }
       const name = THEME_NAMES.find((t) => t === value?.toLowerCase());

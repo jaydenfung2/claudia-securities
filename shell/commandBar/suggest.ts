@@ -81,9 +81,24 @@ export function suggest(input: string, registry: Registry): Suggestion[] {
   }
 
   if (first === "SET") {
-    if (done.length === 1 && startsWith("THEME", current)) return [make("THEME", "Switch light or dark")];
+    if (done.length === 1) {
+      return [
+        { word: "THEME", detail: "Switch light or dark" },
+        { word: "TICKER", detail: "Clear the active ticker (SET TICKER NONE)" },
+      ]
+        .filter((w) => startsWith(w.word, current))
+        .map((w) => make(w.word, w.detail));
+    }
     if (done.length === 2 && (done[1] ?? "").toUpperCase() === "THEME") {
       return THEME_NAMES.filter((t) => startsWith(t, current)).map((t) => make(t.toUpperCase(), `${t} theme`));
+    }
+    if (done.length === 2 && (done[1] ?? "").toUpperCase() === "TICKER") {
+      return [
+        { word: "NONE", detail: "Unselect the active ticker" },
+        { word: "CLEAR", detail: "Unselect the active ticker" },
+      ]
+        .filter((w) => startsWith(w.word, current))
+        .map((w) => make(w.word, w.detail));
     }
     return [];
   }
