@@ -1,6 +1,8 @@
 # Builds, signs and publishes the desktop app (Mac universal and Windows).
-#   push to experimental -> beta release   (version X.Y.Z-beta.<run number>, experimental server only)
-#   push to main         -> stable release (version X.Y.Z, both servers), only when X.Y.Z is new
+#   workflow_dispatch on experimental -> beta release (version X.Y.Z-beta.<run number>, experimental server only)
+#   push to main                      -> stable release (version X.Y.Z, both servers), only when X.Y.Z is new
+# Pushes to experimental do NOT auto-build desktop binaries to save GitHub Actions macOS/Windows minutes;
+# build locally (npm run app:build) or trigger this workflow manually via workflow_dispatch when ready.
 # Bump the version with npm run app:version -- X.Y.Z on experimental. Once X.Y.Z is stable, later pushes
 # skip with a notice until the version is bumped again. The workflow only runs when app code changes.
 #
@@ -17,7 +19,7 @@ name: Desktop release
 
 on:
   push:
-    branches: [main, experimental]
+    branches: [main]
     paths:
       - "shell/**"
       - "features/**"
