@@ -47,8 +47,9 @@ beforeEach(() => useWindowsStore.getState().reset());
 
 describe("presets", () => {
   it("are found by name in any case", () => {
-    expect(PRESETS.map((p) => p.name)).toEqual(["BOOK", "REF"]);
+    expect(PRESETS.map((p) => p.name)).toEqual(["BOOK", "REF", "RESEARCH", "PMDESK", "RISKHEDGE", "OPTIONS", "MACROPOLY", "CALENDAR"]);
     expect(findPreset("book")?.name).toBe("BOOK");
+    expect(findPreset("calendar")?.name).toBe("CALENDAR");
     expect(findPreset("nope")).toBeUndefined();
   });
 

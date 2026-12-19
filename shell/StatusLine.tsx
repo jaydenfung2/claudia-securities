@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useConnectivityStore } from "@shared/api";
+import { api, useConnectivityStore } from "@shared/api";
 import { formatTime, formatTimestamp } from "@shared/format";
 import { useAuthStore } from "./auth/authStore";
 import { signOutNow } from "./auth/logout";
@@ -70,6 +70,45 @@ function UserMenu({ navigate }: { navigate: (url: string) => void }) {
   );
 }
 
+function AlertBadge() {
+  const [count, setCount] = useState(0);
+  const phase = useAuthStore((s) => s.phase);
+  const openWindow = useWindowsStore((s) => s.openWindow);
+
+  useEffect(() => {
+    if (phase !== "ok") return;
+    let alive = true;
+    const poll = () => {
+      void api
+        .get<{ events?: { eventId: string }[] }>("/api/alert/events?unacked=1")
+        .then((res) => {
+          if (alive && Array.isArray(res?.events)) setCount(res.events.length);
+        })
+        .catch(() => {
+          // Quietly ignore when offline, unauthenticated, or before alerts are configured.
+        });
+    };
+    poll();
+    const id = setInterval(poll, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [phase]);
+
+  if (count <= 0) return null;
+  return (
+    <button
+      type="button"
+      className="statusline__alerts"
+      title="Open unacknowledged alerts"
+      onClick={() => openWindow({ content: { kind: "open", command: "ALERT", subpage: "LOG", options: {} }, ticker: null, takesTicker: true, mode: "split" })}
+    >
+      Alerts: {count}
+    </button>
+  );
+}
+
 /** Bottom line: who is signed in, the active ticker, and UK time. */
 export function StatusLine({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
   const ticker = useWindowsStore(selectActiveTicker);
@@ -93,6 +132,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
           </button>
         )}
       </span>
+      <AlertBadge />
       {!online && <OfflineNote />}
       <span className="statusline__spacer" />
       <span className="num">{formatTimestamp(now)}</span>

@@ -24,11 +24,11 @@ describe("SEC manifest", () => {
     expect(Object.keys(manifest.subpages)).toEqual(["", "DES", "GP", "PRICE", "FA", "FIL", "ADD", "EDIT"]);
     expect(manifest.writes).toEqual(["securities", "market"]);
     expect(manifest.examples).toEqual([
-      "SEC", "SEC NVDA", "SEC NVDA DES", "SEC NVDA GP range=5Y bar=1W", "SEC NVDA GP vs=SPY", "SEC NVDA GP ccy=GBP",
+      "SEC", "SEC NVDA", "SEC NVDA DES", "SEC NVDA GP range=5Y bar=1W", "SEC NVDA GP ind=BB", "SEC NVDA GP ind=RSI scale=log", "SEC NVDA GP vs=SPY", "SEC NVDA GP ccy=GBP",
       "SEC VOD PRICE", "SEC NVDA PRICE period=M", "SEC NVDA FA", "SEC NVDA FA view=IS period=Q", "SEC NVDA FA view=RATIO", "SEC NVDA FIL",
       "SEC ADD", "SEC VOD EDIT",
     ]);
-    expect(Object.keys(manifest.options)).toEqual(["range", "bar", "ccy", "vs", "ma", "days", "period", "view", "years"]);
+    expect(Object.keys(manifest.options)).toEqual(["range", "bar", "ccy", "vs", "ma", "ind", "scale", "target", "days", "period", "view", "years"]);
     expect(manifest.subpages[""]?.title).toBe("Overview");
     expect(manifest.subpages["FA"]?.title).toBe("Financials");
     expect(manifest.subpages["FIL"]?.title).toBe("Filings");

@@ -11,6 +11,8 @@ export interface Column<T> {
   render: (row: T) => ReactNode;
   /** Value to sort by. Omit to make the column unsortable. */
   sortValue?: (row: T) => SortValue;
+  /** Optional raw value used when exporting CSV. Defaults to sortValue when present. */
+  csvValue?: (row: T) => string | number | null | undefined;
   width?: string;
 }
 
@@ -39,6 +41,27 @@ export interface DataTableProps<T> {
   selectedKey?: string | null;
   /** Extra class on a row, for example "muted" for cancelled trades. */
   rowClassName?: (row: T) => string | undefined;
+  /** Show a compact Export CSV button. Pass a string to set the downloaded filename stem. */
+  exportCsv?: boolean | string;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const s = value === null || value === undefined ? "" : String(value);
+  if (/[",\r\n]/.test(s)) return `"${s.replaceAll('"', '""')}"`;
+  return s;
+}
+
+export function buildCsv<T>(columns: Column<T>[], rows: T[]): string {
+  const header = columns.map((c) => escapeCsvCell(c.header)).join(",");
+  const lines = rows.map((row) =>
+    columns
+      .map((c) => {
+        const raw = c.csvValue ? c.csvValue(row) : c.sortValue ? c.sortValue(row) : "";
+        return escapeCsvCell(raw);
+      })
+      .join(","),
+  );
+  return [header, ...lines].join("\r\n");
 }
 
 function compare(a: SortValue, b: SortValue): number {
@@ -64,6 +87,7 @@ export function DataTable<T>({
   onRowClick,
   selectedKey,
   rowClassName,
+  exportCsv,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<SortState | null>(initialSort ?? null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
@@ -100,8 +124,29 @@ export function DataTable<T>({
   };
 
   const interactive = onRowClick !== undefined;
+  const doExportCsv = () => {
+    const csv = buildCsv(columns, sorted);
+    const stem = (typeof exportCsv === "string" && exportCsv.trim() ? exportCsv.trim() : label)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "table";
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${stem}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   return (
     <div className="ui-table-wrap">
+      {exportCsv && rows.length > 0 && (
+        <div className="ui-table-toolbar">
+          <button type="button" className="ui-table__export" onClick={doExportCsv}>
+            Export CSV
+          </button>
+        </div>
+      )}
       <table className="ui-table" aria-label={label}>
         <thead>
           <tr>

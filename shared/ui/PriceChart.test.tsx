@@ -62,6 +62,27 @@ describe("PriceChart", () => {
     render(<PriceChart ariaLabel="c" series={[{ label: "A", points: [{ date: "2024-01-01", value: 5 }], tone: "secondary" }]} />);
     expect(screen.getAllByTestId("pc-line")).toHaveLength(1);
   });
+
+  it("renders bands, horizontal target lines, and log scale", () => {
+    const p = pts(5);
+    render(
+      <PriceChart
+        ariaLabel="advanced"
+        logScale
+        series={[{ label: "A", points: p, tone: "primary" }]}
+        bands={[
+          {
+            label: "BB",
+            upper: p.map((x) => ({ date: x.date, value: x.value + 5 })),
+            lower: p.map((x) => ({ date: x.date, value: x.value - 5 })),
+          },
+        ]}
+        horizontalLines={[{ value: 120, label: "Target", tone: "up" }]}
+      />,
+    );
+    expect(screen.getAllByTestId("pc-band")).toHaveLength(1);
+    expect(screen.getByTestId("pc-hline").textContent).toContain("Target");
+  });
 });
 
 describe("axis helpers", () => {

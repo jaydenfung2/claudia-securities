@@ -90,10 +90,16 @@ try {
   });
 
   const failedReqs = [];
+  let td401Count = 0;
+  let other401Count = 0;
   page.on("requestfailed", (req) => {
     failedReqs.push(`${req.method()} ${req.url()} -> ${req.failure()?.errorText ?? "failed"}`);
   });
   page.on("response", (res) => {
+    if (res.status() === 401) {
+      if (res.url().includes("/ext/twelvedata/")) td401Count++;
+      else other401Count++;
+    }
     if (res.status() >= 400 && !res.url().includes("/api/layouts")) {
       failedReqs.push(`${res.status()} ${res.url()}`);
     }
@@ -102,8 +108,9 @@ try {
   page.on("console", (msg) => {
     if (msg.type() === "error") {
       const txt = msg.text();
-      // Ignore expected 404 probes (e.g. first-time layout load) or optional unkeyed Twelve Data warnings.
-      if (!txt.includes("status of 404")) consoleErrors.push(txt);
+      if (txt.includes("status of 404")) return;
+      if (txt.includes("status of 401") && other401Count === 0 && td401Count > 0) return;
+      consoleErrors.push(txt);
     }
   });
 
@@ -140,10 +147,9 @@ try {
   }
 
   await checkScreen("HELP", "HELP", async () => {
-    await page.getByText("POLY", { exact: false }).first().waitFor({ timeout: 10_000 });
-    await page.getByText("HEDGE", { exact: false }).first().waitFor({ timeout: 5_000 });
-    await page.getByText("OPTS", { exact: false }).first().waitFor({ timeout: 5_000 });
-    await page.getByText("MACRO", { exact: false }).first().waitFor({ timeout: 5_000 });
+    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT"]) {
+      await page.getByText(cmd, { exact: false }).first().waitFor({ timeout: 10_000 });
+    }
   });
 
   await checkScreen("POLY Markets", "POLY", async () => {
@@ -224,6 +230,98 @@ try {
   await checkScreen("USERS Admin + Access Sync Panel", "USERS", async () => {
     await page.getByText("Add person", { exact: false }).first().waitFor({ timeout: 10_000 });
     await page.getByText("Cloudflare Access", { exact: false }).first().waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("SEC NVDA GP Bollinger", "SEC NVDA GP ind=BB", async () => {
+    await page.getByText("NVDA XNAS price", { exact: false }).first().waitFor({ timeout: 15_000 });
+    const bbBtn = page.getByRole("button", { name: "BB", exact: true });
+    await bbBtn.waitFor({ timeout: 5_000 });
+    const pressed = await bbBtn.getAttribute("aria-pressed");
+    if (pressed !== "true") throw new Error(`Expected BB button aria-pressed="true", got ${pressed}`);
+  });
+
+  await checkScreen("DCF NVDA Model", "DCF NVDA", async () => {
+    await page.getByText("Operating & Terminal Assumptions", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("ERN NVDA History", "ERN NVDA", async () => {
+    await page.getByText("Earnings History", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("THESIS NVDA Memo", "THESIS NVDA", async () => {
+    await page.getByText("Thesis — NVDA", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("OWN NVDA Institutions", "OWN NVDA", async () => {
+    await page.getByText("Institutional Ownership", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("CAL Month Grid", "CAL", async () => {
+    await page.locator("table[aria-label='Monthly event calendar']").waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("CAL Agenda", "CAL AGENDA", async () => {
+    await page.getByText("Upcoming Agenda", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("CAL Custom + D1 Roundtrip", "CAL CUSTOM", async () => {
+    const titleInput = page.getByLabel("Title").first();
+    await titleInput.waitFor({ timeout: 10_000 });
+    const marker = `E2E Cal ${Date.now()}`;
+    await titleInput.fill(marker);
+    const submitBtn = page.getByRole("button", { name: /Add event|Save event|Create/i }).first();
+    await submitBtn.click();
+    await page.getByText(marker, { exact: false }).first().waitFor({ timeout: 10_000 });
+    const row = page.locator("tr", { hasText: marker }).first();
+    const delBtn = row.getByRole("button", { name: /Delete/i }).first();
+    await delBtn.click();
+  });
+
+  await checkScreen("RISK Overview", "RISK", async () => {
+    await page.getByText("Portfolio Risk Overview", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("ATTR Summary", "ATTR", async () => {
+    await page.getByText("Performance Summary", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("REBAL Drift", "REBAL", async () => {
+    await page.getByText("Rebalance Drift", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("CORP Actions", "CORP", async () => {
+    await page.getByText("Corporate actions", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("EQS Screener", "EQS", async () => {
+    await page.getByText("Filter Rules (AND)", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("BTST Backtester", "BTST", async () => {
+    await page.getByText("Strategy Backtester", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("MON Lists", "MON", async () => {
+    await page.getByText("Market Monitor", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("MON Heatmap", "MON MAP", async () => {
+    await page.getByText("Heatmap", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("ALERT Rules + D1 Roundtrip", "ALERT", async () => {
+    await page.getByText("Alert Rules", { exact: false }).first().waitFor({ timeout: 10_000 });
+    const note = `E2E alert ${Date.now()}`;
+    const symbolInput = page.getByLabel("Symbol").first();
+    await symbolInput.fill("NVDA");
+    const thresholdInput = page.getByLabel("Threshold").first();
+    await thresholdInput.fill("9999");
+    const noteInput = page.getByLabel("Note").first();
+    await noteInput.fill(note);
+    await page.getByRole("button", { name: /Add rule|Create rule|Save rule/i }).first().click();
+    await page.getByText(note, { exact: false }).first().waitFor({ timeout: 10_000 });
+    const row = page.locator("tr", { hasText: note }).first();
+    await row.getByRole("button", { name: /Delete/i }).first().click();
   });
 
   if (pageErrors.length > 0) {

@@ -28,3 +28,14 @@
 .pc__swatch--primary { background: var(--color-accent); }
 .pc__swatch--secondary { background: var(--color-text); }
 .pc__swatch--muted { background: var(--color-chart4); }
+.pc__band { fill: var(--color-accent-soft); opacity: 0.55; stroke: none; }
+.pc__hline { stroke-width: 1; stroke-dasharray: 4 3; }
+.pc__hline--accent { stroke: var(--color-accent); }
+.pc__hline--up { stroke: var(--color-up); }
+.pc__hline--down { stroke: var(--color-down); }
+.pc__hline--muted { stroke: var(--color-chart4); }
+.pc__hline-text { font-size: 10px; font-weight: bold; }
+.pc__hline-text--accent { fill: var(--color-accent); }
+.pc__hline-text--up { fill: var(--color-up); }
+.pc__hline-text--down { fill: var(--color-down); }
+.pc__hline-text--muted { fill: var(--color-text-muted); }

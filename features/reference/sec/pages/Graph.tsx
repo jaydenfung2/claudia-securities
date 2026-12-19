@@ -22,26 +22,35 @@ import {
   PriceChart,
   useSetOptions,
   useWindowStatus,
+  type ChartBand,
+  type ChartHorizontalLine,
   type ChartMarker,
   type ChartSeries,
 } from "@shared/ui";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { fmtPx, signedPct, withLiveBar } from "../calc";
 import { useGbp } from "../gbp";
+import { bollingerBands, drawdownPct, macd, rollingVwap, rsi } from "../indicators";
 import { ListingGate } from "./ListingGate";
 
 export const RANGES: RangeKey[] = ["1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y", "20Y", "MAX"];
 export const BARS: BarSize[] = ["1D", "1W", "1M", "3M"];
 const MAS = ["20", "50", "200"] as const;
+const INDS = ["BB", "VWAP", "RSI", "MACD", "DD"] as const;
+export type IndKey = (typeof INDS)[number];
 
 /** Reads the window options, falling back to the defaults for anything invalid. */
 export function readOptions(o: Record<string, string>) {
   const range = RANGES.find((r) => r === (o["range"] ?? "").toUpperCase()) ?? "1Y";
   const bar = BARS.find((b) => b === (o["bar"] ?? "").toUpperCase()) ?? "1D";
   const ma = MAS.find((m) => m === o["ma"]) ?? null;
+  const ind = INDS.find((k) => k === (o["ind"] ?? "").toUpperCase()) ?? null;
+  const scale: "linear" | "log" = (o["scale"] ?? "").toLowerCase() === "log" ? "log" : "linear";
+  const rawTarget = Number(o["target"]);
+  const target = o["target"] !== undefined && o["target"].trim() !== "" && Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : null;
   const gbp = (o["ccy"] ?? "").toUpperCase() === "GBP";
   const vs = /^[A-Za-z0-9.:-]{1,20}$/.test((o["vs"] ?? "").trim()) ? (o["vs"] ?? "").trim().toUpperCase() : "";
-  return { range, bar, ma, gbp, vs };
+  return { range, bar, ma, ind, scale, target, gbp, vs };
 }
 
 function reasonLine(h: HistoryResponse): string | null {
@@ -134,8 +143,68 @@ function GraphBody({ listing, options }: { listing: Listing; options: Record<str
         tone: "muted",
       });
     }
+    if (!overlay && opt.ind === "VWAP") {
+      const vwapPts = rollingVwap(shown, 20);
+      if (vwapPts.length > 0) out.push({ label: "VWAP 20", points: vwapPts, tone: "secondary", dashed: true });
+    }
+    if (!overlay && opt.ind === "BB") {
+      const bb = bollingerBands(shown, 20, 2);
+      if (bb.middle.length > 0) out.push({ label: "BB Mid 20", points: bb.middle, tone: "muted", dashed: true });
+    }
     return out;
-  }, [shown, overlay, vsShown, listing.symbol, opt.vs, opt.ma]);
+  }, [shown, overlay, vsShown, listing.symbol, opt.vs, opt.ma, opt.ind]);
+
+  const bands = useMemo<ChartBand[]>(() => {
+    if (overlay || opt.ind !== "BB" || shown.length < 20) return [];
+    const bb = bollingerBands(shown, 20, 2);
+    return bb.upper.length > 0 ? [{ label: "BB (20,2)", upper: bb.upper, lower: bb.lower }] : [];
+  }, [overlay, opt.ind, shown]);
+
+  const hLines = useMemo<ChartHorizontalLine[]>(() => {
+    if (overlay || opt.target === null) return [];
+    return [{ value: opt.target, label: "Target", tone: "up" }];
+  }, [overlay, opt.target]);
+
+  const lowerPanel = useMemo(() => {
+    if (overlay || !opt.ind || shown.length === 0) return null;
+    if (opt.ind === "RSI") {
+      const pts = rsi(shown, 14);
+      if (pts.length === 0) return null;
+      return {
+        title: "RSI (14)",
+        series: [{ label: "RSI 14", points: pts, tone: "primary" as const }],
+        hLines: [
+          { value: 70, label: "OB 70", tone: "down" as const },
+          { value: 30, label: "OS 30", tone: "up" as const },
+        ],
+        fmt: (n: number) => n.toFixed(1),
+      };
+    }
+    if (opt.ind === "MACD") {
+      const pts = macd(shown, 12, 26, 9);
+      if (pts.length === 0) return null;
+      return {
+        title: "MACD (12, 26, 9)",
+        series: [
+          { label: "MACD", points: pts.map((p) => ({ date: p.date, value: p.macd })), tone: "primary" as const },
+          { label: "Signal", points: pts.map((p) => ({ date: p.date, value: p.signal })), tone: "secondary" as const, dashed: true },
+        ],
+        hLines: [{ value: 0, label: "0", tone: "muted" as const }],
+        fmt: (n: number) => n.toFixed(2),
+      };
+    }
+    if (opt.ind === "DD") {
+      const pts = drawdownPct(shown);
+      if (pts.length === 0) return null;
+      return {
+        title: "Drawdown from peak (%)",
+        series: [{ label: "Drawdown %", points: pts, tone: "secondary" as const }],
+        hLines: [{ value: 0, label: "Peak", tone: "muted" as const }],
+        fmt: (n: number) => `${n.toFixed(1)}%`,
+      };
+    }
+    return null;
+  }, [overlay, opt.ind, shown]);
 
   const volume = useMemo(() => {
     if (overlay) return undefined;
@@ -196,10 +265,25 @@ function GraphBody({ listing, options }: { listing: Listing; options: Record<str
           series={series}
           {...(volume ? { volume } : {})}
           {...(markers.length > 0 ? { markers } : {})}
+          {...(bands.length > 0 ? { bands } : {})}
+          {...(hLines.length > 0 ? { horizontalLines: hLines } : {})}
+          logScale={opt.scale === "log"}
           valueFormat={fmtPx}
           ariaLabel={`${listing.symbol} price chart, ${opt.range}`}
-          height={340}
+          height={lowerPanel ? 270 : 340}
         />
+        {lowerPanel && (
+          <div data-testid="gp-lower-panel">
+            <p className="sec-note">{lowerPanel.title}</p>
+            <PriceChart
+              series={lowerPanel.series}
+              horizontalLines={lowerPanel.hLines}
+              valueFormat={lowerPanel.fmt}
+              ariaLabel={`${listing.symbol} ${lowerPanel.title}`}
+              height={150}
+            />
+          </div>
+        )}
       </>
     );
   }
@@ -246,6 +330,25 @@ function GraphBody({ listing, options }: { listing: Listing; options: Record<str
               {m}
             </Button>
           ))}
+        </div>
+        <div className="sec-group" role="group" aria-label="Indicator">
+          <span className="sec-group__label">Ind</span>
+          <Button className={opt.ind === null ? "sec-on" : ""} aria-pressed={opt.ind === null} onClick={() => setOptions({ ind: null })}>
+            Off
+          </Button>
+          {INDS.map((k) => (
+            <Button key={k} className={k === opt.ind ? "sec-on" : ""} aria-pressed={k === opt.ind} onClick={() => setOptions({ ind: k })}>
+              {k}
+            </Button>
+          ))}
+        </div>
+        <div className="sec-group" role="group" aria-label="Scale">
+          <Button className={opt.scale === "linear" ? "sec-on" : ""} aria-pressed={opt.scale === "linear"} onClick={() => setOptions({ scale: null })}>
+            Lin
+          </Button>
+          <Button className={opt.scale === "log" ? "sec-on" : ""} aria-pressed={opt.scale === "log"} onClick={() => setOptions({ scale: "log" })}>
+            Log
+          </Button>
         </div>
         <div className="sec-group" role="group" aria-label="Currency">
           <Button className={!opt.gbp ? "sec-on" : ""} aria-pressed={!opt.gbp} onClick={() => setOptions({ ccy: null })}>

@@ -6,6 +6,8 @@
 /features/reference/sec/    @jaydenfung2
 /features/operations/trade/ @jaydenfung2
 /features/operations/users/ @jaydenfung2
+/features/operations/corp/  @jaydenfung2
+/features/operations/alert/ @jaydenfung2
 /features/reference/port/   @jaydenfung2
 /features/analytics/poly/   @jaydenfung2
 /features/analytics/hedge/  @jaydenfung2
@@ -13,6 +15,17 @@
 /features/analytics/opts/   @jaydenfung2
 /features/analytics/news/   @jaydenfung2
 /features/analytics/macro/  @jaydenfung2
+/features/analytics/dcf/    @jaydenfung2
+/features/analytics/ern/    @jaydenfung2
+/features/analytics/thesis/ @jaydenfung2
+/features/analytics/own/    @jaydenfung2
+/features/analytics/cal/    @jaydenfung2
+/features/analytics/risk/   @jaydenfung2
+/features/analytics/attr/   @jaydenfung2
+/features/analytics/rebal/  @jaydenfung2
+/features/analytics/eqs/    @jaydenfung2
+/features/analytics/btst/   @jaydenfung2
+/features/analytics/mon/    @jaydenfung2
 /desktop/                   @jaydenfung2
 /.github/ @jaydenfung2
 /CODEOWNERS @jaydenfung2

@@ -14,10 +14,23 @@ export interface ChartMarker {
   kind: "buy" | "sell";
   label: string;
 }
+export interface ChartHorizontalLine {
+  value: number;
+  label: string;
+  tone?: "accent" | "up" | "down" | "muted";
+}
+export interface ChartBand {
+  label?: string;
+  upper: { date: string; value: number }[];
+  lower: { date: string; value: number }[];
+}
 export interface PriceChartProps {
   series: ChartSeries[];
   volume?: { date: string; value: number }[];
   markers?: ChartMarker[];
+  horizontalLines?: ChartHorizontalLine[];
+  bands?: ChartBand[];
+  logScale?: boolean;
   height?: number;
   valueFormat?: (n: number) => string;
   ariaLabel: string;
@@ -89,7 +102,17 @@ function lastAtOrBefore(points: { date: string }[], date: string): number {
 const defaultFormat = (n: number): string => n.toLocaleString("en-AU", { maximumFractionDigits: 2 });
 
 /** Dependency-free responsive SVG price chart. Colours come from theme CSS variables. */
-export function PriceChart({ series, volume, markers, height = 320, valueFormat = defaultFormat, ariaLabel }: PriceChartProps) {
+export function PriceChart({
+  series,
+  volume,
+  markers,
+  horizontalLines,
+  bands,
+  logScale = false,
+  height = 320,
+  valueFormat = defaultFormat,
+  ariaLabel,
+}: PriceChartProps) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null); // index into the primary date list
@@ -109,31 +132,68 @@ export function PriceChart({ series, volume, markers, height = 320, valueFormat 
   const geo = useMemo(() => {
     if (!lead) return null;
     let tMin = Infinity, tMax = -Infinity, lo = Infinity, hi = -Infinity;
+    const visit = (v: number) => {
+      if (!Number.isFinite(v)) return;
+      if (logScale && v <= 0) return;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    };
     for (const s of series) {
       for (const p of s.points) {
         const x = t(p.date);
         if (x < tMin) tMin = x;
         if (x > tMax) tMax = x;
-        if (p.value < lo) lo = p.value;
-        if (p.value > hi) hi = p.value;
+        visit(p.value);
       }
+    }
+    for (const b of bands ?? []) {
+      for (const p of b.upper) visit(p.value);
+      for (const p of b.lower) visit(p.value);
+    }
+    for (const hl of horizontalLines ?? []) visit(hl.value);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+    if (logScale) {
+      if (lo === hi) { lo *= 0.9; hi *= 1.1; }
+      const ticks = niceTicks(lo, hi, 5).filter((v) => v > 0);
+      const yMin = Math.min(lo * 0.97, ticks[0] ?? lo);
+      const yMax = Math.max(hi * 1.03, ticks[ticks.length - 1] ?? hi);
+      return { tMin, tMax: tMax === tMin ? tMin + DAY : tMax, yMin, yMax, ticks, useLog: true };
     }
     if (lo === hi) { lo -= 1; hi += 1; }
     const pad = (hi - lo) * 0.05;
     const ticks = niceTicks(lo - pad, hi + pad);
     const yMin = Math.min(lo - pad, ticks[0] ?? lo);
     const yMax = Math.max(hi + pad, ticks[ticks.length - 1] ?? hi);
-    return { tMin, tMax: tMax === tMin ? tMin + DAY : tMax, yMin, yMax, ticks };
-  }, [series, lead]);
+    return { tMin, tMax: tMax === tMin ? tMin + DAY : tMax, yMin, yMax, ticks, useLog: false };
+  }, [series, bands, horizontalLines, logScale, lead]);
 
   if (!lead || !geo) return <EmptyState>No price data to chart.</EmptyState>;
 
   const plotW = Math.max(10, width - M.left - M.right);
   const plotH = height - M.top - M.bottom;
   const x = (date: string) => M.left + ((t(date) - geo.tMin) / (geo.tMax - geo.tMin)) * plotW;
-  const y = (v: number) => M.top + (1 - (v - geo.yMin) / (geo.yMax - geo.yMin)) * plotH;
+  const y = (v: number) => {
+    if (geo.useLog) {
+      const lMin = Math.log(Math.max(1e-9, geo.yMin));
+      const lMax = Math.log(Math.max(1e-9, geo.yMax));
+      const lv = Math.log(Math.max(1e-9, v));
+      return M.top + (1 - (lv - lMin) / Math.max(1e-9, lMax - lMin)) * plotH;
+    }
+    return M.top + (1 - (v - geo.yMin) / (geo.yMax - geo.yMin)) * plotH;
+  };
   const path = (pts: { date: string; value: number }[]) =>
-    pts.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.date).toFixed(1)} ${y(p.value).toFixed(1)}`).join("");
+    pts
+      .filter((p) => Number.isFinite(p.value) && (!geo.useLog || p.value > 0))
+      .map((p, i) => `${i === 0 ? "M" : "L"}${x(p.date).toFixed(1)} ${y(p.value).toFixed(1)}`)
+      .join("");
+  const bandPath = (b: ChartBand) => {
+    const up = b.upper.filter((p) => Number.isFinite(p.value) && (!geo.useLog || p.value > 0));
+    const low = b.lower.filter((p) => Number.isFinite(p.value) && (!geo.useLog || p.value > 0));
+    if (up.length === 0 || low.length === 0) return "";
+    const topSeg = up.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.date).toFixed(1)} ${y(p.value).toFixed(1)}`).join("");
+    const botSeg = [...low].reverse().map((p) => `L${x(p.date).toFixed(1)} ${y(p.value).toFixed(1)}`).join("");
+    return `${topSeg}${botSeg}Z`;
+  };
 
   const maxVol = volume ? Math.max(0, ...volume.map((v) => v.value)) : 0;
   const volBand = plotH / 5;
@@ -217,6 +277,23 @@ export function PriceChart({ series, volume, markers, height = 320, valueFormat 
             })}
           </g>
         )}
+        {bands?.map((b, i) => {
+          const d = bandPath(b);
+          return d ? <path key={b.label ?? i} data-testid="pc-band" className="pc__band" d={d} /> : null;
+        })}
+        {horizontalLines?.map((hl, i) => {
+          if (geo.useLog && hl.value <= 0) return null;
+          const hy = y(hl.value);
+          const tone = hl.tone ?? "accent";
+          return (
+            <g key={`${hl.label}-${i}`} data-testid="pc-hline">
+              <line className={`pc__hline pc__hline--${tone}`} x1={M.left} x2={M.left + plotW} y1={hy} y2={hy} />
+              <text className={`pc__hline-text pc__hline-text--${tone}`} x={M.left + 4} y={hy - 3}>
+                {hl.label} ({valueFormat(hl.value)})
+              </text>
+            </g>
+          );
+        })}
         {series.map((s) => (
           <path
             key={s.label}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DataTable, type Column } from "./DataTable";
+import { buildCsv, DataTable, type Column } from "./DataTable";
 
 afterEach(cleanup);
 
@@ -83,5 +83,18 @@ describe("DataTable", () => {
   it("applies a row class", () => {
     render(<DataTable label="t" columns={columns} rows={rows} rowKey={(r) => r.id} rowClassName={(r) => (r.id === "a" ? "muted" : undefined)} />);
     expect(screen.getAllByRole("row")[1]?.className).toContain("muted");
+  });
+
+  it("exports escaped RFC-4180 CSV and renders the Export CSV button when enabled", () => {
+    const csv = buildCsv(
+      [
+        { key: "name", header: "Name", render: (r) => r.sym, sortValue: (r) => r.sym },
+        { key: "qty", header: "Qty", numeric: true, render: (r) => String(r.qty), csvValue: (r) => r.qty },
+      ],
+      [{ id: "1", sym: 'ACME, "Inc"', qty: 42 }],
+    );
+    expect(csv).toBe('Name,Qty\r\n"ACME, ""Inc""",42');
+    render(<DataTable label="Positions" columns={columns} rows={rows} rowKey={(r) => r.id} exportCsv />);
+    expect(screen.getByRole("button", { name: "Export CSV" })).toBeTruthy();
   });
 });

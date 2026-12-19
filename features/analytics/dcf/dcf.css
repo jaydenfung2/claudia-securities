@@ -1,0 +1,112 @@
+/* DCF feature layout helpers. Colours come strictly from var(--color-*) theme tokens. */
+.dcf-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px 12px;
+}
+
+.dcf-inputs .ui-form-row {
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+
+.dcf-inputs .ui-form-row__label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.dcf-field-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.dcf-field-row {
+  display: grid;
+  grid-template-columns: 168px 1fr 170px;
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.dcf-field-label {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.dcf-field-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.dcf-field-track {
+  position: relative;
+  height: 22px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.dcf-field-bar {
+  position: absolute;
+  top: 4px;
+  height: 12px;
+  border-radius: 1px;
+  border: 1px solid var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.dcf-field-bar--up {
+  border-color: var(--color-up);
+  background: var(--color-surface);
+}
+
+.dcf-field-bar--down {
+  border-color: var(--color-down);
+  background: var(--color-surface);
+}
+
+.dcf-field-bar--muted {
+  border-color: var(--color-border);
+  background: var(--color-bg);
+}
+
+.dcf-field-mid {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2px;
+  background: var(--color-accent);
+}
+
+.dcf-field-spot {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--color-text);
+  z-index: 2;
+}
+
+.dcf-field-vals {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dcf-field-scale {
+  display: grid;
+  grid-template-columns: 168px 1fr 170px;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dcf-field-ticks {
+  display: flex;
+  justify-content: space-between;
+}

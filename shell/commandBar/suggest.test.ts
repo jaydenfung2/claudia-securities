@@ -78,7 +78,7 @@ describe("LAYOUT and HELP KEYS suggestions", () => {
     expect(labelsOf("layout ")).toEqual(expect.arrayContaining(["SAVE", "DELETE", "RESET", "BOOK", "REF"]));
     expect(labelsOf("layout s")).toEqual(["SAVE"]);
     expect(labelsOf("layout b")).toEqual(["BOOK"]);
-    expect(suggest("layout r", empty).map((s) => s.insert)).toEqual(["layout RESET", "layout REF"]);
+    expect(suggest("layout r", empty).map((s) => s.insert)).toEqual(["layout RESET", "layout REF", "layout RESEARCH", "layout RISKHEDGE"]);
   });
   it("offers KEYS after HELP", () => {
     expect(labelsOf("help k")).toEqual(["KEYS"]);

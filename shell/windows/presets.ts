@@ -49,6 +49,120 @@ export const PRESETS: readonly Preset[] = [
       ],
     },
   },
+  {
+    name: "RESEARCH",
+    description: "SEC DES and GP on the left, DCF and THESIS tabbed on the right",
+    root: {
+      split: "row",
+      weights: [1, 1],
+      children: [
+        {
+          stack: [
+            { command: "SEC", subpage: "DES", fallbackSubpage: "" },
+            { command: "SEC", subpage: "GP" },
+          ],
+        },
+        {
+          stack: [
+            { command: "DCF", subpage: "" },
+            { command: "THESIS", subpage: "" },
+            { command: "ERN", subpage: "" },
+            { command: "OWN", subpage: "" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "PMDESK",
+    description: "PORT and RISK on the left, ATTR and MON tabbed on the right",
+    root: {
+      split: "row",
+      weights: [3, 2],
+      children: [
+        {
+          stack: [
+            { command: "PORT", subpage: "" },
+            { command: "RISK", subpage: "" },
+          ],
+        },
+        {
+          stack: [
+            { command: "ATTR", subpage: "" },
+            { command: "MON", subpage: "" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "RISKHEDGE",
+    description: "RISK on the left, HEDGE and REBAL tabbed on the right",
+    root: {
+      split: "row",
+      weights: [1, 1],
+      children: [
+        { stack: [{ command: "RISK", subpage: "" }] },
+        {
+          stack: [
+            { command: "HEDGE", subpage: "" },
+            { command: "REBAL", subpage: "" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "OPTIONS",
+    description: "OPTS chain on the left, SEC GP and HEDGE tabbed on the right",
+    root: {
+      split: "row",
+      weights: [3, 2],
+      children: [
+        { stack: [{ command: "OPTS", subpage: "" }] },
+        {
+          stack: [
+            { command: "SEC", subpage: "GP" },
+            { command: "HEDGE", subpage: "" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "MACROPOLY",
+    description: "MACRO on the left, POLY and NEWS tabbed on the right",
+    root: {
+      split: "row",
+      weights: [1, 1],
+      children: [
+        { stack: [{ command: "MACRO", subpage: "" }] },
+        {
+          stack: [
+            { command: "POLY", subpage: "" },
+            { command: "NEWS", subpage: "" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "CALENDAR",
+    description: "CAL on the left, MON and NEWS tabbed on the right",
+    root: {
+      split: "row",
+      weights: [3, 2],
+      children: [
+        { stack: [{ command: "CAL", subpage: "" }] },
+        {
+          stack: [
+            { command: "MON", subpage: "" },
+            { command: "NEWS", subpage: "" },
+          ],
+        },
+      ],
+    },
+  },
 ];
 
 export function findPreset(name: string): Preset | undefined {

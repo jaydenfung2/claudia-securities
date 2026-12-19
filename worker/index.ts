@@ -1,12 +1,24 @@
 import { Hono } from "hono";
 import type { JWTVerifyGetKey } from "jose";
 import { coreMounts } from "../core/api";
+import { attrApp } from "../features/analytics/attr/api";
+import { btstApp } from "../features/analytics/btst/api";
+import { calApp } from "../features/analytics/cal/api";
 import { compApp } from "../features/analytics/comp/api";
+import { dcfApp } from "../features/analytics/dcf/api";
+import { eqsApp } from "../features/analytics/eqs/api";
+import { ernApp } from "../features/analytics/ern/api";
 import { hedgeApp } from "../features/analytics/hedge/api";
 import { macroApp } from "../features/analytics/macro/api";
+import { monApp } from "../features/analytics/mon/api";
 import { newsApp } from "../features/analytics/news/api";
 import { optsApp } from "../features/analytics/opts/api";
+import { ownApp } from "../features/analytics/own/api";
 import { polyApp } from "../features/analytics/poly/api";
+import { rebalApp } from "../features/analytics/rebal/api";
+import { riskApp } from "../features/analytics/risk/api";
+import { thesisApp } from "../features/analytics/thesis/api";
+import { alertApp } from "../features/operations/alert/api";
 import { BUILD_ID } from "../shared/build/buildId";
 import { desktop } from "./desktop";
 import { authenticate } from "./auth/middleware";
@@ -21,6 +33,18 @@ const featureMounts: { path: string; app: Hono<AppEnv> }[] = [
   { path: "/opts", app: optsApp },
   { path: "/news", app: newsApp },
   { path: "/macro", app: macroApp },
+  { path: "/dcf", app: dcfApp },
+  { path: "/ern", app: ernApp },
+  { path: "/thesis", app: thesisApp },
+  { path: "/own", app: ownApp },
+  { path: "/cal", app: calApp },
+  { path: "/risk", app: riskApp },
+  { path: "/attr", app: attrApp },
+  { path: "/rebal", app: rebalApp },
+  { path: "/eqs", app: eqsApp },
+  { path: "/btst", app: btstApp },
+  { path: "/mon", app: monApp },
+  { path: "/alert", app: alertApp },
 ];
 
 export interface AppDeps {

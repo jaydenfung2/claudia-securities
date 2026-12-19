@@ -1,0 +1,44 @@
+/* Feature THESIS layout helpers. Colours only through var(--color-*). */
+.th-textarea {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  width: 100%;
+  min-height: 64px;
+  padding: 4px 6px;
+  resize: vertical;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.th-textarea:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.th-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.th-field__label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.th-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+
+.th-conviction {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+}

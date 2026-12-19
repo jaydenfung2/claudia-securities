@@ -12,7 +12,7 @@ import {
   TextField,
 } from "@shared/ui";
 import type { SecurityHit } from "@shell/commandBar/tickerLookup";
-import { crossingWarning, signedQty } from "./tradeMath";
+import { crossingWarning, computePreTradeImpact, signedQty, type RiskLimitLite } from "./tradeMath";
 
 const SIDES: { value: TradeSide; label: string }[] = [
   { value: "buy", label: "buy" },
@@ -58,7 +58,28 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const [riskLimits, setRiskLimits] = useState<RiskLimitLite[]>([]);
+  const [positionsSnap, setPositionsSnap] = useState<Position[]>([]);
   const touchedSecurity = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .get<{ limits?: RiskLimitLite[] }>("/api/risk/limits")
+      .then((res) => {
+        if (alive && Array.isArray(res?.limits)) setRiskLimits(res.limits);
+      })
+      .catch(() => undefined);
+    void api
+      .get<Position[]>(`/api/portfolio/${encodeURIComponent(portfolioId)}/positions?all=1`)
+      .then((rows) => {
+        if (alive && Array.isArray(rows)) setPositionsSnap(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [portfolioId]);
 
   // A ticker that resolves after the form opened fills the security, unless the user already chose one.
   useEffect(() => {
@@ -66,6 +87,14 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
   }, [preset, amending]);
 
   const fingerprint = JSON.stringify([side, security?.securityId, quantity, price, fees, tradeDate, settleDate, note]);
+  const impact = (() => {
+    if (!security) return null;
+    const qtyNum = Number(quantity);
+    const pxNum = Number(price);
+    const curPos = Number(positionsSnap.find((p) => p.securityId === security.securityId)?.quantity ?? 0);
+    const gross = positionsSnap.reduce((acc, p) => acc + Math.abs(Number(p.quantity) * Number(p.avgCost)), 0);
+    return computePreTradeImpact(curPos, side, qtyNum, pxNum, gross, riskLimits);
+  })();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -150,6 +179,18 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
       <DateField label="Trade date" value={tradeDate} onChange={edited(setTradeDate)} max={todayUk()} />
       <DateField label="Settle date" value={settleDate} onChange={edited(setSettleDate)} optional hint="Blank means auto, T+2 business days." />
       <TextField label="Note" value={note} onChange={edited(setNote)} maxLength={500} />
+      {impact && (
+        <div className="muted" style={{ fontSize: 11, margin: "4px 0" }} data-testid="pretrade-impact">
+          Pre-trade: notional {impact.tradeNotional.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {security?.currency ?? ""},
+          post qty {impact.newQty.toLocaleString("en-GB", { maximumFractionDigits: 4 })}
+          {impact.postWeightPct !== null ? `, est. weight ${impact.postWeightPct.toFixed(1)}%` : ""}
+          {impact.limitBreaches.length > 0 && (
+            <span style={{ color: "var(--color-down)", fontWeight: "bold", marginLeft: 8 }}>
+              {impact.limitBreaches.join(" | ")}
+            </span>
+          )}
+        </div>
+      )}
       <div className="ui-form-actions">
         <Button type="submit" primary disabled={busy}>
           {pending === fingerprint ? (amending ? "Amend it" : "Book it") : amending ? "Amend" : "Book"}

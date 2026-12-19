@@ -1,0 +1,207 @@
+/* CAL feature layout & chips. Colours strictly via var(--color-*) theme tokens. */
+.cal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.cal-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cal-month-label {
+  min-width: 132px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.cal-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.cal-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  border: 1px solid var(--color-border);
+  margin-bottom: 10px;
+}
+
+.cal-grid thead th {
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  padding: 4px 6px;
+}
+
+.cal-cell {
+  vertical-align: top;
+  height: 82px;
+  padding: 3px 4px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  cursor: pointer;
+}
+
+.cal-cell:hover {
+  background: var(--color-surface);
+}
+
+.cal-cell--out {
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.cal-cell--today {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.cal-cell--selected {
+  background: var(--color-accent-soft);
+}
+
+.cal-cell__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 2px;
+}
+
+.cal-cell__num {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.cal-cell--out .cal-cell__num {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.cal-cell--today .cal-cell__num {
+  color: var(--color-accent);
+}
+
+.cal-cell__count {
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.cal-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cal-chip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 1px 4px;
+  border-radius: 2px;
+  border-left: 2px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.cal-chip--macro {
+  border-left-color: var(--color-down);
+}
+
+.cal-chip--earnings {
+  border-left-color: var(--color-accent);
+}
+
+.cal-chip--dividend {
+  border-left-color: var(--color-up);
+}
+
+.cal-chip--corp_action {
+  border-left-color: var(--color-link2);
+}
+
+.cal-chip--catalyst {
+  border-left-color: var(--color-link4);
+}
+
+.cal-chip--custom {
+  border-left-color: var(--color-chart2);
+}
+
+.cal-more {
+  font-size: 10px;
+  color: var(--color-text-muted);
+  padding-left: 2px;
+}
+
+.cal-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 2px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  white-space: nowrap;
+}
+
+.cal-badge--high {
+  color: var(--color-down);
+  border-color: var(--color-down);
+}
+
+.cal-badge--medium {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.cal-badge--low {
+  color: var(--color-text-muted);
+  border-color: var(--color-border);
+}
+
+.cal-badge--portfolio {
+  color: var(--color-up);
+  border-color: var(--color-up);
+}
+
+.cal-badge--watchlist {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.cal-badge--today {
+  color: var(--color-bg);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.cal-badge--soon {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
