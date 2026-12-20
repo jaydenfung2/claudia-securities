@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Earnings surprise history, post-earnings drift, daily earnings calendar, accounting quality scorecards (Piotroski, Altman Z, Beneish M), and shared quarter research notes.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

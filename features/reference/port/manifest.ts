@@ -7,6 +7,8 @@ export default defineFeature({
   description:
     "Shows portfolio NAV, free cash, short proceeds, foreign cash, gross and net exposure, allocation visualisers, benchmark chart, long/short holdings with quick trade actions, and settings.",
   group: "reference",
+  menuCategory: "Portfolio",
+  menuOrder: 1,
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

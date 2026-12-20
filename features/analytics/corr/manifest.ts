@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Hierarchically clustered cross-asset correlation heatmap, 30D vs 252D correlation spike / diversification breakdown detector, and PCA eigendecomposition with Effective Number of Independent Bets.",
   group: "analytics",
-  menuCategory: "Risk & Hedging",
+  menuCategory: "Analytics",
   owner: "@jaydenfung2",
   ticker: "none",
   subpages: {

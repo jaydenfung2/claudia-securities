@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Price, valuation, filing, and portfolio risk alert rules with cooldown deduplication and an acknowledged event log.",
   group: "operations",
+  menuCategory: "Operations",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Aggregates free cash, segregated short proceeds, and foreign currency cash positions in GBP, tracks T+1/T+2 unsettled trade settlement flows, and suggests FX sweeps to cover negative foreign cash legs.",
   group: "operations",
-  menuCategory: "Portfolio & Execution",
+  menuCategory: "Portfolio",
   keywords: ["cash", "liquidity", "settlement", "sweep", "fx", "margin", "proceeds", "buffer"],
   owner: "@jaydenfung2",
   ticker: "none",

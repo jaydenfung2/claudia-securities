@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Queries the append-only D1 audit_log table with user, table, action, date range, and text filters, displaying UK timestamps and a side-by-side before/after JSON diff inspector.",
   group: "operations",
-  menuCategory: "Portfolio & Execution",
+  menuCategory: "Operations",
   keywords: ["audit", "log", "history", "diff", "compliance", "changes", "trail"],
   owner: "@jaydenfung2",
   ticker: "none",

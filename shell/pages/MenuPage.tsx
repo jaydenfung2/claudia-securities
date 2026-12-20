@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import type { FeatureGroup, FeatureManifest } from "@shared/feature/defineFeature";
+import { DISPLAY_CATEGORIES, displayCategoryOf, type FeatureManifest } from "@shared/feature/defineFeature";
 import { EmptyState } from "@shared/ui";
 import { useAuthStore } from "@shell/auth/authStore";
 import { useRegistry } from "@shell/registryContext";
@@ -7,14 +7,19 @@ import { selectActiveTicker, useWindowsStore, type OpenMode } from "@shell/windo
 import { roleAllows } from "./FeaturePage";
 import "./pages.css";
 
-const GROUP_TITLES: Record<FeatureGroup, string> = {
-  analytics: "Analytics",
-  operations: "Operations",
-  reference: "Reference",
-};
+const CATEGORY_ORDER: readonly string[] = DISPLAY_CATEGORIES;
 
-function categoryOf(m: FeatureManifest): string {
-  return m.menuCategory?.trim() || GROUP_TITLES[m.group] || m.group;
+function compareCategories(a: string, b: string): number {
+  const ai = CATEGORY_ORDER.indexOf(a);
+  const bi = CATEGORY_ORDER.indexOf(b);
+  if (ai !== -1 && bi !== -1) return ai - bi;
+  if (ai !== -1) return -1;
+  if (bi !== -1) return 1;
+  return a.localeCompare(b);
+}
+
+function categorySlug(cat: string): string {
+  return cat.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 }
 
 function modeFromEvent(e?: MouseEvent | KeyboardEvent): OpenMode {
@@ -42,18 +47,15 @@ function matchesQuery(m: FeatureManifest, q: string): boolean {
 function matchesGroup(m: FeatureManifest, group: string): boolean {
   const g = group.trim().toLowerCase();
   if (!g) return true;
-  return (
-    m.group.toLowerCase() === g ||
-    GROUP_TITLES[m.group].toLowerCase() === g ||
-    categoryOf(m).toLowerCase() === g ||
-    categoryOf(m).toLowerCase().includes(g)
-  );
+  const cat = displayCategoryOf(m).toLowerCase();
+  return m.group.toLowerCase() === g || cat === g || cat.includes(g);
 }
 
 /**
  * Modular manifest-driven terminal menu.
  * - `command === null`: discovers every feature from the registry, grouped by
- *   `manifest.menuCategory ?? manifest.group`, with filter and keyboard nav.
+ *   `displayCategoryOf(manifest)` and ordered by `DISPLAY_CATEGORIES` (plus
+ *   custom categories alphabetically), with filter and keyboard nav.
  * - `command !== null`: shows that feature's sub-pages.
  */
 export function MenuPage({
@@ -144,10 +146,10 @@ function MenuAll({
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
     for (const m of all) {
-      const cat = categoryOf(m);
+      const cat = displayCategoryOf(m);
       counts.set(cat, (counts.get(cat) ?? 0) + 1);
     }
-    return Array.from(counts.entries()).sort(([a], [b]) => a.localeCompare(b));
+    return Array.from(counts.entries()).sort(([a], [b]) => compareCategories(a, b));
   }, [all]);
 
   const q = query.trim().toLowerCase();
@@ -156,12 +158,12 @@ function MenuAll({
     const filtered = all.filter((m) => matchesGroup(m, activeGroup) && matchesQuery(m, q));
     const map = new Map<string, FeatureManifest[]>();
     for (const m of filtered) {
-      const cat = categoryOf(m);
+      const cat = displayCategoryOf(m);
       const list = map.get(cat) ?? [];
       list.push(m);
       map.set(cat, list);
     }
-    const entries = Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+    const entries = Array.from(map.entries()).sort(([a], [b]) => compareCategories(a, b));
     for (const [, list] of entries) {
       list.sort((a, b) => (a.menuOrder ?? 999) - (b.menuOrder ?? 999) || a.command.localeCompare(b.command));
     }
@@ -275,7 +277,7 @@ function MenuAll({
         </EmptyState>
       ) : (
         grouped.map(([cat, items]) => (
-          <section key={cat} data-testid={`menu-group-${cat.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+          <section key={cat} data-testid={`menu-group-${categorySlug(cat)}`}>
             <h3 className="page__subheading">{cat}</h3>
             <div className="help__grid">
               {items.map((m) => {

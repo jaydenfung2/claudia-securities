@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Live portfolio drift tracking against saved target models, mean-variance/risk-parity/Black-Litterman optimization with efficient frontier, and FIFO/LIFO/HIFO tax-lot reporting with wash-sale alerts.",
   group: "analytics",
+  menuCategory: "Portfolio",
   owner: "@jaydenfung2",
   ticker: "none",
   subpages: {

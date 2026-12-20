@@ -5,8 +5,23 @@ export const ROLES = ["view", "research", "trade", "pm", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 
 export type FeatureGroup = "analytics" | "operations" | "reference";
+export const DISPLAY_CATEGORIES = ["Portfolio", "Research", "Analytics", "Operations"] as const;
+export type DisplayCategory = (typeof DISPLAY_CATEGORIES)[number];
 export type TickerRule = "none" | "optional" | "required";
 export type OptionType = "string" | "number" | "boolean";
+
+const GROUP_DISPLAY_CATEGORY: Record<FeatureGroup, DisplayCategory> = {
+  operations: "Operations",
+  reference: "Portfolio",
+  analytics: "Analytics",
+};
+
+/** Resolve the display category used by MENU and HELP. */
+export function displayCategoryOf(m: FeatureManifest): string {
+  const custom = m.menuCategory?.trim();
+  if (custom) return custom;
+  return GROUP_DISPLAY_CATEGORY[m.group];
+}
 
 /** Props every feature page receives from the shell. */
 export interface FeaturePageProps {

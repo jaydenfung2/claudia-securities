@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Admin only. Lists the people who can sign in, adds people, changes their role and deactivates or reactivates them. Every change writes an audit row.",
   group: "operations",
+  menuCategory: "Operations",
   owner: "@jaydenfung2",
   ticker: "none",
   subpages: {
