@@ -3,9 +3,9 @@ import { defineFeature } from "@shared/feature/defineFeature";
 export default defineFeature({
   command: "PORT",
   aliases: [],
-  title: "Portfolio holdings",
+  title: "Portfolio holdings & dashboard",
   description:
-    "Shows what the fund holds right now: positions, cost, realised P&L, and live price, market value and unrealised P&L in local currency and GBP.",
+    "Shows portfolio NAV, free cash, short proceeds, foreign cash, gross and net exposure, allocation visualisers, benchmark chart, long/short holdings with quick trade actions, and settings.",
   group: "reference",
   owner: "@jaydenfung2",
   ticker: "optional",
@@ -13,10 +13,11 @@ export default defineFeature({
     "": { title: "Holdings", page: () => import("./pages/Holdings") },
     CLOSED: { title: "Closed", page: () => import("./pages/Closed") },
     TRADES: { title: "Trades", page: () => import("./pages/Trades") },
+    SETTINGS: { title: "Settings", page: () => import("./pages/Settings") },
   },
   options: { sort: "string" },
-  examples: ["PORT", "PORT MSFT", "PORT TRADES", "PORT MSFT TRADES", "PORT CLOSED sort=pnl", "PORT sort=value"],
+  examples: ["PORT", "PORT MSFT", "PORT TRADES", "PORT SETTINGS", "PORT CLOSED sort=pnl", "PORT sort=value"],
   reads: ["positions", "trades", "securities", "market"],
-  writes: [],
+  writes: ["portfolios"],
   minRole: "view",
 });

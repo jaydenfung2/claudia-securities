@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { api, errorText, useApi, usePortfolio, type Position } from "@shared/api";
+import { api, errorText, useApi, usePortfolio, type Position, type Trade } from "@shared/api";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatDay } from "@shared/format";
 import { usePrices } from "@shared/market";
+import { evaluatePortfolio } from "@shared/portfolio/valuation";
 import {
   Button,
   DataTable,
@@ -12,6 +13,7 @@ import {
   LoadingRows,
   NumberField,
   TextField,
+  useOpenCommand,
   useSetActiveTicker,
   useSetOptions,
   useSetSubpage,
@@ -28,11 +30,11 @@ function parseWeightsText(raw: string): Record<string, number> | null {
     .map((s) => s.trim())
     .filter(Boolean);
   for (const part of parts) {
-    const m = /^([A-Za-z0-9._-]+)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)$/.exec(part);
+    const m = /^([A-Za-z0-9._-]+)\s*[:=]\s*(-?[0-9]+(?:\.[0-9]+)?)$/.exec(part);
     if (!m) return null;
     const sym = m[1]!.toUpperCase();
     const pct = Number(m[2]!);
-    if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+    if (!Number.isFinite(pct) || pct < -100 || pct > 100) return null;
     out[sym] = pct;
   }
   return out;
@@ -59,10 +61,13 @@ export default function Drift({ options }: FeaturePageProps) {
   const setActiveTicker = useSetActiveTicker();
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
+  const openCommand = useOpenCommand();
 
   const { portfolio, error: pError, retry: retryPortfolio } = usePortfolio();
   const posPath = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/positions` : null;
+  const trPath = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/trades?limit=200` : null;
   const posRes = useApi<Position[]>(posPath);
+  const trRes = useApi<Trade[]>(trPath);
   const modelsRes = useApi<{ models: RebalModel[] }>("/api/rebal/models");
 
   const openPositions = useMemo(
@@ -95,7 +100,6 @@ export default function Drift({ options }: FeaturePageProps) {
   const { rows, totalNavGbp, targetSum } = useMemo(() => {
     const holdings: HoldingInput[] = [];
     const pricesGbp: Record<string, number> = {};
-    let nav = 0;
 
     for (const p of openPositions) {
       const qty = Number(p.quantity);
@@ -107,14 +111,22 @@ export default function Drift({ options }: FeaturePageProps) {
       const sym = p.symbol.toUpperCase();
       holdings.push({ symbol: sym, currency: p.currency, quantity: qty });
       if (pxGbp > 0) pricesGbp[sym] = pxGbp;
-      nav += qty * pxGbp;
     }
+
+    const val = evaluatePortfolio({
+      startingCapital: portfolio?.startingCapital ?? "10000",
+      baseCurrency: portfolio?.baseCurrency ?? "GBP",
+      trades: trRes.data ?? [],
+      quotes: prices.quotes,
+      fx: prices.fx,
+    });
+    const nav = val.totalNavGbp;
 
     const targets = activeModel?.weights ?? {};
     const tSum = Object.values(targets).reduce((acc, v) => acc + v, 0);
     const driftRows = computeDrift(holdings, targets, nav, pricesGbp);
     return { rows: driftRows, totalNavGbp: nav, targetSum: tSum };
-  }, [openPositions, prices.quotes, prices.fx, activeModel]);
+  }, [openPositions, prices.quotes, prices.fx, activeModel, portfolio?.startingCapital, portfolio?.baseCurrency, trRes.data]);
 
   useWindowStatus({
     source: activeModel ? `Model: ${activeModel.name}` : "Live book (no model selected)",
@@ -205,9 +217,10 @@ export default function Drift({ options }: FeaturePageProps) {
     const cmd = `TRADE ${row.symbol}`;
     setActiveTicker(row.symbol);
     setTradeHint(cmd);
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(cmd).catch(() => undefined);
-    }
+    openCommand("TRADE", {
+      ticker: row.symbol,
+      options: { side: row.deltaGbp >= 0 ? "buy" : "sell" },
+    });
   };
 
   const driftCols: Column<DriftRow>[] = [

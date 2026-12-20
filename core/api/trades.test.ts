@@ -297,3 +297,63 @@ describe("POST /api/securities/promote", () => {
     expect((await call("POST", "/api/securities/promote", { as: "trade", body: { ...body, currency: "US" } })).status).toBe(400);
   });
 });
+
+describe("portfolio settings PATCH and trade FX settlement", () => {
+  it("updates startingCapital, inceptionDate and benchmarkSymbol with optimistic locking", async () => {
+    const list0 = await call("GET", "/api/portfolio", { as: "view" });
+    expect(list0.json[0]).toMatchObject({ startingCapital: "10000", benchmarkSymbol: "SPY", version: 1 });
+    const patched = await call("PATCH", PF, {
+      as: "trade",
+      body: { version: 1, startingCapital: "25000", inceptionDate: "2026-10-26", benchmarkSymbol: "qqq" },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.json).toMatchObject({ startingCapital: "25000", inceptionDate: "2026-10-26", benchmarkSymbol: "QQQ", version: 2 });
+    const stale = await call("PATCH", PF, { as: "trade", body: { version: 1, startingCapital: "5000" } });
+    expect(stale.status).toBe(409);
+    const forbidden = await call("PATCH", PF, { as: "view", body: { version: 2, startingCapital: "5000" } });
+    expect(forbidden.status).toBe(403);
+  });
+
+  it("logs trade price and FX rate into prices_daily/fx_daily and creates/reverses linked CASH:USD legs atomically", async () => {
+    const r = await book({
+      quantity: "2",
+      price: "100",
+      fees: "5",
+      fxRate: "0.78",
+      settlementCurrency: "USD",
+      sizingMode: "gbp_notional",
+      execPriceSource: "yahoo",
+    });
+    expect(r.status).toBe(201);
+    expect(r.json.trade).toMatchObject({
+      fxRate: "0.78",
+      settlementCurrency: "USD",
+      sizingMode: "gbp_notional",
+      execPriceSource: "yahoo",
+    });
+    const positions = (await call("GET", `${PF}/positions`)).json;
+    const cashUsd = positions.find((p: { exchange: string; symbol: string }) => p.exchange === "CASH" && p.symbol === "USD");
+    expect(cashUsd).toMatchObject({ quantity: "-205", avgCost: "0.78" });
+    const pxRows = rows("SELECT close, source FROM prices_daily WHERE security_id = 's_msft' AND date = '2024-03-08'");
+    expect(pxRows).toEqual([{ close: "100", source: "yahoo" }]);
+    const fxRows = rows("SELECT pair, rate FROM fx_daily WHERE pair = 'USDGBP' AND date = '2024-03-08'");
+    expect(fxRows).toEqual([{ pair: "USDGBP", rate: "0.78" }]);
+
+    // Cancelling the equity trade reverses the linked CASH:USD leg atomically.
+    const cancelRes = await call("POST", `${PF}/trades/${r.json.trade.tradeId}/cancel`, { body: { version: 1 } });
+    expect(cancelRes.status).toBe(200);
+    const afterCancel = (await call("GET", `${PF}/positions`)).json;
+    expect(afterCancel).toEqual([]);
+  });
+
+  it("replaces the linked CASH:USD leg on amend", async () => {
+    const first = (await book({ quantity: "2", price: "100", fxRate: "0.78", settlementCurrency: "USD" })).json.trade;
+    const amendRes = await call("POST", `${PF}/trades/${first.tradeId}/amend`, {
+      body: buy({ version: 1, quantity: "3", price: "110", fxRate: "0.80", settlementCurrency: "USD" }),
+    });
+    expect(amendRes.status).toBe(201);
+    const positions = (await call("GET", `${PF}/positions`)).json;
+    const cashUsd = positions.find((p: { exchange: string; symbol: string }) => p.exchange === "CASH" && p.symbol === "USD");
+    expect(cashUsd).toMatchObject({ quantity: "-330", avgCost: "0.8" });
+  });
+});

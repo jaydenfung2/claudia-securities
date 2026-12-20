@@ -1,0 +1,79 @@
+/* Portfolio dashboard styles using theme tokens only. */
+.port-bar {
+  display: flex;
+  width: 100%;
+  height: 18px;
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+  background: var(--color-bg-panel);
+}
+.port-bar__seg {
+  height: 100%;
+  transition: width 0.2s ease;
+}
+.port-bar__seg--cash {
+  background: var(--color-muted);
+}
+.port-bar__seg--long {
+  background: var(--color-up);
+}
+.port-bar__seg--short {
+  background: var(--color-down);
+}
+.port-bar__seg--fx {
+  background: var(--color-accent);
+}
+.port-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 11px;
+}
+.port-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.port-legend__swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+}
+.port-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--color-border);
+}
+.port-badge--long {
+  color: var(--color-up);
+  border-color: var(--color-up);
+}
+.port-badge--short {
+  color: var(--color-down);
+  border-color: var(--color-down);
+}
+.port-ccy-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 11px;
+}
+.port-ccy-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 90px 64px;
+  align-items: center;
+  gap: 8px;
+}
+.port-ccy-track {
+  height: 8px;
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-border);
+}
+.port-ccy-fill {
+  height: 100%;
+  background: var(--color-accent);
+}

@@ -8,6 +8,22 @@ const columns: Column<Trade>[] = [
   { key: "side", header: "Side", render: (t) => t.side, sortValue: (t) => t.side },
   { key: "quantity", header: "Quantity", numeric: true, render: (t) => <Amount kind="qty" value={t.quantity} />, sortValue: (t) => Number(t.quantity) },
   { key: "price", header: "Price", numeric: true, render: (t) => <Amount kind="price" value={t.price} />, sortValue: (t) => Number(t.price) },
+  { key: "fxRate", header: "FX (→GBP)", numeric: true, render: (t) => (t.fxRate ? Number(t.fxRate).toFixed(4) : "–"), sortValue: (t) => (t.fxRate ? Number(t.fxRate) : null) },
+  {
+    key: "gbpNotional",
+    header: "GBP Value",
+    numeric: true,
+    render: (t) => {
+      const fx = t.currency === "GBP" ? 1 : t.currency === "GBX" ? 0.01 : t.fxRate ? Number(t.fxRate) : null;
+      if (fx === null || !Number.isFinite(fx)) return "–";
+      const val = Number(t.quantity) * Number(t.price) * fx;
+      return `£${val.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    },
+    sortValue: (t) => {
+      const fx = t.currency === "GBP" ? 1 : t.currency === "GBX" ? 0.01 : t.fxRate ? Number(t.fxRate) : null;
+      return fx !== null ? Number(t.quantity) * Number(t.price) * fx : null;
+    },
+  },
   { key: "fees", header: "Fees", numeric: true, render: (t) => <Amount kind="money" value={t.fees} />, sortValue: (t) => Number(t.fees) },
   { key: "currency", header: "Ccy", render: (t) => t.currency },
   { key: "status", header: "Status", render: (t) => t.status, sortValue: (t) => t.status },

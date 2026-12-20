@@ -15,6 +15,10 @@ export interface SyncPortfolio {
   portfolioId: string;
   name: string;
   baseCurrency: string;
+  startingCapital?: string;
+  inceptionDate?: string | null;
+  benchmarkSymbol?: string;
+  version?: number;
   [extra: string]: unknown;
 }
 

@@ -291,7 +291,7 @@ const promoteSchema = z.strictObject({
   symbol: symbolField,
   exchange: exchangeField,
   name: z.string().trim().min(1).max(200),
-  assetClass: z.enum(["equity", "etf"]),
+  assetClass: z.enum(["equity", "etf", "cash"]),
   currency: createSchema.shape.currency,
 });
 

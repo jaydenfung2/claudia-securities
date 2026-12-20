@@ -311,7 +311,17 @@ describe("portfolio API", () => {
     const { status, json } = await call("GET", "/api/portfolio", { as: "view" });
     expect(status).toBe(200);
     expect(json).toEqual([
-      { portfolioId: "p1", name: "Main fund", baseCurrency: "GBP", strategy: "Long/short", createdAt: expect.any(String), version: 1 },
+      {
+        portfolioId: "p1",
+        name: "Main fund",
+        baseCurrency: "GBP",
+        strategy: "Long/short",
+        startingCapital: "10000",
+        inceptionDate: null,
+        benchmarkSymbol: "SPY",
+        createdAt: expect.any(String),
+        version: 1,
+      },
     ]);
   });
 

@@ -274,6 +274,18 @@ const checks = [
       assert(io > 0, "Yahoo institutionOwnership empty");
       assert(typeof sr === "number", "Yahoo shortRatio missing");
 
+      const aznRes = await nativeExternalGet("yahoo", "/v8/finance/chart/AZN.L?range=5d&interval=1d");
+      const aznMeta = JSON.parse(aznRes.body)?.chart?.result?.[0]?.meta;
+      assert(aznMeta?.currency === "GBp" && Number(aznMeta?.regularMarketPrice) > 0, "Yahoo AZN.L chart invalid");
+
+      const kozRes = await nativeExternalGet("yahoo", "/v8/finance/chart/KOZ1.F?range=5d&interval=1d");
+      const kozMeta = JSON.parse(kozRes.body)?.chart?.result?.[0]?.meta;
+      assert(kozMeta?.currency === "EUR" && Number(kozMeta?.regularMarketPrice) > 0, "Yahoo KOZ1.F chart invalid");
+
+      const fxRes = await nativeExternalGet("yahoo", "/v8/finance/chart/USDGBP=X?range=5d&interval=1d");
+      const fxMeta = JSON.parse(fxRes.body)?.chart?.result?.[0]?.meta;
+      assert(Number(fxMeta?.regularMarketPrice) > 0, "Yahoo USDGBP=X chart invalid");
+
       const cargoEnv = { ...process.env };
       if (process.platform === "win32" && process.env.USERPROFILE) {
         cargoEnv.PATH = `${join(process.env.USERPROFILE, ".cargo", "bin")};${cargoEnv.PATH ?? ""}`;
@@ -289,7 +301,7 @@ const checks = [
         assert(!r.error && r.status === 0, `Rust reqwest live Yahoo test failed:\n${r.stderr || r.stdout}`);
         rustNote = "Rust reqwest verified";
       }
-      return `NVDA history=${eh}, holders=${io}, shortRatio=${sr} (${rustNote})`;
+      return `NVDA history=${eh}, holders=${io}, AZN.L=${aznMeta.regularMarketPrice}p, KOZ1.F=${kozMeta.regularMarketPrice}EUR, USDGBP=${fxMeta.regularMarketPrice} (${rustNote})`;
     },
   },
   {

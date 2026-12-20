@@ -213,7 +213,9 @@ export function priceStatus(
 ): { source: string; dataAgeSeconds: number | null; stale: boolean } {
   const shown = rows.map((p) => view.quotes[p.securityId]).filter((q): q is Quote => q !== undefined);
   if (shown.length === 0) return { source: "book · no prices", dataAgeSeconds: null, stale: false };
-  const liveQuotes = shown.filter((q) => q.source === "twelvedata");
+  const liveQuotes = shown.filter((q) => q.source === "twelvedata" || q.source === "yahoo");
+  const hasTd = liveQuotes.some((q) => q.source === "twelvedata");
+  const hasYahoo = liveQuotes.some((q) => q.source === "yahoo");
   const live = liveQuotes.map((q) => Date.parse(q.asOf));
   const from = live.length > 0 ? Math.min(...live) : fetchedAt ? Date.parse(fetchedAt) : now;
   const age = Math.max(0, Math.round((now - from) / 1000));
@@ -221,10 +223,11 @@ export function priceStatus(
   const manual = shown.length - liveQuotes.length;
   const parts: string[] = [];
   if (liveQuotes.length > 0) {
+    const providerLabel = hasTd && hasYahoo ? "Twelve Data + Yahoo Finance" : hasYahoo ? "Yahoo Finance" : "Twelve Data";
     parts.push(
       liveQuotes.some((q) => q.marketOpen === true)
-        ? `Twelve Data · prices up to ${Math.round(age / 60)} min old`
-        : "Twelve Data · last close",
+        ? `${providerLabel} · prices up to ${Math.round(age / 60)} min old`
+        : `${providerLabel} · last close`,
     );
   }
   if (manual > 0) parts.push("typed-in closes");

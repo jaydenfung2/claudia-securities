@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Position } from "@shared/api";
+import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Position, type Trade } from "@shared/api";
 import { fetchCboeQuote, usePrices } from "@shared/market";
+import { evaluatePortfolio } from "@shared/portfolio/valuation";
 import type { DailyClosePoint, RiskLimit, RiskPositionInput } from "./types";
 
 const HISTORY_TTL_MS = 10 * 60_000;
@@ -46,7 +47,11 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
   const posPath = port.portfolio
     ? `/api/portfolio/${encodeURIComponent(port.portfolio.portfolioId)}/positions`
     : null;
+  const trPath = port.portfolio
+    ? `/api/portfolio/${encodeURIComponent(port.portfolio.portfolioId)}/trades?limit=200`
+    : null;
   const posRes = useApi<Position[]>(posPath);
+  const trRes = useApi<Trade[]>(trPath);
   const limitsRes = useApi<{ limits: RiskLimit[] }>("/api/risk/limits");
 
   const activePositions = useMemo(() => {
@@ -141,12 +146,20 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       });
     }
 
+    const val = evaluatePortfolio({
+      startingCapital: port.portfolio?.startingCapital ?? "10000",
+      baseCurrency: port.portfolio?.baseCurrency ?? "GBP",
+      trades: trRes.data ?? [],
+      quotes: prices.quotes,
+      fx: prices.fx,
+    });
+
     return {
       positions: out,
       unpricedCount: unpriced,
-      navGbp: totalNet > 0 ? totalNet : totalGross,
+      navGbp: trRes.data && trRes.data.length > 0 ? val.totalNavGbp : totalNet > 0 ? totalNet : totalGross,
     };
-  }, [activePositions, prices.quotes, prices.fx, cboeQuotes]);
+  }, [activePositions, prices.quotes, prices.fx, cboeQuotes, port.portfolio?.startingCapital, port.portfolio?.baseCurrency, trRes.data]);
 
   const listingKey = useMemo(
     () => activePositions.map((p) => `${p.symbol.toUpperCase()}=${p.exchange}:${p.symbol}`).sort().join("|"),

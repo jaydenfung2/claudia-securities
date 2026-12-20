@@ -14,6 +14,10 @@ export const EXCHANGE_PREFIX_TO_MIC: Readonly<Record<string, string>> = {
   LN: "XLON",
   TSX: "XTSE",
   XETRA: "XETR",
+  ETR: "XETR",
+  FRA: "XFRA",
+  BATS: "BATS",
+  CBOE: "BATS",
   HKEX: "XHKG",
   ASX: "XASX",
 };

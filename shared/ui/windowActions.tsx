@@ -27,3 +27,18 @@ export const OptionsContext = createContext<SetOptions>(() => undefined);
 export function useSetOptions(): SetOptions {
   return useContext(OptionsContext);
 }
+
+/** Opens a command in a terminal window (used by PORT quick actions, REBAL trade buttons, etc.). */
+export type OpenCommandOptions = {
+  ticker?: string | null;
+  subpage?: string;
+  options?: Record<string, string>;
+  mode?: "split" | "tab" | "replace";
+};
+export type OpenCommand = (command: string, opts?: OpenCommandOptions) => void;
+
+export const OpenCommandContext = createContext<OpenCommand>(() => undefined);
+
+export function useOpenCommand(): OpenCommand {
+  return useContext(OpenCommandContext);
+}

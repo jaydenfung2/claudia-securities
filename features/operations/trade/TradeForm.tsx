@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, errorText, type Position, type Trade, type TradeBody, type TradeResult, type TradeSide } from "@shared/api";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  api,
+  errorText,
+  type Position,
+  type QuotesResponse,
+  type SizingMode,
+  type Trade,
+  type TradeBody,
+  type TradeResult,
+  type TradeSide,
+} from "@shared/api";
 import { formatDay, todayUk } from "@shared/format";
+import { computeSizing, evaluatePortfolio } from "@shared/portfolio/valuation";
 import {
   amountText,
   Button,
@@ -8,17 +19,16 @@ import {
   FormMessage,
   NumberField,
   SecurityPicker,
-  Select,
   TextField,
 } from "@shared/ui";
 import type { SecurityHit } from "@shell/commandBar/tickerLookup";
 import { crossingWarning, computePreTradeImpact, signedQty, type RiskLimitLite } from "./tradeMath";
 
 const SIDES: { value: TradeSide; label: string }[] = [
-  { value: "buy", label: "buy" },
-  { value: "sell", label: "sell" },
-  { value: "short", label: "short" },
-  { value: "cover", label: "cover" },
+  { value: "buy", label: "Buy" },
+  { value: "sell", label: "Sell" },
+  { value: "short", label: "Short" },
+  { value: "cover", label: "Cover" },
 ];
 
 export function hitFromTrade(t: Trade): SecurityHit {
@@ -35,32 +45,63 @@ export function confirmationText(verb: string, trade: Trade, position: Position)
   return `${verb} ${trade.side} ${qty} ${trade.symbol} at ${price} ${trade.currency}, trade date ${formatDay(trade.tradeDate)}. ${pos}.`;
 }
 
+function cleanDec(n: number, dp = 6): string {
+  if (!Number.isFinite(n)) return "";
+  return Number(n.toFixed(dp)).toString();
+}
+
 export interface TradeFormProps {
   portfolioId: string;
+  startingCapital?: string;
+  baseCurrency?: string;
   /** Amend mode prefills from this trade and sends its version. */
   amending?: Trade;
   /** Security to start on (from the ticker). Ignored when amending. */
   preset?: SecurityHit | null;
+  presetSide?: TradeSide;
+  presetQty?: string;
   onDone: (result: TradeResult, verb: string) => void;
   onCancel?: () => void;
 }
 
-/** New-trade and amend form. Enter books (or confirms a pending warning). Input is kept on any error. */
-export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: TradeFormProps) {
-  const [side, setSide] = useState<TradeSide>(amending?.side ?? "buy");
+/** Fast paper execution & amend form with live quote/FX autofill, synced sizing modes, and FX settlement. */
+export function TradeForm({
+  portfolioId,
+  startingCapital = "10000",
+  baseCurrency = "GBP",
+  amending,
+  preset,
+  presetSide,
+  presetQty,
+  onDone,
+  onCancel,
+}: TradeFormProps) {
+  const [side, setSide] = useState<TradeSide>(amending?.side ?? presetSide ?? "buy");
   const [security, setSecurity] = useState<SecurityHit | null>(amending ? hitFromTrade(amending) : (preset ?? null));
-  const [quantity, setQuantity] = useState(amending?.quantity ?? "");
+  const [quantity, setQuantity] = useState(amending?.quantity ?? presetQty ?? "");
   const [price, setPrice] = useState(amending?.price ?? "");
+  const [fxRate, setFxRate] = useState(amending?.fxRate ?? "");
+  const [execPriceSource, setExecPriceSource] = useState<string>(amending?.execPriceSource ?? "manual");
+  const [sizingMode, setSizingMode] = useState<SizingMode>("shares");
+  const [gbpNotionalInput, setGbpNotionalInput] = useState("");
+  const [pctNavInput, setPctNavInput] = useState("");
+  const [pctCapInput, setPctCapInput] = useState("");
+  const [settlementMode, setSettlementMode] = useState<"home" | "fx">(
+    amending?.settlementCurrency && amending.settlementCurrency !== baseCurrency ? "fx" : "home",
+  );
   const [fees, setFees] = useState(amending && amending.fees !== "0" ? amending.fees : "");
   const [tradeDate, setTradeDate] = useState(amending?.tradeDate ?? todayUk());
   const [settleDate, setSettleDate] = useState(amending?.settleDate ?? "");
   const [note, setNote] = useState(amending?.note ?? "");
+  const [quoteLoading, setQuoteLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [riskLimits, setRiskLimits] = useState<RiskLimitLite[]>([]);
   const [positionsSnap, setPositionsSnap] = useState<Position[]>([]);
+  const [tradesSnap, setTradesSnap] = useState<Trade[]>([]);
   const touchedSecurity = useRef(false);
+  const lastFetchedId = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -76,25 +117,179 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
         if (alive && Array.isArray(rows)) setPositionsSnap(rows);
       })
       .catch(() => undefined);
+    void api
+      .get<Trade[]>(`/api/portfolio/${encodeURIComponent(portfolioId)}/trades?limit=200`)
+      .then((rows) => {
+        if (alive && Array.isArray(rows)) setTradesSnap(rows);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
   }, [portfolioId]);
 
-  // A ticker that resolves after the form opened fills the security, unless the user already chose one.
   useEffect(() => {
     if (!amending && preset && !touchedSecurity.current) setSecurity(preset);
   }, [preset, amending]);
 
-  const fingerprint = JSON.stringify([side, security?.securityId, quantity, price, fees, tradeDate, settleDate, note]);
-  const impact = (() => {
+  useEffect(() => {
+    if (!amending && presetSide) setSide(presetSide);
+  }, [presetSide, amending]);
+
+  useEffect(() => {
+    if (!amending && presetQty) {
+      setQuantity(presetQty);
+      setSizingMode("shares");
+    }
+  }, [presetQty, amending]);
+
+  const portfolioSnap = useMemo(
+    () => evaluatePortfolio({ startingCapital, baseCurrency, trades: tradesSnap }),
+    [startingCapital, baseCurrency, tradesSnap],
+  );
+
+  const secCcy = security?.currency?.toUpperCase() ?? baseCurrency;
+  const isForeign = secCcy !== baseCurrency.toUpperCase() && secCcy !== "GBX" && security?.exchange !== "CASH";
+  const fxNum = secCcy === baseCurrency.toUpperCase()
+    ? 1
+    : secCcy === "GBX" && baseCurrency.toUpperCase() === "GBP"
+      ? 0.01
+      : Number(fxRate) > 0
+        ? Number(fxRate)
+        : 0;
+
+  const heldForeignCash = useMemo(() => {
+    if (!isForeign) return 0;
+    const cashPos = positionsSnap.find((p) => p.exchange === "CASH" && p.symbol.toUpperCase() === secCcy);
+    return cashPos ? Number(cashPos.quantity) : 0;
+  }, [isForeign, positionsSnap, secCcy]);
+
+  const fetchLiveQuote = useCallback(
+    async (sec: SecurityHit, force = false) => {
+      if (!force && lastFetchedId.current === sec.securityId) return;
+      lastFetchedId.current = sec.securityId;
+      setQuoteLoading(true);
+      try {
+        const res = await api.get<QuotesResponse>(
+          `/api/market/quotes?ids=${encodeURIComponent(sec.securityId)}&base=${encodeURIComponent(baseCurrency)}`,
+        );
+        const q = res?.quotes?.[sec.securityId];
+        if (q && Number(q.price) > 0) {
+          setPrice(q.price);
+          setExecPriceSource(q.source);
+        }
+        const c = sec.currency.toUpperCase();
+        if (c === baseCurrency.toUpperCase()) setFxRate("1");
+        else if (c === "GBX" && baseCurrency.toUpperCase() === "GBP") setFxRate("0.01");
+        else if (res?.fx?.[c]?.rate) setFxRate(res.fx[c]!.rate);
+      } catch {
+        // Leave existing values editable on quote lookup error.
+      } finally {
+        setQuoteLoading(false);
+      }
+    },
+    [baseCurrency],
+  );
+
+  // Autofill live quote & FX when a security is picked (never overwrite amend values automatically).
+  useEffect(() => {
+    if (amending || !security) return;
+    if (security.currency.toUpperCase() === baseCurrency.toUpperCase()) setFxRate("1");
+    else if (security.currency.toUpperCase() === "GBX" && baseCurrency.toUpperCase() === "GBP") setFxRate("0.01");
+    void fetchLiveQuote(security, false);
+  }, [security, amending, baseCurrency, fetchLiveQuote]);
+
+  const syncFromSizing = (mode: SizingMode, raw: string) => {
+    setPending(null);
+    setSizingMode(mode);
+    if (mode === "shares") setQuantity(raw);
+    if (mode === "gbp_notional") setGbpNotionalInput(raw);
+    if (mode === "pct_nav") setPctNavInput(raw);
+    if (mode === "pct_capital") setPctCapInput(raw);
+
+    const v = Number(raw);
+    const pxNum = Number(price);
+    const res = computeSizing({
+      mode,
+      value: v,
+      priceLocal: pxNum,
+      fxRateToGbp: fxNum > 0 ? fxNum : 1,
+      navGbp: portfolioSnap.totalNavGbp,
+      startingCapitalGbp: portfolioSnap.startingCapitalGbp,
+    });
+    if (!res) return;
+    if (mode !== "shares") setQuantity(cleanDec(res.shares, 6));
+    if (mode !== "gbp_notional") setGbpNotionalInput(cleanDec(res.gbpNotional, 2));
+    if (mode !== "pct_nav") setPctNavInput(cleanDec(res.pctNav, 2));
+    if (mode !== "pct_capital") setPctCapInput(cleanDec(res.pctCapital, 2));
+  };
+
+  // Recompute derived sizing displays when price or FX updates while keeping active mode value.
+  useEffect(() => {
+    const pxNum = Number(price);
+    if (!(pxNum > 0) || !(fxNum > 0)) return;
+    const activeRaw =
+      sizingMode === "shares" ? quantity : sizingMode === "gbp_notional" ? gbpNotionalInput : sizingMode === "pct_nav" ? pctNavInput : pctCapInput;
+    if (activeRaw === "") return;
+    const res = computeSizing({
+      mode: sizingMode,
+      value: Number(activeRaw),
+      priceLocal: pxNum,
+      fxRateToGbp: fxNum,
+      navGbp: portfolioSnap.totalNavGbp,
+      startingCapitalGbp: portfolioSnap.startingCapitalGbp,
+    });
+    if (!res) return;
+    if (sizingMode !== "shares") setQuantity(cleanDec(res.shares, 6));
+    if (sizingMode !== "gbp_notional") setGbpNotionalInput(cleanDec(res.gbpNotional, 2));
+    if (sizingMode !== "pct_nav") setPctNavInput(cleanDec(res.pctNav, 2));
+    if (sizingMode !== "pct_capital") setPctCapInput(cleanDec(res.pctCapital, 2));
+  }, [price, fxNum, sizingMode, portfolioSnap.totalNavGbp, portfolioSnap.startingCapitalGbp]);
+
+  const fingerprint = JSON.stringify([side, security?.securityId, quantity, price, fxRate, settlementMode, fees, tradeDate, settleDate, note]);
+
+  const impact = useMemo(() => {
     if (!security) return null;
     const qtyNum = Number(quantity);
     const pxNum = Number(price);
     const curPos = Number(positionsSnap.find((p) => p.securityId === security.securityId)?.quantity ?? 0);
-    const gross = positionsSnap.reduce((acc, p) => acc + Math.abs(Number(p.quantity) * Number(p.avgCost)), 0);
-    return computePreTradeImpact(curPos, side, qtyNum, pxNum, gross, riskLimits);
-  })();
+    const effFx = fxNum > 0 ? fxNum : 1;
+    const localNotional = qtyNum * pxNum;
+    const gbpNotional = localNotional * effFx;
+    const basic = computePreTradeImpact(curPos, side, qtyNum, pxNum * effFx, Math.max(portfolioSnap.grossExposureGbp, portfolioSnap.totalNavGbp), riskLimits);
+    if (!basic) return null;
+    const feesGbp = (Number(fees) || 0) * effFx;
+    const useFxCash = isForeign && settlementMode === "fx";
+    const postFreeCash = useFxCash
+      ? portfolioSnap.freeCashGbp
+      : side === "buy"
+        ? portfolioSnap.freeCashGbp - gbpNotional - feesGbp
+        : side === "sell"
+          ? portfolioSnap.freeCashGbp + gbpNotional - feesGbp
+          : portfolioSnap.freeCashGbp - feesGbp;
+    const postShortProceeds =
+      side === "short"
+        ? portfolioSnap.shortProceedsGbp + gbpNotional
+        : side === "cover"
+          ? Math.max(0, portfolioSnap.shortProceedsGbp - gbpNotional)
+          : portfolioSnap.shortProceedsGbp;
+    const nav = portfolioSnap.totalNavGbp || 1;
+    const deltaSigned = side === "buy" || side === "cover" ? gbpNotional : -gbpNotional;
+    const oldVal = curPos * pxNum * effFx;
+    const newVal = (curPos + (side === "buy" || side === "cover" ? qtyNum : -qtyNum)) * pxNum * effFx;
+    const postGross = Math.max(0, portfolioSnap.grossExposureGbp - Math.abs(oldVal) + Math.abs(newVal));
+    const postNet = portfolioSnap.netExposureGbp + deltaSigned;
+    return {
+      ...basic,
+      localNotional,
+      gbpNotional,
+      postFreeCash,
+      postShortProceeds,
+      postGrossPct: (postGross / nav) * 100,
+      postNetPct: (postNet / nav) * 100,
+      postWeightNavPct: (Math.abs(newVal) / nav) * 100,
+    };
+  }, [security, quantity, price, fxNum, positionsSnap, side, fees, isForeign, settlementMode, portfolioSnap, riskLimits]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -103,6 +298,7 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
     if (!security) return fail("Choose a security.");
     if (!(Number(quantity) > 0)) return fail("Enter a quantity above zero.");
     if (price === "" || price === "." || !Number.isFinite(Number(price))) return fail("Enter a price.");
+    if (isForeign && !(Number(fxRate) > 0)) return fail(`Enter a valid ${secCcy} to ${baseCurrency} FX rate.`);
     if (tradeDate === "") return fail("Enter a trade date.");
     if (tradeDate > todayUk()) return fail("Trade date cannot be in the future.");
     if (settleDate !== "" && settleDate < tradeDate) return fail("Settle date cannot be before the trade date.");
@@ -122,12 +318,17 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
           return;
         }
       }
+      const effectiveFx = isForeign ? fxRate.trim() : secCcy === "GBX" ? "0.01" : "1";
       const body: TradeBody = {
         securityId: security.securityId,
         side,
         quantity,
         price,
         tradeDate,
+        fxRate: effectiveFx,
+        settlementCurrency: isForeign && settlementMode === "fx" ? secCcy : baseCurrency,
+        sizingMode,
+        execPriceSource: execPriceSource || "manual",
         ...(fees !== "" ? { fees } : {}),
         ...(settleDate !== "" ? { settleDate } : {}),
         ...(note.trim() !== "" ? { note: note.trim() } : {}),
@@ -141,14 +342,19 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
       setMessage({ kind: "success", text: confirmationText(verb, result.trade, result.position) });
       if (!amending) {
         setQuantity("");
-        setPrice("");
+        setGbpNotionalInput("");
+        setPctNavInput("");
+        setPctCapInput("");
         setFees("");
         setSettleDate("");
         setNote("");
+        void api
+          .get<Trade[]>(`/api/portfolio/${encodeURIComponent(portfolioId)}/trades?limit=200`)
+          .then((rows) => Array.isArray(rows) && setTradesSnap(rows))
+          .catch(() => undefined);
       }
       onDone(result, verb);
     } catch (err) {
-      // The typed values stay, so the user can fix the line or refresh and try again.
       setPending(null);
       setMessage({ kind: "error", text: errorText(err, { versioned: !!amending }) });
     } finally {
@@ -161,29 +367,118 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
     set(v);
   };
 
+  const inverseFx = fxNum > 0 ? (1 / fxNum).toFixed(4) : null;
+
   return (
     <form className="ui-form" onSubmit={(e) => void submit(e)} aria-label={amending ? "Amend trade" : "New trade"}>
-      <Select label="Side" value={side} onChange={(v) => edited(setSide)(v as TradeSide)} options={SIDES} />
+      <div className="rs-group" role="group" aria-label="Side" style={{ marginBottom: 6 }}>
+        <span className="rs-group__label">Side</span>
+        {SIDES.map((s) => (
+          <Button
+            key={s.value}
+            type="button"
+            className={side === s.value ? "rs-on" : ""}
+            aria-pressed={side === s.value}
+            onClick={() => edited(setSide)(s.value)}
+          >
+            {s.label}
+          </Button>
+        ))}
+      </div>
+
       <SecurityPicker
         value={security}
         onChange={(s) => {
           touchedSecurity.current = true;
+          lastFetchedId.current = null;
+          setSettlementMode("home");
           edited(setSecurity)(s);
         }}
         hint="Not listed? US tickers appear automatically. For other markets an admin adds it with SEC ADD."
         autoFocus={!security}
       />
-      <NumberField label="Quantity" value={quantity} onChange={edited(setQuantity)} autoFocus={!!security} />
-      <NumberField label="Price" value={price} onChange={edited(setPrice)} />
-      <NumberField label="Fees" value={fees} onChange={edited(setFees)} placeholder="0" />
-      <DateField label="Trade date" value={tradeDate} onChange={edited(setTradeDate)} max={todayUk()} />
-      <DateField label="Settle date" value={settleDate} onChange={edited(setSettleDate)} optional hint="Blank means auto, T+2 business days." />
+
+      <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+        <NumberField
+          label={`Price (${secCcy})`}
+          value={price}
+          onChange={(v) => {
+            setExecPriceSource("manual");
+            edited(setPrice)(v);
+          }}
+        />
+        {security && (
+          <Button type="button" disabled={quoteLoading} onClick={() => void fetchLiveQuote(security, true)}>
+            {quoteLoading ? "Loading…" : "Refresh quote"}
+          </Button>
+        )}
+        <span className="muted" style={{ fontSize: 11, paddingBottom: 6 }}>
+          Source: <strong>{execPriceSource}</strong>
+        </span>
+      </div>
+
+      {isForeign && (
+        <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
+          <NumberField
+            label={`FX rate (${baseCurrency} per 1 ${secCcy})`}
+            value={fxRate}
+            onChange={edited(setFxRate)}
+          />
+          {inverseFx && (
+            <span className="muted" style={{ fontSize: 11, paddingBottom: 6 }}>
+              1 {baseCurrency} = {inverseFx} {secCcy}
+            </span>
+          )}
+        </div>
+      )}
+
+      {isForeign && (
+        <div className="rs-group" role="group" aria-label="FX settlement" style={{ margin: "4px 0" }}>
+          <span className="rs-group__label">Settle from</span>
+          <Button
+            type="button"
+            className={settlementMode === "home" ? "rs-on" : ""}
+            aria-pressed={settlementMode === "home"}
+            onClick={() => edited(setSettlementMode)("home")}
+          >
+            Convert {side === "buy" || side === "cover" ? "from" : "to"} {baseCurrency}
+          </Button>
+          <Button
+            type="button"
+            className={settlementMode === "fx" ? "rs-on" : ""}
+            aria-pressed={settlementMode === "fx"}
+            onClick={() => edited(setSettlementMode)("fx")}
+          >
+            {side === "buy" || side === "cover"
+              ? `Use ${secCcy} balance (${heldForeignCash.toFixed(2)})`
+              : `Hold proceeds in ${secCcy}`}
+          </Button>
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+        <NumberField label="Quantity" value={quantity} onChange={(v) => syncFromSizing("shares", v)} autoFocus={!!security} />
+        <NumberField label="GBP Notional (£)" value={gbpNotionalInput} onChange={(v) => syncFromSizing("gbp_notional", v)} />
+        <NumberField label="% of NAV" value={pctNavInput} onChange={(v) => syncFromSizing("pct_nav", v)} />
+        <NumberField label="% of Start Cap" value={pctCapInput} onChange={(v) => syncFromSizing("pct_capital", v)} />
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8 }}>
+        <NumberField label="Fees" value={fees} onChange={edited(setFees)} placeholder="0" />
+        <DateField label="Trade date" value={tradeDate} onChange={edited(setTradeDate)} max={todayUk()} />
+        <DateField label="Settle date" value={settleDate} onChange={edited(setSettleDate)} optional hint="Auto T+2 if blank." />
+      </div>
       <TextField label="Note" value={note} onChange={edited(setNote)} maxLength={500} />
+
       {impact && (
         <div className="muted" style={{ fontSize: 11, margin: "4px 0" }} data-testid="pretrade-impact">
-          Pre-trade: notional {impact.tradeNotional.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {security?.currency ?? ""},
-          post qty {impact.newQty.toLocaleString("en-GB", { maximumFractionDigits: 4 })}
-          {impact.postWeightPct !== null ? `, est. weight ${impact.postWeightPct.toFixed(1)}%` : ""}
+          Notional {impact.localNotional.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {secCcy} (
+          £{impact.gbpNotional.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+          {" · "}Post qty {impact.newQty.toLocaleString("en-GB", { maximumFractionDigits: 4 })}
+          {" · "}Wt {impact.postWeightNavPct.toFixed(1)}% NAV
+          {" · "}Post Free Cash £{impact.postFreeCash.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {" · "}Short Proc. £{impact.postShortProceeds.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          {" · "}Gross {impact.postGrossPct.toFixed(1)}% / Net {impact.postNetPct.toFixed(1)}%
           {impact.limitBreaches.length > 0 && (
             <span style={{ color: "var(--color-down)", fontWeight: "bold", marginLeft: 8 }}>
               {impact.limitBreaches.join(" | ")}
@@ -191,6 +486,7 @@ export function TradeForm({ portfolioId, amending, preset, onDone, onCancel }: T
           )}
         </div>
       )}
+
       <div className="ui-form-actions">
         <Button type="submit" primary disabled={busy}>
           {pending === fingerprint ? (amending ? "Amend it" : "Book it") : amending ? "Amend" : "Book"}

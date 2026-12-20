@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
-import { ActiveTickerContext, OptionsContext, SubpageContext, WindowStatusContext, type WindowStatus } from "@shared/ui";
+import {
+  ActiveTickerContext,
+  OpenCommandContext,
+  OptionsContext,
+  SubpageContext,
+  WindowStatusContext,
+  type OpenCommandOptions,
+  type WindowStatus,
+} from "@shared/ui";
 import { formatClock } from "@shell/clock";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
@@ -136,6 +144,25 @@ function FrameInner({ win }: { win: WindowState }) {
     [setOptions, win.id],
   );
 
+  const openCommand = useCallback(
+    (command: string, opts?: OpenCommandOptions) => {
+      const m = registry.resolve(command);
+      if (!m) return;
+      useWindowsStore.getState().openWindow({
+        content: {
+          kind: "open",
+          command: m.command,
+          subpage: (opts?.subpage ?? "").toUpperCase(),
+          options: opts?.options ?? {},
+        },
+        ticker: opts?.ticker ?? null,
+        takesTicker: m.ticker !== "none",
+        mode: opts?.mode ?? "split",
+      });
+    },
+    [registry],
+  );
+
   const c = win.content;
   const manifest = c.kind === "open" ? registry.resolve(c.command) : undefined;
   const tabs = useMemo(() => (manifest ? Object.entries(manifest.subpages) : []), [manifest]);
@@ -165,6 +192,7 @@ function FrameInner({ win }: { win: WindowState }) {
       <ActiveTickerContext.Provider value={setTicker}>
         <SubpageContext.Provider value={openSubpage}>
           <OptionsContext.Provider value={patchOptions}>
+          <OpenCommandContext.Provider value={openCommand}>
           <section
             className={focused ? "win win--focused" : "win"}
             aria-label={parts.join(" ")}
@@ -202,6 +230,7 @@ function FrameInner({ win }: { win: WindowState }) {
               )}
             </footer>
           </section>
+          </OpenCommandContext.Provider>
           </OptionsContext.Provider>
         </SubpageContext.Provider>
       </ActiveTickerContext.Provider>

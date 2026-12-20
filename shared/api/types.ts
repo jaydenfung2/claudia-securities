@@ -16,6 +16,7 @@ export interface Position {
 
 export type TradeSide = "buy" | "sell" | "short" | "cover";
 export type TradeStatus = "booked" | "cancelled" | "amended";
+export type SizingMode = "shares" | "gbp_notional" | "pct_nav" | "pct_capital";
 
 /** A row of GET /api/portfolio/:id/trades, newest first. */
 export interface Trade {
@@ -35,6 +36,14 @@ export interface Trade {
   status: TradeStatus;
   supersedes: string | null;
   note: string | null;
+  /** GBP per 1 unit of trade currency (0.01 for GBX, 1 for GBP). Null on legacy rows. */
+  fxRate?: string | null;
+  /** Settlement currency (e.g. GBP, USD). Null defaults to portfolio base currency. */
+  settlementCurrency?: string | null;
+  sizingMode?: string | null;
+  execPriceSource?: string | null;
+  /** Points to parent equity trade when this row is an auto-booked CASH:<CCY> leg. */
+  linkedTradeId?: string | null;
   /** Initials of the user who booked it. */
   createdBy: string;
   /** ISO UTC */
@@ -52,6 +61,10 @@ export interface TradeBody {
   tradeDate: string;
   settleDate?: string;
   note?: string;
+  fxRate?: string;
+  settlementCurrency?: string;
+  sizingMode?: SizingMode;
+  execPriceSource?: string;
 }
 
 /** Response of book, amend and cancel. */

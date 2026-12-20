@@ -21,7 +21,7 @@ import {
   computeXirr,
 } from "../attrMath";
 import type { MonthlyReturnRow } from "../types";
-import { formatPct, formatRatio, RANGE_OPTIONS, rebaseCurve, useAttrData } from "../useAttrData";
+import { formatMoney, formatPct, formatRatio, RANGE_OPTIONS, rebaseCurve, useAttrData, type PositionSnapshot } from "../useAttrData";
 
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -253,6 +253,61 @@ export default function Summary({ options }: FeaturePageProps) {
                 />
               )}
             </div>
+          </div>
+
+          <div className="rs-card">
+            <h3 className="rs-card__title">Local Return vs FX Impact Attribution</h3>
+            {data.snapshots.length === 0 ? (
+              <EmptyState>No open positions for return attribution.</EmptyState>
+            ) : (
+              <DataTable<PositionSnapshot>
+                label="Local vs FX return attribution"
+                columns={[
+                  { key: "symbol", header: "Symbol", sortValue: (r) => r.symbol, render: (r) => <strong>{r.symbol}</strong> },
+                  { key: "ccy", header: "Ccy", sortValue: (r) => r.currency, render: (r) => r.currency },
+                  { key: "wt", header: "Weight %", numeric: true, sortValue: (r) => r.weightNav, render: (r) => formatPct(r.weightNav * 100, 2) },
+                  {
+                    key: "local",
+                    header: "Local %",
+                    numeric: true,
+                    sortValue: (r) => r.localReturnPct,
+                    render: (r) => <span className={(r.localReturnPct ?? 0) > 0 ? "rs-up" : (r.localReturnPct ?? 0) < 0 ? "rs-down" : "rs-muted"}>{formatPct(r.localReturnPct, 2, true)}</span>,
+                  },
+                  {
+                    key: "fx",
+                    header: "FX %",
+                    numeric: true,
+                    sortValue: (r) => r.fxImpactPct,
+                    render: (r) => <span className={(r.fxImpactPct ?? 0) > 0 ? "rs-up" : (r.fxImpactPct ?? 0) < 0 ? "rs-down" : "rs-muted"}>{formatPct(r.fxImpactPct, 2, true)}</span>,
+                  },
+                  {
+                    key: "totalPct",
+                    header: "Total GBP %",
+                    numeric: true,
+                    sortValue: (r) => r.totalGbpReturnPct,
+                    render: (r) => <span className={(r.totalGbpReturnPct ?? 0) > 0 ? "rs-up" : (r.totalGbpReturnPct ?? 0) < 0 ? "rs-down" : "rs-muted"}>{formatPct(r.totalGbpReturnPct, 2, true)}</span>,
+                  },
+                  {
+                    key: "upnl",
+                    header: "Unreal. (£)",
+                    numeric: true,
+                    sortValue: (r) => r.unrealizedPnlBase,
+                    render: (r) => <span className={r.unrealizedPnlBase > 0 ? "rs-up" : r.unrealizedPnlBase < 0 ? "rs-down" : "rs-muted"}>{formatMoney(r.unrealizedPnlBase, data.baseCurrency)}</span>,
+                  },
+                  {
+                    key: "rpnl",
+                    header: "Real. (£)",
+                    numeric: true,
+                    sortValue: (r) => r.realisedPnlGbp,
+                    render: (r) => <span className={r.realisedPnlGbp > 0 ? "rs-up" : r.realisedPnlGbp < 0 ? "rs-down" : "rs-muted"}>{formatMoney(r.realisedPnlGbp, data.baseCurrency)}</span>,
+                  },
+                ]}
+                rows={data.snapshots}
+                rowKey={(r) => r.securityId}
+                initialSort={{ key: "wt", dir: "desc" }}
+                exportCsv="attr-fx-attribution"
+              />
+            )}
           </div>
 
           <div className="rs-card">

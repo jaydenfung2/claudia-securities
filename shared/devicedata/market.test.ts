@@ -72,9 +72,10 @@ describe("quotes", () => {
     expect(r.fx["GBX"]).toMatchObject({ rate: "0.01", source: "fixed" });
     expect(r.budget).toEqual({ usedToday: 4, dailyLimit: 800, noKey: false });
     for (const c of h.calls) {
-      expect(c.source).toBe("twelvedata");
+      expect(["twelvedata", "yahoo"]).toContain(c.source);
       expect(c.pathAndQuery).not.toContain("apikey");
     }
+    expect(h.calls.some((c) => c.source === "yahoo" && c.url.pathname.includes("VOD.L"))).toBe(true);
     expect(h.calls.find((c) => c.url.pathname === "/exchange_rate")?.url.searchParams.get("symbol")).toBe("USD/GBP,EUR/GBP");
   });
 
@@ -106,7 +107,25 @@ describe("quotes", () => {
     expect(r.missing["XNAS:AAPL"]).toBe("no_key");
     expect(r.missing["nope:x"]).toBe("provider_error");
     expect(r.budget.noKey).toBe(true);
-    expect(h.calls).toHaveLength(0);
+    expect(h.calls.every((c) => c.source === "yahoo")).toBe(true);
+  });
+
+  it("uses Yahoo Finance fallback for non-US listings and CASH securities when Twelve Data misses", async () => {
+    h.listings.set("CASH:USD", listing({ listingId: "CASH:USD", securityId: "sec_cash_usd", symbol: "USD", exchange: "CASH", assetClass: "cash", currency: "GBP" }));
+    h.setKey(false);
+    h.respond((call) => {
+      if (call.source === "yahoo" && call.url.pathname.includes("VOD.L")) {
+        return { chart: { result: [{ meta: { currency: "GBp", regularMarketPrice: 72.5, regularMarketTime: 1700000000 } }] } };
+      }
+      if (call.source === "yahoo" && call.url.pathname.includes("USDGBP")) {
+        return { chart: { result: [{ meta: { currency: "GBP", regularMarketPrice: 0.785, regularMarketTime: 1700000000 } }] } };
+      }
+      return { chart: { result: null } };
+    });
+    const r = (await get("/api/market/quotes", "ids=XLON:VOD,CASH:USD&base=GBP")) as QuotesResponse;
+    expect(r.quotes["XLON:VOD"]).toMatchObject({ price: "72.5", currency: "GBX", source: "yahoo", stale: false });
+    expect(r.fx["USD"]).toMatchObject({ rate: "0.785", source: "yahoo", stale: false });
+    expect(r.quotes["CASH:USD"]).toMatchObject({ price: "0.785", currency: "GBP", source: "yahoo", stale: false });
   });
 
   it("uses the quotes lane (70% of the day) and answers budget when it is spent", async () => {

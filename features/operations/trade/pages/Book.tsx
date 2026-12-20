@@ -1,5 +1,5 @@
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { useApi, usePortfolio, type Trade } from "@shared/api";
+import { useApi, usePortfolio, type Trade, type TradeSide } from "@shared/api";
 import { noPermissionText, useHasRole } from "@shared/auth";
 import { formatDay, todayUk } from "@shared/format";
 import { EmptyState, ErrorState, LoadingRows, useWindowStatus } from "@shared/ui";
@@ -8,6 +8,7 @@ import { TradeGrid } from "../TradeGrid";
 import { usePresetSecurity } from "../usePresetSecurity";
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VALID_SIDES = new Set<TradeSide>(["buy", "sell", "short", "cover"]);
 
 export default function Book({ ticker, options }: FeaturePageProps) {
   const canTrade = useHasRole("trade");
@@ -15,6 +16,10 @@ export default function Book({ ticker, options }: FeaturePageProps) {
   const preset = usePresetSecurity(ticker);
   const asked = options["date"];
   const day = asked && DAY_RE.test(asked) ? asked : todayUk();
+  const rawSide = options["side"]?.toLowerCase() as TradeSide | undefined;
+  const presetSide = rawSide && VALID_SIDES.has(rawSide) ? rawSide : undefined;
+  const presetQty = options["qty"] && Number(options["qty"]) > 0 ? options["qty"] : undefined;
+
   const base = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/trades` : null;
   const { data, updatedAt, error, reload } = useApi<Trade[]>(base ? `${base}?date=${day}&limit=200` : null);
   useWindowStatus({ source: "book", rows: data?.length ?? null, updatedAt });
@@ -27,7 +32,11 @@ export default function Book({ ticker, options }: FeaturePageProps) {
       {canTrade ? (
         <TradeForm
           portfolioId={portfolio.portfolioId}
+          startingCapital={portfolio.startingCapital ?? "10000"}
+          baseCurrency={portfolio.baseCurrency}
           preset={preset}
+          presetSide={presetSide}
+          presetQty={presetQty}
           onDone={reload}
         />
       ) : (

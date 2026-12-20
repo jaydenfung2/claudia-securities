@@ -51,7 +51,7 @@ function toJson(r: ModelRow): RebalModel {
 }
 
 const weightsField = z
-  .record(z.string().trim().min(1).max(20), z.number().finite().min(0).max(100))
+  .record(z.string().trim().min(1).max(20), z.number().finite().min(-100).max(100))
   .transform((rec) => {
     const out: Record<string, number> = {};
     for (const [k, v] of Object.entries(rec)) {
@@ -61,6 +61,12 @@ const weightsField = z
     return out;
   });
 
+const validWeights = (weights: Record<string, number>, cashTargetPct: number) => {
+  const net = Object.values(weights).reduce((acc, v) => acc + v, 0) + cashTargetPct;
+  const gross = Object.values(weights).reduce((acc, v) => acc + Math.abs(v), 0);
+  return net <= 100.01 && gross <= 300.01;
+};
+
 const createSchema = z
   .strictObject({
     name: z.string().trim().min(1).max(100),
@@ -68,10 +74,7 @@ const createSchema = z
     cashTargetPct: z.number().finite().min(0).max(100).default(0),
     note: z.string().trim().max(500).nullish(),
   })
-  .refine((b) => {
-    const sum = Object.values(b.weights).reduce((acc, v) => acc + v, 0) + b.cashTargetPct;
-    return sum <= 100.01;
-  }, "Target weights plus cash target cannot exceed 100%.");
+  .refine((b) => validWeights(b.weights, b.cashTargetPct), "Net weights plus cash cannot exceed 100% and gross weight cannot exceed 300%.");
 
 const patchSchema = z
   .strictObject({
@@ -145,9 +148,8 @@ rebalApp.patch("/models/:id", async (c) => {
   if (before.version !== body.version) throw conflictError();
   const nextWeights = body.weights ?? before.weights;
   const nextCash = body.cashTargetPct ?? before.cashTargetPct;
-  const totalPct = Object.values(nextWeights).reduce((acc, v) => acc + v, 0) + nextCash;
-  if (totalPct > 100.01) {
-    throw new ApiError("bad_request", "Target weights plus cash target cannot exceed 100%.");
+  if (!validWeights(nextWeights, nextCash)) {
+    throw new ApiError("bad_request", "Net weights plus cash cannot exceed 100% and gross weight cannot exceed 300%.");
   }
 
   const set: Record<string, string | number | null> = {};

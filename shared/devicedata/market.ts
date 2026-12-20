@@ -1,4 +1,5 @@
 import { TwelveDataProvider } from "../../core/market/providers/twelvedata";
+import { fetchYahooFx, fetchYahooHistory, fetchYahooQuote, toYahooSymbol } from "../../core/market/providers/yahoo";
 import { ProviderError, type MarketProvider, type ProviderFxRate, type ProviderQuote } from "../../core/market/providers/types";
 import { CLOSED_FRESH_SECONDS, getStamped, isFresh, openFreshSeconds, putStamped, type Stamped } from "../../core/market/cache";
 import { lastUsCloseBoundary } from "../../core/market/usClose";
@@ -61,12 +62,12 @@ interface SecRow {
   currency: string;
 }
 
-const quoteJson = (q: ProviderQuote, stale: boolean): Quote => ({
+const quoteJson = (q: ProviderQuote, stale: boolean, source: "twelvedata" | "yahoo" = "twelvedata"): Quote => ({
   price: q.price,
   previousClose: q.previousClose,
   currency: q.currency,
   asOf: q.asOf,
-  source: "twelvedata",
+  source,
   marketOpen: q.marketOpen,
   stale,
   ...(q.detail ? { detail: q.detail } : {}),
@@ -97,26 +98,38 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
   const quotes: Record<string, Quote> = {};
   const missing: Record<string, NoQuoteReason> = {};
   const fallback = new Map<string, NoQuoteReason>();
+  const cashSecs: SecRow[] = [];
   for (const id of ids) if (!byId.has(id)) missing[id] = "provider_error";
 
   const fx: Record<string, FxRate> = {};
-  const fxNeeded: string[] = [];
+  const fxNeededSet = new Set<string>();
+  for (const s of secs) {
+    if (s.exchange === "CASH") {
+      cashSecs.push(s);
+      const cashCcy = s.symbol.toUpperCase();
+      if (cashCcy !== base && cashCcy !== "GBX") fxNeededSet.add(cashCcy);
+    } else if (s.currency !== base && s.currency !== "GBX") {
+      fxNeededSet.add(s.currency);
+    }
+  }
   for (const ccy of new Set([base, ...secs.map((s) => s.currency)])) {
     if (ccy === base) fx[ccy] = { rate: "1", asOf: now.toISOString(), source: "fixed", stale: false };
     else if (ccy === "GBX" && base === "GBP") fx[ccy] = { rate: "0.01", asOf: now.toISOString(), source: "fixed", stale: false };
-    else if (ccy !== "GBX") fxNeeded.push(ccy);
   }
+  const fxNeeded = [...fxNeededSet];
 
+  const nonCashSecs = secs.filter((s) => s.exchange !== "CASH");
   const quoteKey = (s: SecRow) => `quote:${s.exchange}:${s.symbol}:${s.currency}`;
-  const priced = provider ? secs.filter((s) => cfg.pricedMics.has(s.exchange)) : [];
+  const yahooQuoteKey = (s: SecRow) => `yahoo:quote:${s.exchange}:${s.symbol}:${s.currency}`;
+  const priced = provider ? nonCashSecs.filter((s) => cfg.pricedMics.has(s.exchange)) : [];
   const batchSize = priced.length + (provider ? fxNeeded.length : 0);
   const misses: { sec: SecRow; stale: Stamped<ProviderQuote> | null }[] = [];
-  for (const sec of secs) {
+  for (const sec of nonCashSecs) {
     if (!cfg.pricedMics.has(sec.exchange)) fallback.set(sec.security_id, "not_covered");
     else if (!provider) fallback.set(sec.security_id, "no_key");
     else {
       const stamped = await getStamped<ProviderQuote>(cache, quoteKey(sec));
-      if (stamped && isFresh(stamped, nowMs)) quotes[sec.security_id] = quoteJson(stamped.value, false);
+      if (stamped && isFresh(stamped, nowMs)) quotes[sec.security_id] = quoteJson(stamped.value, false, "twelvedata");
       else misses.push({ sec, stale: stamped });
     }
   }
@@ -137,7 +150,7 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
         for (const m of batch) {
           const r = results.get(m.sec.security_id);
           if (r && !(r instanceof ProviderError)) {
-            quotes[m.sec.security_id] = quoteJson(r, false);
+            quotes[m.sec.security_id] = quoteJson(r, false, "twelvedata");
             const fresh = r.marketOpen === false ? CLOSED_FRESH_SECONDS : openFreshSeconds(batchSize, cfg.dailyLimit);
             await putStamped(cache, quoteKey(m.sec), r, fresh, nowMs);
           } else failed.set(m.sec.security_id, "provider_error");
@@ -150,10 +163,41 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
     for (const m of misses) {
       const reason = failed.get(m.sec.security_id);
       if (quotes[m.sec.security_id] || !reason) continue;
-      if (m.stale) quotes[m.sec.security_id] = quoteJson(m.stale.value, true);
+      if (m.stale) quotes[m.sec.security_id] = quoteJson(m.stale.value, true, "twelvedata");
       else fallback.set(m.sec.security_id, reason);
     }
   }
+
+  // Automatic Yahoo Finance fallback for non-US listings, missing Twelve Data key, or failed/budget quotes.
+  const yahooFreshSec = Math.max(120, Math.min(CLOSED_FRESH_SECONDS, 5 * 60));
+  await Promise.all(
+    [...fallback.entries()].map(async ([id, reason]) => {
+      const sec = byId.get(id);
+      if (!sec) return;
+      const yKey = yahooQuoteKey(sec);
+      const stamped = await getStamped<ProviderQuote>(cache, yKey);
+      if (stamped && isFresh(stamped, nowMs)) {
+        quotes[id] = quoteJson(stamped.value, false, "yahoo");
+        fallback.delete(id);
+        return;
+      }
+      const fetched = await fetchYahooQuote(sec.symbol, sec.exchange, sec.currency, platformFetch, nowMs);
+      if (fetched) {
+        quotes[id] = quoteJson(fetched, false, "yahoo");
+        const fresh = fetched.marketOpen === false ? CLOSED_FRESH_SECONDS : yahooFreshSec;
+        await putStamped(cache, yKey, fetched, fresh, nowMs);
+        fallback.delete(id);
+        return;
+      }
+      if (stamped) {
+        quotes[id] = quoteJson(stamped.value, true, "yahoo");
+        fallback.delete(id);
+      } else {
+        // Keep original reason for manual-close fallback below.
+        fallback.set(id, reason);
+      }
+    }),
+  );
 
   // Latest manual close for everything still without a quote.
   for (const [id, reason] of fallback) {
@@ -173,8 +217,9 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
     } else missing[id] = reason;
   }
 
-  // FX
+  // FX (Twelve Data first when keyed, then Yahoo Finance fallback).
   const fxKey = (ccy: string) => `fx:${ccy}:${base}`;
+  const yahooFxKey = (ccy: string) => `yahoo:fx:${ccy}:${base}`;
   const fxMisses: { ccy: string; stale: Stamped<ProviderFxRate> | null }[] = [];
   for (const ccy of fxNeeded) {
     if (!provider) continue;
@@ -194,7 +239,7 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
         }, "quotes");
         for (const [ccy, r] of results) if (!(r instanceof ProviderError)) got.set(ccy, r);
       } catch {
-        // Falls through to stale copies.
+        // Falls through to stale copies / Yahoo fallback.
       }
     }
     for (const m of fxMisses) {
@@ -203,6 +248,59 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
         fx[m.ccy] = { ...r, source: "twelvedata", stale: false };
         await putStamped(cache, fxKey(m.ccy), r, openFreshSeconds(batchSize, cfg.dailyLimit), nowMs);
       } else if (m.stale) fx[m.ccy] = { ...m.stale.value, source: "twelvedata", stale: true };
+    }
+  }
+
+  // Yahoo FX fallback for any still-missing currencies (including no Twelve Data key).
+  const fxYahooNeeded = fxNeeded.filter((ccy) => !fx[ccy]);
+  await Promise.all(
+    fxYahooNeeded.map(async (ccy) => {
+      const yKey = yahooFxKey(ccy);
+      const stamped = await getStamped<ProviderFxRate>(cache, yKey);
+      if (stamped && isFresh(stamped, nowMs)) {
+        fx[ccy] = { ...stamped.value, source: "yahoo", stale: false };
+        return;
+      }
+      const fetched = await fetchYahooFx(ccy, base, platformFetch, nowMs);
+      if (fetched) {
+        fx[ccy] = { ...fetched, source: "yahoo", stale: false };
+        await putStamped(cache, yKey, fetched, yahooFreshSec, nowMs);
+      } else if (stamped) {
+        fx[ccy] = { ...stamped.value, source: "yahoo", stale: true };
+      }
+    }),
+  );
+
+  // Synthesize CASH:<CCY> quotes directly from FX rate into base currency.
+  for (const sec of cashSecs) {
+    const cashCcy = sec.symbol.toUpperCase();
+    const rate = fx[cashCcy];
+    if (rate) {
+      quotes[sec.security_id] = {
+        price: rate.rate,
+        previousClose: null,
+        currency: base,
+        asOf: rate.asOf,
+        source: rate.source === "fixed" ? "manual" : rate.source,
+        marketOpen: true,
+        stale: rate.stale,
+      };
+    } else {
+      const closes = sec.price_id ? await local.manualCloses(sec.price_id) : [];
+      const last = closes[closes.length - 1];
+      if (last) {
+        quotes[sec.security_id] = {
+          price: last.close,
+          previousClose: null,
+          currency: base,
+          asOf: `${last.date}T00:00:00Z`,
+          source: "manual",
+          marketOpen: null,
+          stale: false,
+        };
+      } else {
+        missing[sec.security_id] = keyed ? "provider_error" : "no_key";
+      }
     }
   }
 
@@ -232,6 +330,7 @@ interface StoredHistory {
   fetchedAt: string;
   currency: string;
   bars: Bar[];
+  source?: "twelvedata" | "yahoo";
 }
 
 const FX_ID = /^FX:([A-Za-z]{3})([A-Za-z]{3})$/i;
@@ -259,8 +358,29 @@ async function history(rawListingId: string): Promise<HistoryResponse> {
     listingId, currency, bars: [], source: "manual", fetchedAt: null, stale: false, reason, retryAfterSeconds: null,
   });
 
-  // Not priced by the plan: manual closes.
+  const yahooKey = fx ? `history/yahoo/FX/${fx.from}${fx.to}.json` : `history/yahoo/${listing?.exchange}/${listing?.symbol}.json`;
+  const yahooSym = fx ? `${fx.from}${fx.to}=X` : toYahooSymbol(listing?.symbol ?? "", listing?.exchange ?? "");
+  const tryYahooHistory = async (fallbackCurrency: string): Promise<HistoryResponse | null> => {
+    const storedY = readStored<StoredHistory>(await blobs.get(yahooKey), (v) => typeof v["fetchedAt"] === "string" && Array.isArray(v["bars"]));
+    if (storedY && new Date(storedY.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) {
+      return { listingId, currency: storedY.currency, bars: storedY.bars, source: "yahoo", fetchedAt: storedY.fetchedAt, stale: false, reason: null, retryAfterSeconds: null };
+    }
+    const fetched = await fetchYahooHistory(yahooSym, fallbackCurrency, platformFetch);
+    if (fetched && fetched.bars.length > 0) {
+      const fresh: StoredHistory = { fetchedAt: now.toISOString(), currency: fetched.currency, bars: fetched.bars, source: "yahoo" };
+      await blobs.put(yahooKey, JSON.stringify(fresh));
+      return { listingId, currency: fresh.currency, bars: fresh.bars, source: "yahoo", fetchedAt: fresh.fetchedAt, stale: false, reason: null, retryAfterSeconds: null };
+    }
+    if (storedY && storedY.bars.length > 0) {
+      return { listingId, currency: storedY.currency, bars: storedY.bars, source: "yahoo", fetchedAt: storedY.fetchedAt, stale: true, reason: "provider_error", retryAfterSeconds: null };
+    }
+    return null;
+  };
+
+  // Not priced by Twelve Data plan: try Yahoo Finance first, then manual closes.
   if (listing && !cfg.pricedMics.has(listing.exchange)) {
+    const yHist = await tryYahooHistory(listing.currency);
+    if (yHist) return yHist;
     const closes = listing.securityId ? await getLocalData().manualCloses(listing.securityId) : [];
     const bars: Bar[] = closes.flatMap((r) => {
       const close = Number(r.close);
@@ -273,10 +393,14 @@ async function history(rawListingId: string): Promise<HistoryResponse> {
   const stored = readStored<StoredHistory>(await blobs.get(key), (v) => typeof v["fetchedAt"] === "string" && Array.isArray(v["bars"]));
   const currency = stored?.currency ?? fx?.to ?? (listing?.currency as string);
   const serve = (s: StoredHistory, stale: boolean, reason: NoQuoteReason | null, retry: number | null = null): HistoryResponse => ({
-    listingId, currency: s.currency, bars: s.bars, source: "twelvedata", fetchedAt: s.fetchedAt, stale, reason, retryAfterSeconds: retry,
+    listingId, currency: s.currency, bars: s.bars, source: s.source ?? "twelvedata", fetchedAt: s.fetchedAt, stale, reason, retryAfterSeconds: retry,
   });
-  const fallback = (reason: NoQuoteReason, retry: number | null = null): HistoryResponse =>
-    stored ? serve(stored, true, reason, retry) : { ...empty(currency, reason), source: "twelvedata", retryAfterSeconds: retry };
+  const fallback = async (reason: NoQuoteReason, retry: number | null = null): Promise<HistoryResponse> => {
+    if (stored) return serve(stored, true, reason, retry);
+    const yHist = await tryYahooHistory(currency);
+    if (yHist) return yHist;
+    return { ...empty(currency, reason), source: "twelvedata", retryAfterSeconds: retry };
+  };
 
   if (stored && new Date(stored.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) return serve(stored, false, null);
   if (!(await hasKey())) return fallback("no_key");
@@ -291,7 +415,7 @@ async function history(rawListingId: string): Promise<HistoryResponse> {
       if (!provider.dailyHistory || !listing) throw new ProviderError("failed", "Not supported.");
       return provider.dailyHistory({ symbol: listing.symbol, mic: listing.exchange, currency: listing.currency });
     });
-    const fresh: StoredHistory = { fetchedAt: now.toISOString(), currency: value.currency, bars: value.bars };
+    const fresh: StoredHistory = { fetchedAt: now.toISOString(), currency: value.currency, bars: value.bars, source: "twelvedata" };
     await blobs.put(key, JSON.stringify(fresh));
     return serve(fresh, false, null);
   } catch (e) {

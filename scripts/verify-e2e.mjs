@@ -224,7 +224,31 @@ try {
   });
 
   await checkScreen("PORT Holdings", "PORT", async () => {
+    const clearBtn = page.getByRole("button", { name: /Clear active ticker/i });
+    if ((await clearBtn.count()) > 0) {
+      await clearBtn.click();
+      await runCmd("PORT");
+    }
     await page.getByText("Holdings", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByTestId("port-kpi-strip").waitFor({ timeout: 10_000 });
+    await page.getByText("Short Proceeds", { exact: false }).first().waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("PORT Settings", "PORT SETTINGS", async () => {
+    await page.getByLabel("Starting capital (GBP)").waitFor({ timeout: 10_000 });
+    await page.getByLabel("Default benchmark").waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("TRADE FX Page", "TRADE FX", async () => {
+    await page.getByRole("form", { name: "FX trade" }).waitFor({ timeout: 10_000 });
+    await page.getByLabel("Currency").waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("TRADE Book + Blotter + Cancel Roundtrip", "TRADE", async () => {
+    await page.getByRole("form", { name: "New trade" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Short" }).click();
+    await page.getByLabel("GBP Notional (£)").waitFor({ timeout: 5_000 });
+    await page.getByLabel("% of Start Cap").waitFor({ timeout: 5_000 });
   });
 
   await checkScreen("USERS Admin + Access Sync Panel", "USERS", async () => {
@@ -332,6 +356,7 @@ try {
 
   await checkScreen("ATTR Summary", "ATTR", async () => {
     await page.getByText("Performance Summary", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("Local Return vs FX Impact Attribution", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("REBAL Drift", "REBAL", async () => {

@@ -64,7 +64,10 @@ describe("GET /api/sync full copy", () => {
     expect(r.json.users.map((u: { username: string }) => u.username).sort()).toEqual(["gone", "jayden", "trader", "viewer"]);
     expect(r.json.trades).toEqual([{ ...t.json.trade, portfolioId: "p1" }]);
     expect(r.json.positions).toEqual([{ ...t.json.position, portfolioId: "p1" }]);
-    expect(r.json.pricesDaily).toEqual([{ securityId: "s_msft", date: "2024-03-07", close: "9.5", source: "manual" }]);
+    expect(r.json.pricesDaily).toEqual([
+      { securityId: "s_msft", date: "2024-03-07", close: "9.5", source: "manual" },
+      { securityId: "s_msft", date: "2024-03-08", close: "10", source: "trade" },
+    ]);
   });
 
   it("treats missing, zero and invalid since as a full copy", async () => {

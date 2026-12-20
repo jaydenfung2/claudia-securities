@@ -6,7 +6,7 @@
  * (prices and trade prices in pence) and converts to GBP at exactly 0.01.
  */
 
-export type PriceSource = "twelvedata" | "manual";
+export type PriceSource = "twelvedata" | "yahoo" | "manual";
 
 /** One security's latest price, in the security's own currency (GBX securities in pence). */
 export interface Quote {
@@ -29,7 +29,7 @@ export interface FxRate {
   rate: string;
   asOf: string;
   /** "fixed" for the base itself and GBX -> GBP. */
-  source: "twelvedata" | "fixed";
+  source: "twelvedata" | "yahoo" | "fixed";
   stale: boolean;
 }
 
@@ -116,7 +116,7 @@ export interface HistoryResponse {
   currency: string;
   /** Oldest first. Empty when nothing is available yet. */
   bars: Bar[];
-  source: "twelvedata" | "manual";
+  source: "twelvedata" | "yahoo" | "manual";
   /** ISO UTC when the provider data was fetched, null for manual. */
   fetchedAt: string | null;
   /** True when an older copy is served because a fresh one could not be fetched. */
