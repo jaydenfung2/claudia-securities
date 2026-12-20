@@ -1,0 +1,136 @@
+/* AUDIT feature styles. Colours only through var(--color-*), no shadows/gradients/radii > 2px. */
+.audit-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 6px 8px;
+  align-items: end;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.audit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.audit-field__label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.audit-field__input {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  padding: 3px 6px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.audit-field__input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.audit-diff-wrap {
+  margin-top: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: var(--color-bg);
+  padding: 8px 10px;
+}
+
+.audit-diff-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.audit-diff-meta {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+
+.audit-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.audit-diff-table th,
+.audit-diff-table td {
+  border: 1px solid var(--color-border);
+  padding: 3px 6px;
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.audit-diff-table thead th {
+  background: var(--color-surface);
+  font-weight: bold;
+  font-size: 11px;
+}
+
+.audit-diff-row--added td.audit-diff-after {
+  color: var(--color-up);
+  background: var(--color-surface);
+}
+
+.audit-diff-row--removed td.audit-diff-before {
+  color: var(--color-down);
+  background: var(--color-surface);
+}
+
+.audit-diff-row--changed td.audit-diff-before {
+  color: var(--color-down);
+}
+
+.audit-diff-row--changed td.audit-diff-after {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.audit-diff-row--same {
+  color: var(--color-text-muted);
+}
+
+.audit-raw-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.audit-raw-box {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.audit-mono {
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+}

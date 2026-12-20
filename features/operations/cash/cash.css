@@ -1,0 +1,82 @@
+/* CASH feature styles. Colours only through var(--color-*), no shadows/gradients/radii > 2px. */
+.cash-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.cash-code {
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  color: var(--color-accent);
+}
+
+.cash-detail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.cash-ccy-pills {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cash-ccy-pill {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cash-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cash-bar {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.cash-bar__seg--free {
+  background: var(--color-accent);
+}
+
+.cash-bar__seg--short {
+  background: var(--color-text-muted);
+}
+
+.cash-bar__seg--fx {
+  background: var(--color-up);
+}
+
+.cash-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-top: 6px;
+}
+
+.cash-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cash-legend__swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+}
