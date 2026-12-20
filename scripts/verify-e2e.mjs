@@ -446,7 +446,7 @@ try {
   });
 
   await checkScreen("FX Spot", "FX", async () => {
-    await page.getByText("GBPUSD", { exact: false }).first().waitFor({ timeout: 20_000 });
+    await page.getByText("GBP/USD", { exact: false }).first().waitFor({ timeout: 20_000 });
   });
 
   await checkScreen("FX Rates & Curves", "FX RATES", async () => {
@@ -458,7 +458,8 @@ try {
   });
 
   await checkScreen("SEC NVDA FA As Reported", "SEC NVDA FA", async () => {
-    await page.getByText("Reported", { exact: false }).first().waitFor({ timeout: 20_000 });
+    await page.getByRole("button", { name: "IS", exact: true }).click();
+    await page.locator("table[aria-label*='for NVDA'] tbody tr").nth(5).waitFor({ timeout: 25_000 });
   });
 
   await checkScreen("NOTES + D1 Roundtrip", "NOTES", async () => {
