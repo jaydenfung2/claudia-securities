@@ -51,28 +51,40 @@ Read each feature's `manifest.ts` for exact sub-pages, options, and examples.
 | Command | Alias | Group | Ticker | Min role | API/DB | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ATTR` | `PERF` | `analytics` | `none` | `view` | yes | TWR/XIRR returns, drawdowns, monthly matrices, Brinson attribution, benchmarks, exposure. |
+| `BRIEF` | `DESK` | `analytics` | `none` | `view` | no | Morning desk brief merging movers, GBP FX, calendar, alerts, pending sign-offs, and SEC filings. |
 | `BTST` | `BACK` | `analytics` | `none` | `view` | yes | Client-side strategy backtester with allocation modes, rebalance drag, IS/OOS splits, saved presets. |
 | `CAL` | `SCHED` | `analytics` | `optional` | `view` | yes | Event calendar merging macro releases, earnings, dividends, corp actions, catalysts, Polymarket, team events. |
+| `COMM` | `CMDTY` | `analytics` | `optional` | `view` | no | Commodities board (energy, metals, ags), macro ratios, and portfolio OLS commodity betas. |
 | `COMP` | `PEERS` | `analytics` | `optional` | `view` | yes | Peer comparable multiples, margins, growth, benchmarks, and shared peer groups. |
+| `CORR` | `PCA` | `analytics` | `none` | `view` | no | Clustered correlation matrix, 30D vs 252D correlation breakdown detector, and PCA / `N_eff`. |
+| `CREDIT` | `FI` | `analytics` | `none` | `view` | no | Credit spreads/ratios, Polymarket central bank rate path, and Newton-Raphson bond calculator. |
 | `DCF` | `VAL` | `analytics` | `optional` | `view` | yes | 5Y/10Y DCF models, WACC build-up, reverse DCF, sensitivity matrices, football field, saved models. |
 | `EQS` | `SCAN` | `analytics` | `none` | `view` | yes | Multi-factor equity screener and cross-sectional ranker with CSV export and saved screens. |
 | `ERN` | `EARN` | `analytics` | `optional` | `view` | yes | Earnings surprises, post-earnings drift, earnings calendar, Piotroski/Altman/Beneish scores, notes. |
+| `FX` | `CURR` | `analytics` | `optional` | `view` | no | G10/EM spot board, cross-rate matrix, history/vol, live G5 yield curves, CIP forwards, FX exposure. |
 | `HEDGE` | `HDG` | `analytics` | `optional` | `view` | yes | Beta, R-squared, hedge ratios, correlation matrices, stress tests, Black-Scholes option payoffs. |
+| `IDEA` | `PIPE` | `analytics` | `optional` | `view` | yes | Research pipeline funnel, stage transitions, soft-archive, and passed-idea shadow return tracker. |
 | `MACRO` | `MCR` | `analytics` | `none` | `view` | yes | US Treasury yield curve, spreads, Fiscal Data, optional FRED series, FX monitor, regime notes. |
 | `MON` | `WATCH` | `analytics` | `optional` | `view` | yes | Multi-horizon watchlists with sparklines, 52W range distance, treemap heatmaps, movers. |
 | `NEWS` | `FEED` | `analytics` | `optional` | `view` | yes | Equity and market headlines, SEC Form 4, 13D/13G, 8-K events, and team pinned notes. |
+| `NOTES` | `PAD` | `analytics` | `optional` | `view` | yes | Team notes workspace, consolidated 5-source terminal notes feed, and offline local scratchpad. |
 | `OPTS` | `OPT` | `analytics` | `optional` | `view` | yes | 15m delayed US options chains (IV, Greeks, expected move, max pain), skew, payoff builder. |
 | `OWN` | `HOLD` | `analytics` | `optional` | `view` | yes | Institutional holder concentration, activist filings, watch lists, short interest, capital allocation. |
+| `PNL` | `PL` | `analytics` | `optional` | `view` | no | Multi-window P&L attribution splitting local return vs FX translation, sector, and long/short. |
 | `POLY` | `PRED` | `analytics` | `optional` | `view` | yes | Polymarket search, probability history charts, and ticker/book catalyst links. |
 | `REBAL` | `ALLOC` | `analytics` | `none` | `view` | yes | Drift tracking, MVO/risk-parity/Black-Litterman optimization, FIFO/LIFO/HIFO tax lots, wash sales. |
-| `RISK` | `VAR` | `analytics` | `none` | `view` | yes | Historical, Parametric, and Monte Carlo VaR/CVaR, stress tests, liquidity days, risk limits. |
+| `REPORT` | `TEAR` | `analytics` | `none` | `view` | no | Investor monthly/quarterly tearsheet generator with Markdown and printable HTML exports. |
+| `RISK` | `VAR` | `analytics` | `none` | `view` | yes | Historical/Parametric/MC VaR/CVaR, stress tests, liquidity days, limits, and orthogonalised `FACTOR` model. |
 | `THESIS` | `MEMO` | `analytics` | `optional` | `view` | yes | Structured investment memos, bull/base/bear cases, variant perception, kill criteria, IC log. |
+| `VOL` | `VIX` | `analytics` | `optional` | `view` | no | VIX term structure regime, vol-targeting multiplier, and portfolio implied vs realised vol spread. |
 | `ALERT` | `ALRT` | `operations` | `optional` | `view` | yes | Price, valuation, filing, and risk alert rules with cooldowns and acknowledged log. |
+| `AUDIT` | `LOG` | `operations` | `none` | `view` | core | Queryable D1 `audit_log` viewer with side-by-side before/after JSON diff inspector. |
+| `CASH` | `FUND` | `operations` | `none` | `view` | core | Multi-currency cash balances, T+N settlement ladder, and `TRADE FX` sweep calculator. |
 | `CORP` | `CA` | `operations` | `optional` | `view` | core | Corporate actions (splits, dividends, ticker changes), dividend projection, daily NAV ledger. |
-| `TRADE` | `BOOK` | `operations` | `optional` | `view` | core | Paper execution ticket with FX autofill, sizing modes, pre-trade checks, approvals, blotter. |
+| `TRADE` | `BOOK` | `operations` | `optional` | `view` | core | Paper execution ticket, FX conversions, blotter, and PM `SIGN` approval queue with impact inspector. |
 | `USERS` | none | `operations` | `none` | `admin` | core | User directory, role changes, deactivation, and optional Cloudflare Access allow list sync. |
 | `PORT` | none | `reference` | `optional` | `view` | core | Portfolio NAV, cash, short proceeds, exposure, allocations, benchmark chart, holdings, settings. |
-| `SEC` | none | `reference` | `optional` | `view` | core | Ticker search, `DES`, `GP` price chart, `PRICE` daily closes, `FA` EDGAR financials, `FIL` filings, `ADD`/`EDIT`. |
+| `SEC` | none | `reference` | `optional` | `view` | core | Ticker search, `DES`, `GP` price chart, `PRICE` daily closes, `FA` (as-reported + standard + `NOTES`), `FIL`, `ADD`/`EDIT`. |
 
 ## Design philosophy, theme tokens, and UI rules
 
@@ -90,10 +102,11 @@ The terminal looks like one dense, minimal black, white, and blue workspace. Avo
 
 Zustand (`shell/windows/windowsStore.ts`) owns window ids, commands, sub-pages, options, tickers, link groups, and focus. Dockview (`shell/windows/Dock.tsx`) owns geometry (splits, sizes, tab stacks, floating groups, and maximise).
 
-- Each window title bar doubles as the drag handle and shows command, ticker, sub-page, link dot, update time, and close. Sub-page tabs sit inside the window under the title bar. The status bar shows source, age, and row count.
-- Dividers are 1 px `border` (`accent` on hover or drag) with a 6 px grab zone. Minimum window size is 240 by 160 px. Floating windows carry a 1 px `accent` border and no shadow. OS pop-out windows are deferred.
-- `Enter` splits the focused window along its longer side. `Shift+Enter` replaces it. `Alt+Enter` opens a tab in its group.
-- The current layout autosaves locally and to D1 `user_layouts` as `_current` (un-audited). Named commands (`LAYOUT`, `LAYOUT SAVE <name>`, `LAYOUT <name>`, `LAYOUT DELETE <name>`, `LAYOUT RESET`) are audited. Built-in presets in `shell/windows/presets.ts` are `BOOK`, `REF`, `RESEARCH`, `PMDESK`, `RISKHEDGE`, `OPTIONS`, `MACROPOLY`, and `CALENDAR`. Personal layouts override presets with the same name.
+- Each window tab (`[N]`, link dot, command, ticker, sub-page, close) is a compact pointer-draggable pill (`dndStrategy: "pointer"`, `singleTabMode: "default"`, smooth `80ms` reorder animation). Group controls (link group, updated time, Pop Out, Float/Dock, Maximise, Close group) sit in Dockview's `rightHeaderActionsComponent`. Right-clicking a tab opens the context menu; middle-clicking closes it.
+- Dividers are 1 px `border` (`accent` on hover or drag) with a 6 px grab zone. Minimum window size is 240 by 160 px. In-app floating windows carry a 22 px drag header and 1 px `accent` border. Desktop OS pop-out windows (`open_popout_window`) spawn real native Tauri windows synced via `BroadcastChannel` / Tauri events (`shell/popout/`).
+- `Enter` splits the focused window along its longer side. `Shift+Enter` replaces it. `Alt+Enter` opens a tab in its group. `Ctrl+Shift+T` reopens the last closed window. `Alt+D` duplicates the focused window in a split.
+- `MENU` renders a manifest-driven terminal directory auto-grouped by `menuCategory` (plus `MENU <GROUP>` and `MENU <COMMAND>`). `GO` manages D1-backed personal bookmarks (`GO`, `GO <name>`, `GO SAVE <name> [command]`, `GO DELETE <name>`) wired as personal command aliases.
+- The current layout autosaves locally and to D1 `user_layouts` as `_current` (un-audited). Named commands (`LAYOUT`, `LAYOUT SAVE <name>`, `LAYOUT <name>`, `LAYOUT DELETE <name>`, `LAYOUT RESET`) are audited. Built-in presets in `shell/windows/presets.ts` are `BOOK`, `REF`, `RESEARCH`, `PMDESK`, `RISKHEDGE`, `OPTIONS`, `MACROPOLY`, `CALENDAR`, and `FXDESK`. Personal layouts override presets with the same name.
 
 | Key | Action |
 | --- | --- |

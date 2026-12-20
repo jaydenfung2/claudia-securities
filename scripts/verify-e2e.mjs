@@ -147,7 +147,7 @@ try {
   }
 
   await checkScreen("HELP", "HELP", async () => {
-    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT"]) {
+    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "BRIEF", "PNL", "IDEA", "REPORT", "CREDIT", "COMM", "VOL", "CORR"]) {
       await page.getByText(cmd, { exact: false }).first().waitFor({ timeout: 10_000 });
     }
     const filter = page.getByRole("searchbox", { name: "Filter commands" });
@@ -417,6 +417,128 @@ try {
     await page.getByText(note, { exact: false }).first().waitFor({ timeout: 10_000 });
     const row = page.locator("tr", { hasText: note }).first();
     await row.getByRole("button", { name: /Delete/i }).first().click();
+  });
+
+  await checkScreen("MENU Directory", "MENU", async () => {
+    await page.getByTestId("menu-page").waitFor({ timeout: 10_000 });
+    await page.getByText("FX", { exact: false }).first().waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("GO Bookmarks + D1 Roundtrip", "GO", async () => {
+    await page.getByTestId("go-page").waitFor({ timeout: 10_000 });
+    const status = await page.evaluate(async () => {
+      const put = await fetch("/api/bookmarks/E2ETEST", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ commandText: "FX RATES", label: "E2E" }),
+      });
+      if (!put.ok) return `PUT ${put.status}`;
+      const list = await (await fetch("/api/bookmarks")).json();
+      const found = Array.isArray(list?.bookmarks) && list.bookmarks.some((b) => b.name === "E2ETEST");
+      const del = await fetch("/api/bookmarks/E2ETEST", { method: "DELETE" });
+      return found && del.ok ? "ok" : `found=${found} del=${del.status}`;
+    });
+    if (status !== "ok") throw new Error(`Bookmark D1 roundtrip failed: ${status}`);
+  });
+
+  await checkScreen("TRADE Sign-Off Queue", "TRADE SIGN", async () => {
+    await page.getByText("Sign-off", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("FX Spot", "FX", async () => {
+    await page.getByText("GBPUSD", { exact: false }).first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("FX Rates & Curves", "FX RATES", async () => {
+    await page.getByText("USD", { exact: false }).first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("RISK Factor Model", "RISK FACTOR", async () => {
+    await page.getByText("Factor", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("SEC NVDA FA As Reported", "SEC NVDA FA", async () => {
+    await page.getByText("Reported", { exact: false }).first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("NOTES + D1 Roundtrip", "NOTES", async () => {
+    await page.getByText("NOTES", { exact: false }).first().waitFor({ timeout: 10_000 });
+    const status = await page.evaluate(async () => {
+      const create = await fetch("/api/notes/docs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "E2E Note Check", body: "Smoke test body", folder: "desk", symbols: ["NVDA"], tags: ["e2e"] }),
+      });
+      if (!create.ok) return `POST ${create.status}`;
+      const created = await create.json();
+      const id = created?.doc?.noteId ?? created?.noteId;
+      if (!id) return "missing id";
+      const arch = await fetch(`/api/notes/docs/${id}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: created?.doc?.version ?? created?.version ?? 1 }),
+      });
+      return arch.ok ? "ok" : `ARCHIVE ${arch.status}`;
+    });
+    if (status !== "ok") throw new Error(`Notes D1 roundtrip failed: ${status}`);
+  });
+
+  await checkScreen("CASH Balances", "CASH", async () => {
+    await page.getByText("Cash", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("AUDIT Log", "AUDIT", async () => {
+    await page.getByText("Audit", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
+  await checkScreen("BRIEF Morning Digest", "BRIEF", async () => {
+    await page.getByText("Brief", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("PNL Summary", "PNL", async () => {
+    await page.getByText("P&L", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("IDEA Pipeline + D1 Roundtrip", "IDEA", async () => {
+    await page.getByText("Idea", { exact: false }).first().waitFor({ timeout: 10_000 });
+    const status = await page.evaluate(async () => {
+      const create = await fetch("/api/idea/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: "NVDA", title: "E2E Idea", direction: "long", stage: "sourcing", conviction: 3 }),
+      });
+      if (!create.ok) return `POST ${create.status}`;
+      const created = await create.json();
+      const id = created?.item?.ideaId ?? created?.ideaId;
+      if (!id) return "missing id";
+      const arch = await fetch(`/api/idea/items/${id}/archive`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: created?.item?.version ?? created?.version ?? 1 }),
+      });
+      return arch.ok ? "ok" : `ARCHIVE ${arch.status}`;
+    });
+    if (status !== "ok") throw new Error(`Idea D1 roundtrip failed: ${status}`);
+  });
+
+  await checkScreen("REPORT Tearsheet", "REPORT", async () => {
+    await page.getByText("Tearsheet", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("CREDIT Spreads", "CREDIT", async () => {
+    await page.getByText("Credit", { exact: false }).first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("COMM Board", "COMM", async () => {
+    await page.getByText("Gold", { exact: false }).first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("VOL Regime", "VOL", async () => {
+    await page.getByText("VIX", { exact: false }).first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("CORR Matrix", "CORR", async () => {
+    await page.getByText("Correlation", { exact: false }).first().waitFor({ timeout: 20_000 });
   });
 
   if (pageErrors.length > 0) {

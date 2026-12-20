@@ -35,7 +35,11 @@ Screens never call outside hosts directly. In the desktop app, `desktop/src-taur
 | `treasury` | `https://home.treasury.gov` | US Treasury daily yield curve rates. |
 | `fiscaldata` | `https://api.fiscaldata.treasury.gov` | US Treasury Fiscal Data JSON API. |
 | `fred` | `https://api.stlouisfed.org` | FRED macro series. Optional user `api_key` from keychain or `.dev.vars`. |
-| `yahoo` | `https://query2.finance.yahoo.com` | Yahoo Finance `quoteSummary` and fallback data. Native and dev manage cookie and crumb. |
+| `yahoo` | `https://query2.finance.yahoo.com` | Yahoo Finance `quoteSummary` (including `assetProfile` sector/industry), chart history, and fallback data. Native and dev manage cookie and crumb. |
+| `ecb` | `https://data-api.ecb.europa.eu` | ECB Euro Area sovereign yield curve and Deposit Facility policy rate CSV. |
+| `boe` | `https://www.bankofengland.co.uk` | Bank of England Bank Rate and UK Gilt yield CSV (IADB). |
+| `mof-jp` | `https://www.mof.go.jp` | Japan Ministry of Finance JGB daily yield curve CSV. |
+| `boc` | `https://www.bankofcanada.ca` | Bank of Canada Valet benchmark yields and policy rate JSON. |
 
 Key rules for external data and market state:
 
@@ -79,8 +83,9 @@ Active core tables from `core/migrations/0001..0010`:
 - Identity and audit: `users`, `audit_log`.
 - Reference and book: `portfolios` (with `starting_capital`, `inception_date`, `benchmark_symbol`), `securities`, `securities_fts`, `security_aliases`, `trades` (statuses `proposed`, `booked`, `rejected`, `cancelled`, `amended`, plus FX, sizing, and approval columns), `positions`, `corporate_actions`.
 - Pricing and NAV: `prices_daily` (manual closes), `fx_daily`, `nav_history`.
-- App state: `user_layouts` (per-user named layouts and `_current` autosave), `desktop_releases`.
+- App state: `user_layouts` (per-user named layouts and `_current` autosave), `user_bookmarks` (per-user `GO` bookmarks and personal aliases), `desktop_releases`.
 - Retired by `0008_retire_server_market_data.sql`: `security_directory`, `security_directory_fts`, `provider_usage`.
+- Read-only core audit query: `GET /api/audit` returns filtered `audit_log` rows joined with user initials.
 
 Feature-owned tables use `<command>_*` prefixes and live in `features/<group>/<cmd>/migrations/`. `npm run db:gather` runs `scripts/gather-migrations.mjs`, copying core and feature SQL into git-ignored `migrations/` using `LOCKED_KEYS` for deterministic ordering on fresh checkouts. Append new migration keys to `LOCKED_KEYS`, never reorder existing entries, and only add columns in a single release (dropping or renaming requires two releases).
 

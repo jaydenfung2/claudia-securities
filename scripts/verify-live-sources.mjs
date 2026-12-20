@@ -38,6 +38,10 @@ const EXTERNAL_BASES = {
   fiscaldata: "https://api.fiscaldata.treasury.gov",
   fred: "https://api.stlouisfed.org",
   yahoo: "https://query2.finance.yahoo.com",
+  ecb: "https://data-api.ecb.europa.eu",
+  boe: "https://www.bankofengland.co.uk",
+  "mof-jp": "https://www.mof.go.jp",
+  boc: "https://www.bankofcanada.ca",
 };
 
 /** Emulates native.rs external_get: fixed base, source headers, and same-host HTTPS-only redirects (max 3). */
@@ -50,6 +54,9 @@ async function nativeExternalGet(source, path) {
   } else if (source === "cboe") {
     headers["Referer"] = "https://www.cboe.com/";
     headers["Accept"] = "application/json";
+  } else if (source === "ecb" || source === "boe" || source === "mof-jp" || source === "boc") {
+    headers["User-Agent"] = "Claudia Securities";
+    headers["Accept"] = "*/*";
   } else if (source === "nasdaq-api") {
     headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     headers["Accept"] = "application/json, text/plain, */*";
@@ -205,13 +212,40 @@ const checks = [
     },
   },
   {
-    name: "SEC EDGAR (ticker list + Apple CIK 0000320193 submissions)",
+    name: "SEC EDGAR (ticker list + Apple submissions + NVDA FilingSummary & R*.htm)",
     run: async () => {
       const tickers = JSON.parse((await nativeExternalGet("sec-www", "/files/company_tickers_exchange.json")).body);
       assert(Array.isArray(tickers.data) && tickers.data.length > 3000, "SEC ticker list unexpectedly small");
       const aapl = JSON.parse((await nativeExternalGet("sec-data", "/submissions/CIK0000320193.json")).body);
       assert(aapl?.name && Array.isArray(aapl?.filings?.recent?.form), "SEC submissions payload missing recent forms");
-      return `${tickers.data.length} tickers, ${aapl.name} (${aapl.filings.recent.form.length} recent filings)`;
+      const nvda = JSON.parse((await nativeExternalGet("sec-data", "/submissions/CIK0001045810.json")).body);
+      const forms = nvda?.filings?.recent?.form ?? [];
+      const accs = nvda?.filings?.recent?.accessionNumber ?? [];
+      const kIdx = forms.findIndex((f) => f === "10-K");
+      assert(kIdx >= 0 && accs[kIdx], "NVDA submissions missing recent 10-K");
+      const accNoDash = String(accs[kIdx]).replaceAll("-", "");
+      const summary = (await nativeExternalGet("sec-www", `/Archives/edgar/data/1045810/${accNoDash}/FilingSummary.xml`)).body;
+      assert(summary.includes("<Report>") && summary.includes("Statements"), "FilingSummary.xml missing Statements");
+      const htmlMatch = /<MenuCategory>\s*Statements\s*<\/MenuCategory>[\s\S]*?<HtmlFileName>(R\d+\.htm)<\/HtmlFileName>|<HtmlFileName>(R\d+\.htm)<\/HtmlFileName>[\s\S]*?<MenuCategory>\s*Statements\s*<\/MenuCategory>/i.exec(summary);
+      const rFile = htmlMatch?.[1] || htmlMatch?.[2];
+      assert(rFile, "Could not locate primary Statements R*.htm in FilingSummary.xml");
+      const rHtml = (await nativeExternalGet("sec-www", `/Archives/edgar/data/1045810/${accNoDash}/${rFile}`)).body;
+      assert(rHtml.includes("defref_"), `${rFile} missing XBRL defref_ tags`);
+      return `${tickers.data.length} tickers, ${aapl.name}, NVDA ${rFile} (${rHtml.length} bytes)`;
+    },
+  },
+  {
+    name: "CENTRAL BANKS (ECB, BoE, Japan MOF JGB, Bank of Canada Valet)",
+    run: async () => {
+      const ecb = (await nativeExternalGet("ecb", "/service/data/FM/B.U2.EUR.4F.KR.DFR.LEV?lastNObservations=2&format=csvdata")).body;
+      assert(ecb.includes("OBS_VALUE"), "ECB DFR CSV missing OBS_VALUE");
+      const boe = (await nativeExternalGet("boe", "/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/2026&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N")).body;
+      assert(boe.includes("IUDBEDR"), "BoE IADB CSV missing IUDBEDR");
+      const jgb = (await nativeExternalGet("mof-jp", "/english/policy/jgbs/reference/interest_rate/jgbcme.csv")).body;
+      assert(jgb.includes("10Y") && jgb.split(/\r?\n/).length > 2, "MOF-JP JGB CSV invalid");
+      const boc = JSON.parse((await nativeExternalGet("boc", "/valet/observations/group/bond_yields_benchmark/json?recent=3")).body);
+      assert(Array.isArray(boc?.observations) && boc.observations.length > 0, "BoC Valet JSON returned no observations");
+      return `ECB ok, BoE ok, JGB ${jgb.split(/\r?\n/).length - 2} rows, BoC ${boc.observations.length} obs`;
     },
   },
   {
