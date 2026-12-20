@@ -1,0 +1,76 @@
+/* PNL styles — colours via var(--color-*) theme tokens only, no shadows/gradients, radius <= 2px. */
+
+.pnl-chart-box {
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 8px 10px;
+  margin: 8px 0 10px;
+  background: var(--color-bg);
+}
+
+.pnl-chart-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.pnl-chart-title {
+  font-size: 13px;
+  font-weight: bold;
+  margin: 0;
+  color: var(--color-text);
+}
+
+.pnl-chart-source {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.pnl-svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.pnl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.pnl-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pnl-legend__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.pnl-note {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin: 4px 0 8px;
+}
+
+.pnl-warn {
+  font-size: 11px;
+  color: var(--color-stale);
+  margin: 4px 0 8px;
+}
+
+.pnl-accent {
+  color: var(--color-accent);
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}

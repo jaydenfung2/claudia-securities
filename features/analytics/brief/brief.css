@@ -1,0 +1,142 @@
+/* BRIEF styles — colours via var(--color-*) theme tokens only, no shadows/gradients, radius <= 2px. */
+
+.brf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.brf-card {
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 8px 10px;
+  background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.brf-card--wide {
+  grid-column: 1 / -1;
+}
+
+.brf-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 4px;
+}
+
+.brf-card__title {
+  font-size: 13px;
+  font-weight: bold;
+  margin: 0;
+  color: var(--color-text);
+}
+
+.brf-card__err {
+  font-size: 11px;
+  color: var(--color-stale);
+  margin: 2px 0;
+}
+
+.brf-fx-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 6px;
+}
+
+.brf-fx-tile {
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 6px 8px;
+  background: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brf-fx-tile__pair {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-weight: bold;
+}
+
+.brf-fx-tile__spot {
+  font-size: 14px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+}
+
+.brf-fx-tile__chg {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.brf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.brf-list__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.brf-list__item:last-child {
+  border-bottom: 0;
+}
+
+.brf-list__main {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brf-list__meta {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.brf-link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--color-accent);
+  cursor: pointer;
+  text-align: left;
+}
+
+.brf-link-btn:hover {
+  text-decoration: underline;
+}
+
+.brf-tag-high {
+  color: var(--color-down);
+  border-color: var(--color-down);
+}
+
+.brf-tag-med {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
