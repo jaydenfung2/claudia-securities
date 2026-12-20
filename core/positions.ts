@@ -47,7 +47,7 @@ import {
 } from "@shared/decimal";
 
 export type Side = "buy" | "sell" | "short" | "cover";
-export type TradeStatus = "booked" | "cancelled" | "amended";
+export type TradeStatus = "proposed" | "booked" | "rejected" | "cancelled" | "amended";
 
 export interface TradeInput {
   tradeId: string;

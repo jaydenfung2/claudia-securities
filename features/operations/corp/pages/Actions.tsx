@@ -54,7 +54,7 @@ function formatRatioOrAmount(a: CorporateActionDto): string {
 }
 
 export default function Actions({ ticker, options }: FeaturePageProps) {
-  const canTrade = useHasRole("trade");
+  const canTrade = useHasRole("pm");
   const isAdmin = useHasRole("admin");
   const { portfolio } = usePortfolio();
 
@@ -306,7 +306,7 @@ export default function Actions({ ticker, options }: FeaturePageProps) {
           <FormMessage kind={message?.kind ?? "info"}>{message?.text ?? ""}</FormMessage>
         </form>
       ) : (
-        <p className="rs-note">{noPermissionText("trade")}</p>
+        <p className="rs-note">{noPermissionText("pm")}</p>
       )}
 
       <h2 className="page__subheading">Corporate actions</h2>

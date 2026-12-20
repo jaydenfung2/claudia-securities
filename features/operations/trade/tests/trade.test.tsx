@@ -19,7 +19,7 @@ const trade = (o: Record<string, unknown> = {}) => ({
   tradeId: "t1", securityId: "s1", symbol: "MSFT", exchange: "XNAS", name: "Microsoft", currency: "USD", side: "buy",
   quantity: "100", price: "400", fees: "1", tradeDate: "2026-12-09", settleDate: "2026-12-11", status: "booked",
   supersedes: null, note: null, fxRate: "0.8", settlementCurrency: "GBP", sizingMode: "shares", execPriceSource: "yahoo",
-  linkedTradeId: null, createdBy: "AB", createdAt: "2026-12-09T14:05:12Z", version: 4, ...o,
+  linkedTradeId: null, createdBy: "alice", proposedBy: "alice", approvedBy: "bobpm", approvedAt: "2026-12-09T14:10:00Z", createdAt: "2026-12-09T14:05:12Z", version: 4, ...o,
 });
 const quoteResp = (price = "400", rate = "0.8", source = "yahoo") => ({
   base: "GBP",
@@ -35,7 +35,7 @@ const props = (over: { ticker?: string | null; options?: Record<string, string> 
   options: over.options ?? {},
 });
 
-beforeEach(() => signIn("trade"));
+beforeEach(() => signIn("pm"));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -196,12 +196,41 @@ describe("TRADE blotter", () => {
     ["GET /api/portfolio", PORTFOLIO],
   ];
 
-  it("shows amend and cancel on booked trades only", async () => {
-    mockFetch(routes());
+  it("shows Amend/Cancel for PM on booked trades and Approve/Reject on proposed trades", async () => {
+    const withPending = [trade({ tradeId: "tp", status: "proposed", approvedBy: null, version: 1 }), ...rows];
+    mockFetch([
+      ["GET /api/portfolio/p1/positions", [position()]],
+      ["GET /api/portfolio/p1/trades?limit=200", withPending],
+      ["GET /api/portfolio/p1/trades?status=proposed&limit=200", [withPending[0]]],
+      ["GET /api/securities/resolve/MSFT", [msft]],
+      ["GET /api/risk/limits", { limits: [] }],
+      ["GET /api/portfolio", PORTFOLIO],
+    ]);
     render(<Blotter {...props()} />);
-    await screen.findByRole("table", { name: "Blotter" });
+    const table = await screen.findByRole("table", { name: "Blotter" });
+    expect(within(table).getByText("Proposed by")).toBeTruthy();
+    expect(within(table).getByText("Signed off by")).toBeTruthy();
+    expect(within(table).getAllByText("alice").length).toBeGreaterThanOrEqual(1);
+    expect(within(table).getAllByText("bobpm").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Reject" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Amend" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+  });
+
+  it("shows Propose button for trade role and Withdraw on proposed trades", async () => {
+    signIn("trade");
+    const pending = trade({ tradeId: "tp", status: "proposed", approvedBy: null, version: 1 });
+    mockFetch(
+      bookRoutes([
+        ["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: pending, position: position() } })],
+      ]),
+    );
+    render(<Book {...props({ ticker: "MSFT" })} />);
+    await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
+    await userEvent.type(screen.getByLabelText("Quantity"), "1");
+    await userEvent.click(screen.getByRole("button", { name: "Propose" }));
+    await screen.findByText(/Pending PM sign-off/);
   });
 
   it("amends: opens the form prefilled and posts the trade's version", async () => {

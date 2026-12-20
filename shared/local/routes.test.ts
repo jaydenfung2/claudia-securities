@@ -114,7 +114,7 @@ describe("local routes", () => {
     expect(ids(await api.get("/api/portfolio/pf1/trades?status=cancelled"))).toEqual(["t4"]);
     expect(ids(await api.get("/api/portfolio/pf1/trades?status="))).toHaveLength(5);
     await expect(api.get("/api/portfolio/pf1/trades?date=2026-13-45")).rejects.toMatchObject({ status: 400, message: "date must be YYYY-MM-DD." });
-    await expect(api.get("/api/portfolio/pf1/trades?status=open")).rejects.toMatchObject({ status: 400, message: "status must be booked, cancelled or amended." });
+    await expect(api.get("/api/portfolio/pf1/trades?status=open")).rejects.toMatchObject({ status: 400, message: "status must be proposed, booked, rejected, cancelled or amended." });
   });
 
   it("trades page with before and limit", async () => {

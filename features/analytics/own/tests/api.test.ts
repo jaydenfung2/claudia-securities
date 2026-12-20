@@ -32,7 +32,7 @@ describe("OWN API (/api/own/watches)", () => {
     const { jwks, sign } = await createKeys();
     const app = createTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const unauth = await app.request("/api/own/watches", { method: "GET" }, env);
@@ -58,7 +58,7 @@ describe("OWN API (/api/own/watches)", () => {
     expect(watch.watchId).toMatch(/^own_/);
     expect(watch.holderName).toBe("Berkshire Hathaway");
     expect(watch.cik).toBe("0001067983");
-    expect(watch.createdBy).toBe("VW");
+    expect(watch.createdBy).toBe("RS");
 
     const dup = await app.request(
       "/api/own/watches",

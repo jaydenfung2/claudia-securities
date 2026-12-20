@@ -33,7 +33,7 @@ describe("ALERT API (/api/alert)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const createRes = await app.request(
@@ -98,7 +98,7 @@ describe("ALERT API (/api/alert)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const ruleRes = await app.request(
@@ -139,7 +139,7 @@ describe("ALERT API (/api/alert)", () => {
     expect(ackRes.status).toBe(200);
     const acked = (await ackRes.json()) as { event: AlertEvent };
     expect(acked.event.acked).toBe(true);
-    expect(acked.event.ackedBy).toBe("VW");
+    expect(acked.event.ackedBy).toBe("RS");
     expect(acked.event.ackedAt).not.toBeNull();
 
     const openAfter = await app.request("/api/alert/events?unacked=1", { headers }, env);
@@ -152,7 +152,7 @@ describe("ALERT API (/api/alert)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const bad = await app.request(

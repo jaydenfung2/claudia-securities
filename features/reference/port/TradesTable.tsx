@@ -2,6 +2,13 @@ import { formatDay, formatTimestamp } from "@shared/format";
 import type { Trade } from "@shared/api";
 import { Amount, DataTable, type Column } from "@shared/ui";
 
+function signedOffText(t: Trade): string {
+  if (t.approvedBy) return t.approvedBy;
+  if (t.status === "rejected") return t.rejectedBy ? `Rejected (${t.rejectedBy})` : "Rejected";
+  if (t.status === "proposed") return "Pending";
+  return "–";
+}
+
 const columns: Column<Trade>[] = [
   { key: "tradeDate", header: "Trade date", render: (t) => formatDay(t.tradeDate), sortValue: (t) => t.tradeDate },
   { key: "symbol", header: "Symbol", render: (t) => t.symbol, sortValue: (t) => t.symbol },
@@ -27,7 +34,17 @@ const columns: Column<Trade>[] = [
   { key: "fees", header: "Fees", numeric: true, render: (t) => <Amount kind="money" value={t.fees} />, sortValue: (t) => Number(t.fees) },
   { key: "currency", header: "Ccy", render: (t) => t.currency },
   { key: "status", header: "Status", render: (t) => t.status, sortValue: (t) => t.status },
-  { key: "createdBy", header: "By", render: (t) => t.createdBy },
+  { key: "proposedBy", header: "Proposed by", render: (t) => t.proposedBy ?? t.createdBy, sortValue: (t) => t.proposedBy ?? t.createdBy },
+  {
+    key: "signedOffBy",
+    header: "Signed off by",
+    render: (t) => (
+      <span title={t.status === "rejected" && t.rejectionReason ? t.rejectionReason : undefined}>
+        {signedOffText(t)}
+      </span>
+    ),
+    sortValue: (t) => signedOffText(t),
+  },
   { key: "createdAt", header: "Booked", render: (t) => formatTimestamp(t.createdAt), sortValue: (t) => t.createdAt },
 ];
 

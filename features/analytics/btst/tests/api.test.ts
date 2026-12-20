@@ -22,7 +22,7 @@ async function makeTestApp() {
     if (err instanceof ApiError) return c.json(errorBody(err.code, err.message), err.status);
     return c.json(errorBody("internal", "Something went wrong."), 500);
   });
-  const jwt = await sign({ email: "view@example.com" });
+  const jwt = await sign({ email: "research@example.com" });
   const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
   return { app, env: makeEnv(d1), raw, headers };
 }

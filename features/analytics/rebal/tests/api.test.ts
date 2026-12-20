@@ -26,7 +26,7 @@ async function setup() {
     throw err;
   });
   const env = makeEnv(d1);
-  const jwt = await sign({ email: "view@example.com" });
+  const jwt = await sign({ email: "research@example.com" });
   const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
   return { app, env, headers, raw };
 }

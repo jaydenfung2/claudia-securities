@@ -25,7 +25,7 @@ import {
 } from "../corpMath";
 
 export default function NavLedger() {
-  const canTrade = useHasRole("trade");
+  const canTrade = useHasRole("pm");
   const { portfolio, error: pError, retry: pRetry } = usePortfolio();
   const navPath = portfolio ? `/api/corp/nav?portfolioId=${encodeURIComponent(portfolio.portfolioId)}` : null;
   const { data: navResp, updatedAt, error, reload } = useApi<{ nav: NavEntryDto[] }>(navPath);
@@ -204,7 +204,7 @@ export default function NavLedger() {
           <FormMessage kind={message?.kind ?? "info"}>{message?.text ?? ""}</FormMessage>
         </form>
       ) : (
-        <p className="rs-note">{noPermissionText("trade")}</p>
+        <p className="rs-note">{noPermissionText("pm")}</p>
       )}
 
       <h2 className="page__subheading">NAV ledger</h2>

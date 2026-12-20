@@ -1,9 +1,10 @@
+import { useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { useApi, usePortfolio, type Trade, type TradeSide } from "@shared/api";
+import { api, errorText, useApi, usePortfolio, type Trade, type TradeResult, type TradeSide } from "@shared/api";
 import { noPermissionText, useHasRole } from "@shared/auth";
 import { formatDay, todayUk } from "@shared/format";
-import { EmptyState, ErrorState, LoadingRows, useWindowStatus } from "@shared/ui";
-import { TradeForm } from "../TradeForm";
+import { Button, EmptyState, ErrorState, FormMessage, LoadingRows, useWindowStatus } from "@shared/ui";
+import { confirmationText, TradeForm } from "../TradeForm";
 import { TradeGrid } from "../TradeGrid";
 import { usePresetSecurity } from "../usePresetSecurity";
 
@@ -12,6 +13,7 @@ const VALID_SIDES = new Set<TradeSide>(["buy", "sell", "short", "cover"]);
 
 export default function Book({ ticker, options }: FeaturePageProps) {
   const canTrade = useHasRole("trade");
+  const canApprove = useHasRole("pm");
   const { portfolio, error: pError, retry } = usePortfolio();
   const preset = usePresetSecurity(ticker);
   const asked = options["date"];
@@ -19,13 +21,71 @@ export default function Book({ ticker, options }: FeaturePageProps) {
   const rawSide = options["side"]?.toLowerCase() as TradeSide | undefined;
   const presetSide = rawSide && VALID_SIDES.has(rawSide) ? rawSide : undefined;
   const presetQty = options["qty"] && Number(options["qty"]) > 0 ? options["qty"] : undefined;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const base = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/trades` : null;
   const { data, updatedAt, error, reload } = useApi<Trade[]>(base ? `${base}?date=${day}&limit=200` : null);
+  const pendingRes = useApi<Trade[]>(base ? `${base}?status=proposed&limit=200` : null);
   useWindowStatus({ source: "book", rows: data?.length ?? null, updatedAt });
+
+  const refreshAll = () => {
+    reload();
+    pendingRes.reload();
+  };
+
+  const act = async (path: string, body: Record<string, unknown>, onOk: (r: TradeResult) => string) => {
+    if (!base || busy) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await api.post<TradeResult>(`${base}${path}`, body);
+      setMsg({ kind: "success", text: onOk(r) });
+      refreshAll();
+    } catch (err) {
+      setMsg({ kind: "error", text: errorText(err, { versioned: true }) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const actions = canTrade
+    ? (t: Trade) => {
+        if (t.status !== "proposed") return null;
+        if (canApprove) {
+          return (
+            <span style={{ display: "inline-flex", gap: 4 }}>
+              <Button
+                primary
+                disabled={busy}
+                onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/approve`, { version: t.version }, (r) => confirmationText("Approved", r.trade, r.position))}
+              >
+                Approve
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/reject`, { version: t.version }, (r) => `Rejected ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`)}
+              >
+                Reject
+              </Button>
+            </span>
+          );
+        }
+        return (
+          <Button
+            disabled={busy}
+            onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/cancel`, { version: t.version }, (r) => `Withdrew proposal ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`)}
+          >
+            Withdraw
+          </Button>
+        );
+      }
+    : undefined;
 
   if (pError) return <ErrorState message="Could not load the portfolio." details={pError.message} onRetry={retry} />;
   if (!portfolio) return <LoadingRows />;
+
+  const pending = pendingRes.data ?? [];
 
   return (
     <div className="page">
@@ -37,23 +97,30 @@ export default function Book({ ticker, options }: FeaturePageProps) {
           preset={preset}
           presetSide={presetSide}
           presetQty={presetQty}
-          onDone={reload}
+          onDone={refreshAll}
         />
       ) : (
         <p>{noPermissionText("trade")}</p>
+      )}
+      <FormMessage kind={msg?.kind ?? "info"}>{msg?.text ?? ""}</FormMessage>
+      {pending.length > 0 && (
+        <>
+          <h2 className="page__subheading">Pending sign-off ({pending.length})</h2>
+          <TradeGrid label="Pending trade proposals" trades={pending} actions={actions} />
+        </>
       )}
       <h2 className="page__subheading">
         {day === todayUk() ? "Today's trades" : "Trades"}, {formatDay(day)}
       </h2>
       {asked && !DAY_RE.test(asked) && <p className="muted">date= takes a date like 2026-12-10. Showing today.</p>}
       {error && !data ? (
-        <ErrorState message="Could not load trades." details={error.message} onRetry={reload} />
+        <ErrorState message="Could not load trades." details={error.message} onRetry={refreshAll} />
       ) : !data ? (
         <LoadingRows rows={4} />
       ) : data.length === 0 ? (
         <EmptyState>No trades on {formatDay(day)}. Enter one above.</EmptyState>
       ) : (
-        <TradeGrid label="Trades" trades={data} />
+        <TradeGrid label="Trades" trades={data} actions={actions} />
       )}
     </div>
   );

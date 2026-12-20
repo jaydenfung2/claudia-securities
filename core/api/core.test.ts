@@ -349,11 +349,11 @@ describe("portfolio API", () => {
     const first = await call("GET", "/api/portfolio/p1/trades?limit=2");
     expect(first.json.map((t: { tradeId: string }) => t.tradeId)).toEqual(["t5", "t4"]);
     expect(first.json[0]).toMatchObject({
-      tradeId: "t5", symbol: "MS", status: "cancelled", side: "buy", quantity: "5", price: "100", createdBy: "JF", version: 1,
+      tradeId: "t5", symbol: "MS", status: "cancelled", side: "buy", quantity: "5", price: "100", createdBy: "jayden", proposedBy: "jayden", version: 1,
     });
     const next = await call("GET", "/api/portfolio/p1/trades?limit=2&before=t4");
     expect(next.json.map((t: { tradeId: string }) => t.tradeId)).toEqual(["t3", "t2"]);
-    expect(next.json[1]).toMatchObject({ createdBy: "TR" });
+    expect(next.json[1]).toMatchObject({ createdBy: "trader", proposedBy: "trader" });
     const last = await call("GET", "/api/portfolio/p1/trades?before=t2");
     expect(last.json.map((t: { tradeId: string }) => t.tradeId)).toEqual(["t1"]);
     expect((await call("GET", "/api/portfolio/p1/trades?before=zzz")).status).toBe(400);

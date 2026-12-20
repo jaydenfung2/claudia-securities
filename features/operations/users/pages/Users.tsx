@@ -20,7 +20,7 @@ interface UserRecord {
   email: string;
   username: string;
   initials: string;
-  role: "view" | "trade" | "admin";
+  role: "view" | "research" | "trade" | "pm" | "admin";
   active: boolean;
   createdAt: string;
   version: number;
@@ -39,9 +39,11 @@ interface AccessSyncResult {
 }
 
 const ROLE_OPTIONS = [
-  { value: "view", label: "view" },
-  { value: "trade", label: "trade" },
-  { value: "admin", label: "admin" },
+  { value: "view", label: "view — read-only" },
+  { value: "research", label: "research — shared research" },
+  { value: "trade", label: "trade — propose trades" },
+  { value: "pm", label: "pm — Portfolio Manager" },
+  { value: "admin", label: "admin — full admin" },
 ];
 
 export default function Users() {
@@ -129,7 +131,7 @@ export default function Users() {
 
   const columns: Column<UserRecord>[] = [
     { key: "initials", header: "Initials", render: (u) => u.initials, sortValue: (u) => u.initials },
-    { key: "username", header: "Name", render: (u) => u.username, sortValue: (u) => u.username },
+    { key: "username", header: "Username", render: (u) => u.username, sortValue: (u) => u.username },
     { key: "email", header: "Email", render: (u) => u.email, sortValue: (u) => u.email },
     {
       key: "role",
@@ -182,7 +184,13 @@ export default function Users() {
         }}
       >
         <TextField label="Email" value={email} onChange={setEmail} />
-        <TextField label="Username" value={username} onChange={setUsername} maxLength={32} />
+        <TextField
+          label="Username"
+          value={username}
+          onChange={setUsername}
+          maxLength={32}
+          hint="Unique short handle shown in trade logs (a-z, 0-9, . _ -), e.g. jayden or j.smith."
+        />
         <TextField label="Initials" value={initials} onChange={setInitials} maxLength={4} />
         <Select label="Role" value={role} onChange={setRole} options={ROLE_OPTIONS} />
         <Button primary type="submit" disabled={busy}>

@@ -1,6 +1,6 @@
-export type Role = "view" | "trade" | "admin";
+export type Role = "view" | "research" | "trade" | "pm" | "admin";
 
-export const ROLE_ORDER: Record<Role, number> = { view: 0, trade: 1, admin: 2 };
+export const ROLE_ORDER: Record<Role, number> = { view: 0, research: 1, trade: 2, pm: 3, admin: 4 };
 
 export interface Env {
   DB: D1Database;

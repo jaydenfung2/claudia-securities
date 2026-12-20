@@ -18,6 +18,7 @@ const CCY_OPTIONS = [
 export default function FxTrade(_props: FeaturePageProps) {
   void _props;
   const canTrade = useHasRole("trade");
+  const canApprove = useHasRole("pm");
   const { portfolio, error: pError, retry } = usePortfolio();
   const pid = portfolio?.portfolioId ?? null;
   const baseCcy = portfolio?.baseCurrency ?? "GBP";
@@ -101,7 +102,10 @@ export default function FxTrade(_props: FeaturePageProps) {
       });
       setMsg({
         kind: "success",
-        text: `Booked ${side} ${fxAmount} CASH:${currency} at ${fxRate} ${baseCcy}. New balance ${Number(r.position.quantity).toFixed(2)} ${currency}.`,
+        text:
+          r.trade.status === "proposed"
+            ? `Proposed ${side} ${fxAmount} CASH:${currency} at ${fxRate} ${baseCcy}. Pending PM sign-off.`
+            : `Booked ${side} ${fxAmount} CASH:${currency} at ${fxRate} ${baseCcy}. New balance ${Number(r.position.quantity).toFixed(2)} ${currency}.`,
       });
       setFxAmount("");
       setGbpAmount("");
@@ -154,7 +158,7 @@ export default function FxTrade(_props: FeaturePageProps) {
           <TextField label="Note" value={note} onChange={setNote} maxLength={500} />
 
           <div className="ui-form-actions">
-            <Button type="submit" primary disabled={busy}>Book FX trade</Button>
+            <Button type="submit" primary disabled={busy}>{canApprove ? "Book FX trade" : "Propose FX trade"}</Button>
           </div>
           <FormMessage kind={msg?.kind ?? "info"}>{msg?.text ?? ""}</FormMessage>
         </form>

@@ -108,6 +108,8 @@ export function seedUsers(raw: DatabaseSync) {
   raw.exec(`
     INSERT INTO users (user_id, email, username, initials, role, active) VALUES
       ('u_admin', 'Jaydenfung1@Gmail.com', 'jayden', 'JF', 'admin', 1),
+      ('u_pm', 'pm@example.com', 'pmuser', 'PM', 'pm', 1),
+      ('u_research', 'research@example.com', 'researcher', 'RS', 'research', 1),
       ('u_view', 'view@example.com', 'viewer', 'VW', 'view', 1),
       ('u_off', 'off@example.com', 'gone', 'OF', 'trade', 0);
   `);

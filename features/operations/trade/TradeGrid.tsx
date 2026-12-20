@@ -3,7 +3,14 @@ import { formatDay, formatTime } from "@shared/format";
 import type { Trade } from "@shared/api";
 import { Amount, DataTable, type Column } from "@shared/ui";
 
-/** Trades table. `actions` adds a last column (Amend and Cancel on the blotter). Non-booked rows are muted. */
+function signedOffText(t: Trade): string {
+  if (t.approvedBy) return t.approvedBy;
+  if (t.status === "rejected") return t.rejectedBy ? `Rejected (${t.rejectedBy})` : "Rejected";
+  if (t.status === "proposed") return "Pending";
+  return "–";
+}
+
+/** Trades table. `actions` adds a last column (Approve/Reject/Amend/Cancel on the blotter). Non-booked rows are muted. */
 export function TradeGrid({
   trades,
   label,
@@ -39,7 +46,17 @@ export function TradeGrid({
     { key: "currency", header: "Ccy", render: (t) => t.currency },
     { key: "settleDate", header: "Settle", render: (t) => (t.settleDate ? formatDay(t.settleDate) : ""), sortValue: (t) => t.settleDate ?? "" },
     { key: "status", header: "Status", render: (t) => t.status, sortValue: (t) => t.status },
-    { key: "createdBy", header: "By", render: (t) => t.createdBy },
+    { key: "proposedBy", header: "Proposed by", render: (t) => t.proposedBy ?? t.createdBy, sortValue: (t) => t.proposedBy ?? t.createdBy },
+    {
+      key: "signedOffBy",
+      header: "Signed off by",
+      render: (t) => (
+        <span title={t.status === "rejected" && t.rejectionReason ? t.rejectionReason : undefined}>
+          {signedOffText(t)}
+        </span>
+      ),
+      sortValue: (t) => signedOffText(t),
+    },
     ...(actions ? [{ key: "actions", header: "", render: actions }] : []),
   ];
   return (

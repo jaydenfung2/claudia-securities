@@ -33,7 +33,7 @@ describe("ERN API (/api/ern/notes)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const badCreate = await app.request(

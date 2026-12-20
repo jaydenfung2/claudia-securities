@@ -36,6 +36,7 @@ const LOCKED_KEYS = [
   "thesis_thesis_memos.sql",
   "alert_alert_rules.sql",
   "core_portfolio_trading_fx.sql",
+  "core_roles_and_trade_approval.sql",
 ];
 
 const sqlFiles = (dir) =>

@@ -26,7 +26,7 @@ async function setup() {
   });
 
   const env = makeEnv(d1);
-  const jwt = await sign({ email: "view@example.com" });
+  const jwt = await sign({ email: "research@example.com" });
   const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
   return { app, env, raw, headers };
 }
@@ -68,7 +68,7 @@ describe("EQS API (/api/eqs/screens)", () => {
     expect(screen.name).toBe("Quality GARP");
     expect(screen.rules).toHaveLength(2);
     expect(screen.weights?.quality).toBe(30);
-    expect(screen.createdBy).toBe("VW");
+    expect(screen.createdBy).toBe("RS");
     expect(screen.version).toBe(1);
 
     // Case-insensitive duplicate rejected

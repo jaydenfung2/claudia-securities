@@ -4,7 +4,7 @@ import { add, formatDecimal, mul, parseDecimal, sign, sub } from "@shared/decima
 import { requireRole } from "../../worker/auth/middleware";
 import { auditStatement, versionedUpdateStatement } from "../../worker/db/audit";
 import { ApiError, conflictError } from "../../worker/errors";
-import type { AppEnv } from "../../worker/types";
+import { ROLE_ORDER, type AppEnv } from "../../worker/types";
 import type { Side, TradeInput, TradeStatus } from "../positions";
 import { rebuildPositionStatements } from "../positionsDb";
 import { newId, parseBody } from "./http";
@@ -34,8 +34,16 @@ export interface TradeListRow {
   exec_price_source: string | null;
   linked_trade_id: string | null;
   created_by: string;
+  proposed_by_username: string | null;
   initials: string | null;
   created_at: string;
+  approved_by: string | null;
+  approved_by_username: string | null;
+  approved_at: string | null;
+  rejected_by: string | null;
+  rejected_by_username: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
   version: number;
 }
 
@@ -43,10 +51,15 @@ export interface TradeListRow {
 export const TRADE_SELECT = `SELECT t.trade_id, t.portfolio_id, t.security_id, s.symbol, s.exchange, s.name, s.currency, t.side, t.quantity,
               t.price, t.fees, t.trade_date, t.settle_date, t.status, t.supersedes, t.note,
               t.fx_rate, t.settlement_currency, t.sizing_mode, t.exec_price_source, t.linked_trade_id,
-              t.created_by, u.initials, t.created_at, t.version
+              t.created_by, u.username AS proposed_by_username, u.initials, t.created_at,
+              t.approved_by, ua.username AS approved_by_username, t.approved_at,
+              t.rejected_by, ur.username AS rejected_by_username, t.rejected_at, t.rejection_reason,
+              t.version
          FROM trades t
          JOIN securities s ON s.security_id = t.security_id
-         LEFT JOIN users u ON u.user_id = t.created_by`;
+         LEFT JOIN users u ON u.user_id = t.created_by
+         LEFT JOIN users ua ON ua.user_id = t.approved_by
+         LEFT JOIN users ur ON ur.user_id = t.rejected_by`;
 
 export const tradeJson = (r: TradeListRow) => ({
   tradeId: r.trade_id,
@@ -69,7 +82,13 @@ export const tradeJson = (r: TradeListRow) => ({
   sizingMode: r.sizing_mode,
   execPriceSource: r.exec_price_source,
   linkedTradeId: r.linked_trade_id,
-  createdBy: r.initials ?? r.created_by,
+  createdBy: r.proposed_by_username ?? r.initials ?? r.created_by,
+  proposedBy: r.proposed_by_username ?? r.created_by,
+  approvedBy: r.approved_by ? (r.approved_by_username ?? r.approved_by) : null,
+  approvedAt: r.approved_at,
+  rejectedBy: r.rejected_by ? (r.rejected_by_username ?? r.rejected_by) : null,
+  rejectedAt: r.rejected_at,
+  rejectionReason: r.rejection_reason,
   createdAt: r.created_at,
   version: r.version,
 });
@@ -207,6 +226,10 @@ const tradeFields = {
 const bookSchema = z.strictObject(tradeFields);
 const amendSchema = z.strictObject({ ...tradeFields, version: z.number().int().min(1) });
 const versionSchema = z.strictObject({ version: z.number().int().min(1) });
+const rejectSchema = z.strictObject({
+  version: z.number().int().min(1),
+  reason: z.string().trim().max(500).optional(),
+});
 
 type TradeFields = z.output<typeof bookSchema>;
 
@@ -232,6 +255,11 @@ interface StoredTrade {
   linked_trade_id: string | null;
   created_by: string;
   created_at: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  rejected_by: string | null;
+  rejected_at: string | null;
+  rejection_reason: string | null;
   version: number;
 }
 
@@ -263,6 +291,11 @@ const auditShape = (t: StoredTrade) => ({
   linkedTradeId: t.linked_trade_id,
   createdBy: t.created_by,
   createdAt: t.created_at,
+  approvedBy: t.approved_by,
+  approvedAt: t.approved_at,
+  rejectedBy: t.rejected_by,
+  rejectedAt: t.rejected_at,
+  rejectionReason: t.rejection_reason,
   version: t.version,
 });
 
@@ -300,7 +333,14 @@ async function requireActiveSecurity(db: D1Database, securityId: string): Promis
   return row;
 }
 
-/** Applies the date rules and builds the row for a new (booked) trade. */
+/** True when a trade requires an automatic linked foreign CASH:<CCY> leg on booking. */
+function needsForeignCashLeg(sec: SecurityMeta, settlementCurrency: string | null, baseCurrency: string): boolean {
+  const secCcy = sec.currency.toUpperCase();
+  const settleCcy = (settlementCurrency ?? baseCurrency).toUpperCase();
+  return sec.exchange !== "CASH" && settleCcy !== baseCurrency && settleCcy === secCcy && secCcy !== "GBX";
+}
+
+/** Applies the date rules and builds the row for a new proposed or booked trade. */
 function buildTrade(
   f: TradeFields,
   portfolioId: string,
@@ -308,6 +348,7 @@ function buildTrade(
   supersedes: string | null,
   sec: SecurityMeta,
   baseCurrency: string,
+  status: "proposed" | "booked" = "booked",
 ): StoredTrade {
   if (f.tradeDate > ukToday()) throw new ApiError("bad_request", "tradeDate: cannot be after today (UK date).");
   const settleDate = f.settleDate || addBusinessDays(f.tradeDate, 2);
@@ -316,6 +357,10 @@ function buildTrade(
   const defaultFx = secCcy === baseCurrency ? "1" : secCcy === "GBX" && baseCurrency === "GBP" ? "0.01" : null;
   const fxRate = f.fxRate ?? defaultFx;
   const settlementCurrency = f.settlementCurrency ?? baseCurrency;
+  if (needsForeignCashLeg(sec, settlementCurrency, baseCurrency) && !fxRate) {
+    throw new ApiError("bad_request", `fxRate is required when settling a ${secCcy} trade from ${secCcy} cash.`);
+  }
+  const now = new Date().toISOString();
   return {
     trade_id: newId("tr"),
     portfolio_id: portfolioId,
@@ -326,7 +371,7 @@ function buildTrade(
     fees: f.fees,
     trade_date: f.tradeDate,
     settle_date: settleDate,
-    status: "booked",
+    status,
     supersedes,
     note: f.note || null,
     fx_rate: fxRate,
@@ -335,7 +380,12 @@ function buildTrade(
     exec_price_source: f.execPriceSource || null,
     linked_trade_id: null,
     created_by: userId,
-    created_at: new Date().toISOString(),
+    created_at: now,
+    approved_by: status === "booked" ? userId : null,
+    approved_at: status === "booked" ? now : null,
+    rejected_by: null,
+    rejected_at: null,
+    rejection_reason: null,
     version: 1,
   };
 }
@@ -346,11 +396,12 @@ async function buildForeignCashLeg(
   parent: StoredTrade,
   sec: SecurityMeta,
   baseCurrency: string,
-  userId: string,
+  createdBy: string,
+  approvedBy: string,
+  approvedAt: string,
 ): Promise<{ leg: StoredTrade; createSecStmt: D1PreparedStatement | null; secAudit: { id: string; after: Record<string, unknown> } | null } | null> {
   const secCcy = sec.currency.toUpperCase();
-  const settleCcy = (parent.settlement_currency ?? baseCurrency).toUpperCase();
-  if (sec.exchange === "CASH" || settleCcy === baseCurrency || settleCcy !== secCcy || secCcy === "GBX") {
+  if (!needsForeignCashLeg(sec, parent.settlement_currency, baseCurrency)) {
     return null;
   }
   if (!parent.fx_rate) {
@@ -413,8 +464,13 @@ async function buildForeignCashLeg(
     sizing_mode: null,
     exec_price_source: parent.exec_price_source,
     linked_trade_id: parent.trade_id,
-    created_by: userId,
+    created_by: createdBy,
     created_at: parent.created_at,
+    approved_by: approvedBy,
+    approved_at: approvedAt,
+    rejected_by: null,
+    rejected_at: null,
+    rejection_reason: null,
     version: 1,
   };
   return { leg, createSecStmt, secAudit };
@@ -459,13 +515,15 @@ const insertTradeStatement = (db: D1Database, t: StoredTrade) =>
     .prepare(
       `INSERT INTO trades (trade_id, portfolio_id, security_id, side, quantity, price, fees, trade_date, settle_date,
                            status, supersedes, note, fx_rate, settlement_currency, sizing_mode, exec_price_source,
-                           linked_trade_id, created_by, created_at, version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                           linked_trade_id, created_by, created_at, approved_by, approved_at,
+                           rejected_by, rejected_at, rejection_reason, version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       t.trade_id, t.portfolio_id, t.security_id, t.side, t.quantity, t.price, t.fees, t.trade_date, t.settle_date,
       t.status, t.supersedes, t.note, t.fx_rate, t.settlement_currency, t.sizing_mode, t.exec_price_source,
-      t.linked_trade_id, t.created_by, t.created_at, t.version,
+      t.linked_trade_id, t.created_by, t.created_at, t.approved_by, t.approved_at,
+      t.rejected_by, t.rejected_at, t.rejection_reason, t.version,
     );
 
 /**
@@ -519,18 +577,31 @@ async function withGuardRetry<T>(attempt: () => Promise<T>): Promise<T> {
 
 export const tradesWriteApp = new Hono<AppEnv>();
 
-// POST /api/portfolio/:id/trades  (trade)
+// POST /api/portfolio/:id/trades  (trade -> proposed; pm/admin -> booked directly)
 tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
   const pid = c.req.param("id");
   const db = c.env.DB;
   const body = await parseBody(c.req.raw, bookSchema);
   const userId = c.var.user.userId;
+  const canSignOff = ROLE_ORDER[c.var.user.role] >= ROLE_ORDER.pm;
   const baseCurrency = await requirePortfolioBaseCurrency(db, pid);
   const sec = await requireActiveSecurity(db, body.securityId);
 
+  if (!canSignOff) {
+    const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "proposed");
+    await db.batch([
+      insertTradeStatement(db, t),
+      auditStatement(db, {
+        userId, feature: "trade", action: "propose", tableName: "trades", recordId: t.trade_id,
+        after: auditShape(t), requestId: c.var.requestId,
+      }),
+    ]);
+    return c.json(await respond(db, pid, t), 201);
+  }
+
   const trade = await withGuardRetry(async () => {
-    const t = buildTrade(body, pid, userId, null, sec, baseCurrency);
-    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId);
+    const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "booked");
+    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId, userId, t.approved_at!);
     const extraInputs = cashLeg ? [toInput(t), toInput(cashLeg.leg)] : [toInput(t)];
     const fp = await fingerprint(db, pid);
     const rebuild = await rebuildPositionStatements(db, pid, extraInputs);
@@ -568,10 +639,121 @@ tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
   return c.json(await respond(db, pid, trade), 201);
 });
 
-// POST /api/portfolio/:id/trades/:tradeId/amend  (trade, versioned)
-// Only a booked trade can be amended. A cancelled or amended trade answers 409 (it is no longer
-// the live trade; refresh to see its current state).
-tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("trade"), async (c) => {
+// POST /api/portfolio/:id/trades/:tradeId/approve  (pm, versioned)
+tradesWriteApp.post("/:id/trades/:tradeId/approve", requireRole("pm"), async (c) => {
+  const pid = c.req.param("id");
+  const tradeId = c.req.param("tradeId");
+  const db = c.env.DB;
+  const body = await parseBody(c.req.raw, versionSchema);
+  const userId = c.var.user.userId;
+  const baseCurrency = await requirePortfolioBaseCurrency(db, pid);
+
+  const approved = await withGuardRetry(async () => {
+    const cur = await loadTrade(db, pid, tradeId);
+    if (cur.status !== "proposed") {
+      throw new ApiError("conflict", `This trade is already ${cur.status}, so it cannot be approved.`);
+    }
+    if (cur.version !== body.version) throw conflictError();
+    const sec = await requireActiveSecurity(db, cur.security_id);
+    const now = new Date().toISOString();
+    const next: StoredTrade = { ...cur, status: "booked", approved_by: userId, approved_at: now, version: cur.version + 1 };
+    const cashLeg = await buildForeignCashLeg(db, next, sec, baseCurrency, cur.created_by, userId, now);
+    const overrides = new Map<string, TradeStatus>([[cur.trade_id, "booked"]]);
+    const extraInputs = cashLeg ? [toInput(cashLeg.leg)] : [];
+    const fp = await fingerprint(db, pid);
+    const rebuild = await rebuildPositionStatements(db, pid, extraInputs, overrides);
+    const batch: D1PreparedStatement[] = [
+      snapshotGuard(db, pid, fp),
+      versionedUpdateStatement(db, {
+        table: "trades",
+        pkColumn: "trade_id",
+        id: cur.trade_id,
+        expectedVersion: body.version,
+        set: { status: "booked", approved_by: userId, approved_at: now },
+      }),
+      updateGuard(db),
+    ];
+    if (cashLeg?.createSecStmt && cashLeg.secAudit) {
+      batch.push(
+        cashLeg.createSecStmt,
+        auditStatement(db, {
+          userId, feature: "securities", action: "create", tableName: "securities", recordId: cashLeg.secAudit.id,
+          after: cashLeg.secAudit.after, requestId: c.var.requestId,
+        }),
+      );
+    }
+    if (cashLeg) batch.push(insertTradeStatement(db, cashLeg.leg));
+    batch.push(
+      ...rebuild,
+      ...fillLogStatements(db, next, sec, baseCurrency),
+      auditStatement(db, {
+        userId, feature: "trade", action: "approve", tableName: "trades", recordId: cur.trade_id,
+        before: auditShape(cur), after: auditShape(next), requestId: c.var.requestId,
+      }),
+    );
+    if (cashLeg) {
+      batch.push(
+        auditStatement(db, {
+          userId, feature: "trade", action: "create", tableName: "trades", recordId: cashLeg.leg.trade_id,
+          after: auditShape(cashLeg.leg), requestId: c.var.requestId,
+        }),
+      );
+    }
+    await db.batch(batch);
+    return next;
+  });
+  return c.json(await respond(db, pid, approved), 200);
+});
+
+// POST /api/portfolio/:id/trades/:tradeId/reject  (pm, versioned)
+tradesWriteApp.post("/:id/trades/:tradeId/reject", requireRole("pm"), async (c) => {
+  const pid = c.req.param("id");
+  const tradeId = c.req.param("tradeId");
+  const db = c.env.DB;
+  const body = await parseBody(c.req.raw, rejectSchema);
+  const userId = c.var.user.userId;
+  await requirePortfolioBaseCurrency(db, pid);
+
+  const rejected = await withGuardRetry(async () => {
+    const cur = await loadTrade(db, pid, tradeId);
+    if (cur.status !== "proposed") {
+      throw new ApiError("conflict", `This trade is already ${cur.status}, so it cannot be rejected.`);
+    }
+    if (cur.version !== body.version) throw conflictError();
+    const now = new Date().toISOString();
+    const reason = body.reason || null;
+    const next: StoredTrade = {
+      ...cur,
+      status: "rejected",
+      rejected_by: userId,
+      rejected_at: now,
+      rejection_reason: reason,
+      version: cur.version + 1,
+    };
+    const fp = await fingerprint(db, pid);
+    await db.batch([
+      snapshotGuard(db, pid, fp),
+      versionedUpdateStatement(db, {
+        table: "trades",
+        pkColumn: "trade_id",
+        id: cur.trade_id,
+        expectedVersion: body.version,
+        set: { status: "rejected", rejected_by: userId, rejected_at: now, rejection_reason: reason },
+      }),
+      updateGuard(db),
+      auditStatement(db, {
+        userId, feature: "trade", action: "reject", tableName: "trades", recordId: cur.trade_id,
+        before: auditShape(cur), after: auditShape(next), requestId: c.var.requestId,
+      }),
+    ]);
+    return next;
+  });
+  return c.json(await respond(db, pid, rejected), 200);
+});
+
+// POST /api/portfolio/:id/trades/:tradeId/amend  (pm, versioned)
+// Only a booked trade can be amended. A cancelled, rejected, proposed or amended trade answers 409.
+tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("pm"), async (c) => {
   const pid = c.req.param("id");
   const oldId = c.req.param("tradeId");
   const db = c.env.DB;
@@ -584,8 +766,8 @@ tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("trade"), async (c
     const old = await loadTrade(db, pid, oldId);
     assertBooked(old, body.version);
     const oldLinked = await loadLinkedBookedTrades(db, pid, old.trade_id);
-    const t = buildTrade(body, pid, userId, old.trade_id, sec, baseCurrency);
-    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId);
+    const t = buildTrade(body, pid, userId, old.trade_id, sec, baseCurrency, "booked");
+    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId, userId, t.approved_at!);
     const overrides = new Map<string, TradeStatus>([[old.trade_id, "amended"]]);
     for (const l of oldLinked) overrides.set(l.trade_id, "amended");
     const extraInputs = cashLeg ? [toInput(t), toInput(cashLeg.leg)] : [toInput(t)];
@@ -654,18 +836,42 @@ tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("trade"), async (c
   return c.json(await respond(db, pid, trade), 201);
 });
 
-// POST /api/portfolio/:id/trades/:tradeId/cancel  (trade, versioned). Same 409 rule as amend.
+// POST /api/portfolio/:id/trades/:tradeId/cancel  (trade can withdraw proposed; pm+ required for booked).
 tradesWriteApp.post("/:id/trades/:tradeId/cancel", requireRole("trade"), async (c) => {
   const pid = c.req.param("id");
   const tradeId = c.req.param("tradeId");
   const db = c.env.DB;
   const body = await parseBody(c.req.raw, versionSchema);
   const userId = c.var.user.userId;
+  const canSignOff = ROLE_ORDER[c.var.user.role] >= ROLE_ORDER.pm;
   await requirePortfolioBaseCurrency(db, pid);
 
   const old = await withGuardRetry(async () => {
     const cur = await loadTrade(db, pid, tradeId);
-    assertBooked(cur, body.version);
+    if (cur.status === "proposed") {
+      if (cur.version !== body.version) throw conflictError();
+      const after: StoredTrade = { ...cur, status: "cancelled", version: cur.version + 1 };
+      const fp = await fingerprint(db, pid);
+      await db.batch([
+        snapshotGuard(db, pid, fp),
+        versionedUpdateStatement(db, {
+          table: "trades", pkColumn: "trade_id", id: cur.trade_id, expectedVersion: body.version, set: { status: "cancelled" },
+        }),
+        updateGuard(db),
+        auditStatement(db, {
+          userId, feature: "trade", action: "cancel", tableName: "trades", recordId: cur.trade_id,
+          before: auditShape(cur), after: auditShape(after), requestId: c.var.requestId,
+        }),
+      ]);
+      return cur;
+    }
+    if (cur.status !== "booked") {
+      throw new ApiError("conflict", `This trade is already ${cur.status}, so it cannot be changed.`);
+    }
+    if (!canSignOff) {
+      throw new ApiError("forbidden", "Your role cannot do this. Needs pm.");
+    }
+    if (cur.version !== body.version) throw conflictError();
     const linked = await loadLinkedBookedTrades(db, pid, cur.trade_id);
     const overrides = new Map<string, TradeStatus>([[cur.trade_id, "cancelled"]]);
     for (const l of linked) overrides.set(l.trade_id, "cancelled");

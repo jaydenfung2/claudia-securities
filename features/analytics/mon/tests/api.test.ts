@@ -33,7 +33,7 @@ describe("MON API (/api/mon/lists)", () => {
     const { jwks, sign } = await createKeys();
     const app = createTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const emptyRes = await app.request("/api/mon/lists", { headers }, env);
@@ -113,7 +113,7 @@ describe("MON API (/api/mon/lists)", () => {
     const app = createTestApp(jwks);
     const env = makeEnv(d1);
 
-    const ownerJwt = await sign({ email: "view@example.com" });
+    const ownerJwt = await sign({ email: "research@example.com" });
     const otherJwt = await sign({ email: "jaydenfung1@gmail.com" });
     const ownerHeaders = { "Cf-Access-Jwt-Assertion": ownerJwt, "Content-Type": "application/json" };
     const otherHeaders = { "Cf-Access-Jwt-Assertion": otherJwt, "Content-Type": "application/json" };

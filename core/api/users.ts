@@ -12,7 +12,7 @@ export interface UserRow {
   email: string;
   username: string;
   initials: string;
-  role: "view" | "trade" | "admin";
+  role: "view" | "research" | "trade" | "pm" | "admin";
   active: number;
   created_at: string;
   version: number;
@@ -26,7 +26,7 @@ export interface UserDetail {
   email: string;
   username: string;
   initials: string;
-  role: "view" | "trade" | "admin";
+  role: "view" | "research" | "trade" | "pm" | "admin";
   active: boolean;
   createdAt: string;
   version: number;
@@ -43,7 +43,7 @@ export const detail = (r: UserRow): UserDetail => ({
   version: r.version,
 });
 
-const ROLES = ["view", "trade", "admin"] as const;
+const ROLES = ["view", "research", "trade", "pm", "admin"] as const;
 
 const emailField = z
   .string()

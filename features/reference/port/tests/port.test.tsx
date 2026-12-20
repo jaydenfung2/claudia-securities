@@ -161,7 +161,7 @@ describe("PORT closed, trades, settings, and ticker view", () => {
   });
 
   it("updates portfolio settings via PATCH /api/portfolio/:id", async () => {
-    signIn("trade");
+    signIn("pm");
     const { calls } = mockFetch([
       ["GET /api/portfolio", [{ ...PORTFOLIO[0], startingCapital: "10000", inceptionDate: "2026-10-26", benchmarkSymbol: "SPY", version: 1 }]],
       ["PATCH /api/portfolio/p1", () => ({ status: 200, body: { ...PORTFOLIO[0], startingCapital: "20000", inceptionDate: "2026-10-26", benchmarkSymbol: "QQQ", version: 2 } })],

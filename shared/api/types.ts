@@ -15,7 +15,7 @@ export interface Position {
 }
 
 export type TradeSide = "buy" | "sell" | "short" | "cover";
-export type TradeStatus = "booked" | "cancelled" | "amended";
+export type TradeStatus = "proposed" | "booked" | "rejected" | "cancelled" | "amended";
 export type SizingMode = "shares" | "gbp_notional" | "pct_nav" | "pct_capital";
 
 /** A row of GET /api/portfolio/:id/trades, newest first. */
@@ -44,8 +44,20 @@ export interface Trade {
   execPriceSource?: string | null;
   /** Points to parent equity trade when this row is an auto-booked CASH:<CCY> leg. */
   linkedTradeId?: string | null;
-  /** Initials of the user who booked it. */
+  /** Username of the user who booked or proposed it (kept for compatibility). */
   createdBy: string;
+  /** Username of the user who proposed it. */
+  proposedBy?: string;
+  /** Username of the PM/admin who signed off on it, or null when pending/unapproved. */
+  approvedBy?: string | null;
+  /** ISO UTC timestamp of PM sign-off. */
+  approvedAt?: string | null;
+  /** Username of the PM/admin who rejected it. */
+  rejectedBy?: string | null;
+  /** ISO UTC timestamp of rejection. */
+  rejectedAt?: string | null;
+  /** Optional PM rejection reason. */
+  rejectionReason?: string | null;
   /** ISO UTC */
   createdAt: string;
   version: number;

@@ -123,13 +123,13 @@ syncApp.get("/", async (c) => {
   const [pf, sec, tr, pos, us, pr] = await db.batch([
     db.prepare(`SELECT ${PORTFOLIO_COLUMNS} FROM portfolios WHERE portfolio_id IN ${IDS} ORDER BY name`).bind(portfolioIds),
     db.prepare(`SELECT ${SECURITY_COLUMNS} FROM securities WHERE security_id IN ${IDS} ORDER BY symbol, exchange`).bind(securityIds),
-    // Trades also carry the security's name and the booker's initials, so those edits resend them.
+    // Trades also carry the security's name and proposer/approver/rejecter usernames, so those edits resend them.
     db
       .prepare(
-        `${TRADE_SELECT} WHERE t.trade_id IN ${IDS} OR t.security_id IN ${IDS} OR t.created_by IN ${IDS}
+        `${TRADE_SELECT} WHERE t.trade_id IN ${IDS} OR t.security_id IN ${IDS} OR t.created_by IN ${IDS} OR t.approved_by IN ${IDS} OR t.rejected_by IN ${IDS}
           ORDER BY t.trade_date, t.created_at, t.trade_id`,
       )
-      .bind(tradeIds, securityIds, userIds),
+      .bind(tradeIds, securityIds, userIds, userIds, userIds),
     // Every (portfolio, security) touched by a changed trade or a changed security. A pair the
     // rebuild left without a row is reported flat (quantity "0"), as the trade routes do.
     db

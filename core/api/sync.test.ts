@@ -6,7 +6,7 @@ import { createFakeD1, createKeys, makeEnv, seedUsers } from "../../worker/testi
 let keys: Awaited<ReturnType<typeof createKeys>>;
 let ctx: ReturnType<typeof createFakeD1>;
 
-const EMAIL = { admin: undefined, view: "view@example.com", trade: "trade@example.com" } as const;
+const EMAIL = { admin: undefined, pm: "pm@example.com", view: "view@example.com", trade: "trade@example.com" } as const;
 
 beforeEach(async () => {
   keys = await createKeys();
@@ -44,7 +44,7 @@ const sync = (since?: number | string, as: keyof typeof EMAIL = "admin") =>
   call("GET", `/api/sync${since === undefined ? "" : `?since=${since}`}`, { as });
 const book = (extra: Record<string, unknown> = {}) =>
   call("POST", "/api/portfolio/p1/trades", {
-    as: "trade",
+    as: "pm",
     body: { securityId: "s_msft", side: "buy", quantity: "100", price: "10", tradeDate: "2024-03-08", ...extra },
   });
 const maxAudit = () => (ctx.raw.prepare("SELECT COALESCE(MAX(audit_id),0) AS m FROM audit_log").get() as { m: number }).m;
@@ -61,7 +61,7 @@ describe("GET /api/sync full copy", () => {
     expect(r.json.serverTime).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(r.json.portfolios).toEqual((await call("GET", "/api/portfolio")).json);
     expect(r.json.securities).toEqual((await call("GET", "/api/securities?includeInactive=1")).json);
-    expect(r.json.users.map((u: { username: string }) => u.username).sort()).toEqual(["gone", "jayden", "trader", "viewer"]);
+    expect(r.json.users.map((u: { username: string }) => u.username).sort()).toEqual(["gone", "jayden", "pmuser", "researcher", "trader", "viewer"]);
     expect(r.json.trades).toEqual([{ ...t.json.trade, portfolioId: "p1" }]);
     expect(r.json.positions).toEqual([{ ...t.json.position, portfolioId: "p1" }]);
     expect(r.json.pricesDaily).toEqual([
@@ -78,7 +78,7 @@ describe("GET /api/sync full copy", () => {
 
   it("includes closed positions", async () => {
     const t = await book();
-    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "trade", body: { version: 1 } });
+    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "pm", body: { version: 1 } });
     const r = await sync();
     expect(r.json.trades[0].status).toBe("cancelled");
     expect(r.json.positions.every((p: { quantity: string }) => p.quantity === "0")).toBe(true);
@@ -103,7 +103,7 @@ describe("GET /api/sync incremental", () => {
   it("reports a flat position after the only trade is cancelled", async () => {
     const t = await book();
     const cursor = (await sync()).json.cursor;
-    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "trade", body: { version: 1 } });
+    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "pm", body: { version: 1 } });
     const r = await sync(cursor);
     expect(r.json.trades.map((x: { status: string }) => x.status)).toEqual(["cancelled"]);
     expect(r.json.positions).toHaveLength(1);
@@ -170,7 +170,7 @@ describe("GET /api/sync users", () => {
     for (const since of [undefined, 0]) {
       const view = await sync(since, "view");
       expect(view.status).toBe(200);
-      expect(view.json.users.length).toBe(4);
+      expect(view.json.users.length).toBe(6);
       for (const u of view.json.users) expect(u).not.toHaveProperty("email");
     }
     const cursor = maxAudit();

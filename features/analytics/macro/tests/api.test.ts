@@ -10,7 +10,7 @@ describe("MACRO API (/api/macro/notes)", () => {
     const { jwks, sign } = await createKeys();
     const app = createApp({ jwks });
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const res = await app.request(

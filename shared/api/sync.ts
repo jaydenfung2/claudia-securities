@@ -41,7 +41,7 @@ export interface SyncUser {
   userId: string;
   username: string;
   initials: string;
-  role: "view" | "trade" | "admin";
+  role: "view" | "research" | "trade" | "pm" | "admin";
   active: boolean;
   version: number;
   /** Only present when the caller is an admin. */
@@ -64,7 +64,7 @@ export interface SyncResponse {
   full: boolean;
   portfolios: SyncPortfolio[];
   securities: SyncSecurity[];
-  /** Every status (booked, amended, cancelled). */
+  /** Every status (proposed, booked, rejected, amended, cancelled). */
   trades: (Trade & { portfolioId: string })[];
   /** Including closed positions (quantity "0"). */
   positions: (Position & { portfolioId: string })[];

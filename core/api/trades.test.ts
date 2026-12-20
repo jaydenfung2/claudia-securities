@@ -7,7 +7,13 @@ import { addBusinessDays, ukToday } from "./trades";
 let keys: Awaited<ReturnType<typeof createKeys>>;
 let ctx: ReturnType<typeof createFakeD1>;
 
-const EMAIL = { admin: undefined, view: "view@example.com", trade: "trade@example.com" } as const;
+const EMAIL = {
+  admin: undefined,
+  pm: "pm@example.com",
+  research: "research@example.com",
+  view: "view@example.com",
+  trade: "trade@example.com",
+} as const;
 const PF = "/api/portfolio/p1";
 
 beforeEach(async () => {
@@ -27,7 +33,7 @@ beforeEach(async () => {
 
 async function call(method: string, path: string, opts: { as?: keyof typeof EMAIL; body?: unknown } = {}) {
   const app = createApp({ jwks: keys.jwks });
-  const email = EMAIL[opts.as ?? "trade"];
+  const email = EMAIL[opts.as ?? "pm"];
   const headers = new Headers({ "Cf-Access-Jwt-Assertion": await keys.sign(email ? { email } : {}) });
   if (opts.body !== undefined) headers.set("Content-Type", "application/json");
   const res = await app.fetch(
@@ -85,14 +91,14 @@ describe("POST /api/portfolio/:id/trades", () => {
     expect(json.trade).toMatchObject({
       securityId: "s_msft", symbol: "MSFT", side: "buy", quantity: "100.5", price: "10.5", fees: "1",
       tradeDate: "2024-03-08", settleDate: "2024-03-12", status: "booked", supersedes: null, note: "first",
-      createdBy: "TR", version: 1,
+      createdBy: "pmuser", proposedBy: "pmuser", approvedBy: "pmuser", version: 1,
     });
     expect(json.position).toMatchObject({ securityId: "s_msft", symbol: "MSFT", quantity: "100.5", avgCost: "10.5", realisedPnl: "-1" });
     const list = await call("GET", `${PF}/positions`, { as: "view" });
     expect(list.json).toHaveLength(1);
     expect(list.json[0]).toEqual(json.position);
     const audit = rows("SELECT user_id, feature, action, table_name, record_id FROM audit_log");
-    expect(audit).toEqual([{ user_id: "u_trade", feature: "trade", action: "create", table_name: "trades", record_id: json.trade.tradeId }]);
+    expect(audit).toEqual([{ user_id: "u_pm", feature: "trade", action: "create", table_name: "trades", record_id: json.trade.tradeId }]);
     const trades = await call("GET", `${PF}/trades`, { as: "view" });
     expect(trades.json[0]).toEqual(json.trade);
   });
@@ -299,16 +305,18 @@ describe("POST /api/securities/promote", () => {
 });
 
 describe("portfolio settings PATCH and trade FX settlement", () => {
-  it("updates startingCapital, inceptionDate and benchmarkSymbol with optimistic locking", async () => {
+  it("updates startingCapital, inceptionDate and benchmarkSymbol with optimistic locking (pm only)", async () => {
     const list0 = await call("GET", "/api/portfolio", { as: "view" });
     expect(list0.json[0]).toMatchObject({ startingCapital: "10000", benchmarkSymbol: "SPY", version: 1 });
+    const traderForbidden = await call("PATCH", PF, { as: "trade", body: { version: 1, startingCapital: "5000" } });
+    expect(traderForbidden.status).toBe(403);
     const patched = await call("PATCH", PF, {
-      as: "trade",
+      as: "pm",
       body: { version: 1, startingCapital: "25000", inceptionDate: "2026-10-26", benchmarkSymbol: "qqq" },
     });
     expect(patched.status).toBe(200);
     expect(patched.json).toMatchObject({ startingCapital: "25000", inceptionDate: "2026-10-26", benchmarkSymbol: "QQQ", version: 2 });
-    const stale = await call("PATCH", PF, { as: "trade", body: { version: 1, startingCapital: "5000" } });
+    const stale = await call("PATCH", PF, { as: "pm", body: { version: 1, startingCapital: "5000" } });
     expect(stale.status).toBe(409);
     const forbidden = await call("PATCH", PF, { as: "view", body: { version: 2, startingCapital: "5000" } });
     expect(forbidden.status).toBe(403);
@@ -355,5 +363,70 @@ describe("portfolio settings PATCH and trade FX settlement", () => {
     const positions = (await call("GET", `${PF}/positions`)).json;
     const cashUsd = positions.find((p: { exchange: string; symbol: string }) => p.exchange === "CASH" && p.symbol === "USD");
     expect(cashUsd).toMatchObject({ quantity: "-330", avgCost: "0.8" });
+  });
+});
+
+describe("trade proposal and PM sign-off workflow", () => {
+  it("trade role proposes without moving positions, PM approves and books linked FX leg with usernames", async () => {
+    const prop = await call("POST", `${PF}/trades`, {
+      as: "trade",
+      body: buy({ quantity: "2", price: "100", fees: "5", fxRate: "0.78", settlementCurrency: "USD" }),
+    });
+    expect(prop.status).toBe(201);
+    expect(prop.json.trade).toMatchObject({
+      status: "proposed",
+      proposedBy: "trader",
+      approvedBy: null,
+      rejectedBy: null,
+      version: 1,
+    });
+    expect((await call("GET", `${PF}/positions`)).json).toEqual([]);
+    expect(count("prices_daily")).toBe(0);
+
+    // Trader cannot approve, reject, amend, or cancel a booked trade.
+    expect((await call("POST", `${PF}/trades/${prop.json.trade.tradeId}/approve`, { as: "trade", body: { version: 1 } })).status).toBe(403);
+    expect((await call("POST", `${PF}/trades/${prop.json.trade.tradeId}/reject`, { as: "trade", body: { version: 1 } })).status).toBe(403);
+
+    // PM approves -> books trade, creates linked CASH:USD leg, rebuilds positions, logs fills.
+    const appRes = await call("POST", `${PF}/trades/${prop.json.trade.tradeId}/approve`, { as: "pm", body: { version: 1 } });
+    expect(appRes.status).toBe(200);
+    expect(appRes.json.trade).toMatchObject({
+      status: "booked",
+      proposedBy: "trader",
+      approvedBy: "pmuser",
+      version: 2,
+    });
+    expect(typeof appRes.json.trade.approvedAt).toBe("string");
+    const positions = (await call("GET", `${PF}/positions`)).json;
+    expect(positions.find((p: { symbol: string }) => p.symbol === "MSFT")).toMatchObject({ quantity: "2", avgCost: "100", realisedPnl: "-5" });
+    expect(positions.find((p: { symbol: string }) => p.symbol === "USD")).toMatchObject({ quantity: "-205", avgCost: "0.78" });
+    expect(count("prices_daily")).toBe(1);
+
+    // Trader cannot amend or cancel a booked trade.
+    expect((await call("POST", `${PF}/trades/${prop.json.trade.tradeId}/amend`, { as: "trade", body: buy({ version: 2 }) })).status).toBe(403);
+    expect((await call("POST", `${PF}/trades/${prop.json.trade.tradeId}/cancel`, { as: "trade", body: { version: 2 } })).status).toBe(403);
+  });
+
+  it("PM can reject a proposal with a reason without affecting positions", async () => {
+    const prop = (await call("POST", `${PF}/trades`, { as: "trade", body: buy() })).json.trade;
+    const rej = await call("POST", `${PF}/trades/${prop.tradeId}/reject`, { as: "pm", body: { version: 1, reason: "Position size too large" } });
+    expect(rej.status).toBe(200);
+    expect(rej.json.trade).toMatchObject({
+      status: "rejected",
+      proposedBy: "trader",
+      approvedBy: null,
+      rejectedBy: "pmuser",
+      rejectionReason: "Position size too large",
+      version: 2,
+    });
+    expect((await call("GET", `${PF}/positions`)).json).toEqual([]);
+  });
+
+  it("trader can withdraw their own proposed trade", async () => {
+    const prop = (await call("POST", `${PF}/trades`, { as: "trade", body: buy() })).json.trade;
+    const w = await call("POST", `${PF}/trades/${prop.tradeId}/cancel`, { as: "trade", body: { version: 1 } });
+    expect(w.status).toBe(200);
+    expect(w.json.trade).toMatchObject({ status: "cancelled", proposedBy: "trader", version: 2 });
+    expect((await call("GET", `${PF}/positions`)).json).toEqual([]);
   });
 });

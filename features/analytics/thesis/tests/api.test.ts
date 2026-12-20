@@ -32,7 +32,7 @@ describe("THESIS API (/api/thesis)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     // Create memo
@@ -64,7 +64,7 @@ describe("THESIS API (/api/thesis)", () => {
     expect(memo.memoId).toMatch(/^thm_/);
     expect(memo.symbol).toBe("NVDA");
     expect(memo.version).toBe(1);
-    expect(memo.createdBy).toBe("VW");
+    expect(memo.createdBy).toBe("RS");
 
     // Reject createdBy spoofing
     const spoofRes = await app.request(
@@ -138,7 +138,7 @@ describe("THESIS API (/api/thesis)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     const createRes = await app.request(

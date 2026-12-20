@@ -127,8 +127,8 @@ portfolioApp.post("/", requireRole("admin"), async (c) => {
   return c.json(portfolio(await requirePortfolio(db, id)), 201);
 });
 
-// PATCH /api/portfolio/:id  (trade, versioned)
-portfolioApp.patch("/:id", requireRole("trade"), async (c) => {
+// PATCH /api/portfolio/:id  (pm, versioned)
+portfolioApp.patch("/:id", requireRole("pm"), async (c) => {
   const id = c.req.param("id");
   const body = await parseBody(c.req.raw, patchSchema);
   const db = c.env.DB;
@@ -209,8 +209,8 @@ portfolioApp.get("/:id/trades", async (c) => {
   const date = c.req.query("date");
   const status = c.req.query("status");
   if (date !== undefined && date !== "" && !isIsoDate(date)) throw new ApiError("bad_request", "date must be YYYY-MM-DD.");
-  if (status !== undefined && status !== "" && !["booked", "cancelled", "amended"].includes(status)) {
-    throw new ApiError("bad_request", "status must be booked, cancelled or amended.");
+  if (status !== undefined && status !== "" && !["proposed", "booked", "rejected", "cancelled", "amended"].includes(status)) {
+    throw new ApiError("bad_request", "status must be proposed, booked, rejected, cancelled or amended.");
   }
 
   let where = "t.portfolio_id = ?";

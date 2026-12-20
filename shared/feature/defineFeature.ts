@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 
 /** Roles from doc 04, lowest to highest. */
-export const ROLES = ["view", "trade", "admin"] as const;
+export const ROLES = ["view", "research", "trade", "pm", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 
 export type FeatureGroup = "analytics" | "operations" | "reference";

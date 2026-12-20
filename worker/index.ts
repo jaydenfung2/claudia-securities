@@ -21,7 +21,7 @@ import { thesisApp } from "../features/analytics/thesis/api";
 import { alertApp } from "../features/operations/alert/api";
 import { BUILD_ID } from "../shared/build/buildId";
 import { desktop } from "./desktop";
-import { authenticate } from "./auth/middleware";
+import { authenticate, requireRole } from "./auth/middleware";
 import { ApiError, errorBody } from "./errors";
 import type { AppEnv } from "./types";
 
@@ -69,7 +69,23 @@ export function createApp(deps: AppDeps = {}) {
   for (const m of coreMounts) api.route(m.path, m.app);
 
   // --- Feature api modules are mounted here (see featureMounts above). ---
-  for (const m of featureMounts) api.route(m.path, m.app);
+  // Viewers may read shared research objects; creating/editing/deleting requires at least the research role.
+  const requireResearchOnWrite = requireRole("research");
+  for (const m of featureMounts) {
+    api.use(`${m.path}/*`, async (c, next) => {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+        return requireResearchOnWrite(c, next);
+      }
+      await next();
+    });
+    api.use(m.path, async (c, next) => {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+        return requireResearchOnWrite(c, next);
+      }
+      await next();
+    });
+    api.route(m.path, m.app);
+  }
 
   app.route("/api", api);
   app.route("/desktop", desktop);

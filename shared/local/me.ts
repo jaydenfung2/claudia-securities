@@ -4,7 +4,7 @@ export interface LocalMe {
   email: string;
   username: string;
   initials: string;
-  role: "view" | "trade" | "admin";
+  role: "view" | "research" | "trade" | "pm" | "admin";
 }
 
 let me: LocalMe | null = null;

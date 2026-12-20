@@ -138,7 +138,7 @@ describe("user lookup", () => {
 });
 
 describe("requireRole", () => {
-  const build = (min: "view" | "trade" | "admin") => {
+  const build = (min: "view" | "research" | "trade" | "pm" | "admin") => {
     const app = new Hono<AppEnv>();
     app.onError((e, c) =>
       e instanceof ApiError ? c.json(errorBody(e.code, e.message), e.status) : c.json({}, 500),
@@ -150,14 +150,51 @@ describe("requireRole", () => {
   it("allows equal or higher roles", async () => {
     const res = await call(build("view"), "/x", { token: await keys.sign({ email: "view@example.com" }) });
     expect(res.status).toBe(200);
+    expect((await call(build("research"), "/x", { token: await keys.sign({ email: "research@example.com" }) })).status).toBe(200);
+    expect((await call(build("pm"), "/x", { token: await keys.sign({ email: "pm@example.com" }) })).status).toBe(200);
     expect((await call(build("trade"), "/x", { token: await keys.sign() })).status).toBe(200);
   });
   it("403 with the role message when too low", async () => {
-    const res = await call(build("trade"), "/x", { token: await keys.sign({ email: "view@example.com" }) });
+    const res = await call(build("research"), "/x", { token: await keys.sign({ email: "view@example.com" }) });
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
+      error: { code: "forbidden", message: "Your role cannot do this. Needs research." },
+    });
+    const res2 = await call(build("trade"), "/x", { token: await keys.sign({ email: "research@example.com" }) });
+    expect(res2.status).toBe(403);
+    expect(await res2.json()).toEqual({
       error: { code: "forbidden", message: "Your role cannot do this. Needs trade." },
     });
+  });
+  it("blocks view from mutating shared research APIs while allowing GET reads", async () => {
+    const app = createApp({ jwks: keys.jwks });
+    const viewToken = await keys.sign({ email: "view@example.com" });
+    const researchToken = await keys.sign({ email: "research@example.com" });
+
+    expect((await call(app, "/api/macro/notes", { token: viewToken })).status).toBe(200);
+
+    const viewWrite = await app.fetch(
+      new Request("https://pm.example.com/api/macro/notes", {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": viewToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Blocked", body: "No write for view" }),
+      }),
+      makeEnv(ctx.d1),
+    );
+    expect(viewWrite.status).toBe(403);
+    expect(await viewWrite.json()).toEqual({
+      error: { code: "forbidden", message: "Your role cannot do this. Needs research." },
+    });
+
+    const researchWrite = await app.fetch(
+      new Request("https://pm.example.com/api/macro/notes", {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": researchToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Allowed", body: "Research can write" }),
+      }),
+      makeEnv(ctx.d1),
+    );
+    expect(researchWrite.status).toBe(201);
   });
 });
 

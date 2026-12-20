@@ -7,7 +7,13 @@ import { syncAllUsersToAccess, updateAccessEmail } from "./cloudflareAccess";
 let keys: Awaited<ReturnType<typeof createKeys>>;
 let ctx: ReturnType<typeof createFakeD1>;
 
-const EMAIL = { admin: undefined, view: "view@example.com", trade: "trade@example.com" } as const;
+const EMAIL = {
+  admin: undefined,
+  pm: "pm@example.com",
+  research: "research@example.com",
+  view: "view@example.com",
+  trade: "trade@example.com",
+} as const;
 
 beforeEach(async () => {
   keys = await createKeys();
@@ -39,7 +45,7 @@ const audits = () => ctx.raw.prepare("SELECT * FROM audit_log WHERE feature = 'u
 
 describe("users API access", () => {
   it.each([["GET", undefined], ["POST", NEW], ["PATCH", { version: 1, role: "view" }]])("%s is admin only", async (method, body) => {
-    for (const as of ["view", "trade"] as const) {
+    for (const as of ["view", "research", "trade", "pm"] as const) {
       const path = method === "PATCH" ? "/api/users/u_view" : "/api/users";
       expect((await call(method, path, { as, body })).status).toBe(403);
     }
@@ -50,9 +56,9 @@ describe("GET /api/users", () => {
   it("lists active users first, then by username", async () => {
     const r = await call("GET", "/api/users");
     expect(r.status).toBe(200);
-    expect(r.json.users.map((u: { username: string }) => u.username)).toEqual(["jayden", "second", "trader", "viewer", "gone"]);
+    expect(r.json.users.map((u: { username: string }) => u.username)).toEqual(["jayden", "pmuser", "researcher", "second", "trader", "viewer", "gone"]);
     expect(r.json.users[0]).toMatchObject({ userId: "u_admin", role: "admin", active: true, version: 1 });
-    expect(r.json.users[4].active).toBe(false);
+    expect(r.json.users[6].active).toBe(false);
     expect(typeof r.json.users[0].createdAt).toBe("string");
   });
 });
@@ -93,14 +99,17 @@ describe("POST /api/users", () => {
 });
 
 describe("PATCH /api/users/:id", () => {
-  it("changes role and audits before and after", async () => {
-    const r = await call("PATCH", "/api/users/u_view", { body: { version: 1, role: "trade" } });
+  it("changes role (including research and pm) and audits before and after", async () => {
+    const r = await call("PATCH", "/api/users/u_view", { body: { version: 1, role: "research" } });
     expect(r.status).toBe(200);
-    expect(r.json.user).toMatchObject({ role: "trade", version: 2 });
+    expect(r.json.user).toMatchObject({ role: "research", version: 2 });
+    const r2 = await call("PATCH", "/api/users/u_view", { body: { version: 2, role: "pm" } });
+    expect(r2.status).toBe(200);
+    expect(r2.json.user).toMatchObject({ role: "pm", version: 3 });
     const [a] = audits();
     expect(a).toMatchObject({ action: "update", table_name: "users", record_id: "u_view" });
     expect(JSON.parse(a?.["before"] ?? "{}").role).toBe("view");
-    expect(JSON.parse(a?.["after"] ?? "{}").role).toBe("trade");
+    expect(JSON.parse(a?.["after"] ?? "{}").role).toBe("research");
   });
 
   it("deactivates and reactivates", async () => {
@@ -156,7 +165,7 @@ describe("PATCH /api/users/:id", () => {
 
 describe("Cloudflare Access allowlist sync", () => {
   it("GET /api/users/access-status and POST /api/users/access-sync are admin only", async () => {
-    for (const as of ["view", "trade"] as const) {
+    for (const as of ["view", "research", "trade", "pm"] as const) {
       expect((await call("GET", "/api/users/access-status", { as })).status).toBe(403);
       expect((await call("POST", "/api/users/access-sync", { as, body: {} })).status).toBe(403);
     }

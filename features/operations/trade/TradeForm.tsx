@@ -10,6 +10,7 @@ import {
   type TradeResult,
   type TradeSide,
 } from "@shared/api";
+import { useHasRole } from "@shared/auth";
 import { formatDay, todayUk } from "@shared/format";
 import { computeSizing, evaluatePortfolio } from "@shared/portfolio/valuation";
 import {
@@ -35,10 +36,13 @@ export function hitFromTrade(t: Trade): SecurityHit {
   return { securityId: t.securityId, symbol: t.symbol, exchange: t.exchange, name: t.name, assetClass: "", currency: t.currency };
 }
 
-/** One-line summary: what was booked and the position it left. */
+/** One-line summary: what was proposed/booked and the position it left. */
 export function confirmationText(verb: string, trade: Trade, position: Position): string {
   const qty = amountText(trade.quantity, "qty");
   const price = amountText(trade.price, "price");
+  if (trade.status === "proposed") {
+    return `${verb} ${trade.side} ${qty} ${trade.symbol} at ${price} ${trade.currency}, trade date ${formatDay(trade.tradeDate)}. Pending PM sign-off.`;
+  }
   const pos = Number(position.quantity) === 0
     ? "Position closed"
     : `Position ${amountText(position.quantity, "qty")} at ${amountText(position.avgCost, "price")}`;
@@ -76,6 +80,7 @@ export function TradeForm({
   onDone,
   onCancel,
 }: TradeFormProps) {
+  const canApprove = useHasRole("pm");
   const [side, setSide] = useState<TradeSide>(amending?.side ?? presetSide ?? "buy");
   const [security, setSecurity] = useState<SecurityHit | null>(amending ? hitFromTrade(amending) : (preset ?? null));
   const [quantity, setQuantity] = useState(amending?.quantity ?? presetQty ?? "");
@@ -314,7 +319,10 @@ export function TradeForm({
         const warning = crossingWarning(current, side, quantity, replacing);
         if (warning) {
           setPending(fingerprint);
-          setMessage({ kind: "info", text: `${warning} ${amending ? "Amend it?" : "Book it?"} Press Enter to confirm.` });
+          setMessage({
+            kind: "info",
+            text: `${warning} ${amending ? "Amend it?" : canApprove ? "Book it?" : "Propose it?"} Press Enter to confirm.`,
+          });
           return;
         }
       }
@@ -337,7 +345,7 @@ export function TradeForm({
       const result = amending
         ? await api.post<TradeResult>(`${base}/${encodeURIComponent(amending.tradeId)}/amend`, { ...body, version: amending.version })
         : await api.post<TradeResult>(base, body);
-      const verb = amending ? "Amended to" : "Booked";
+      const verb = amending ? "Amended to" : result.trade.status === "proposed" ? "Proposed" : "Booked";
       setPending(null);
       setMessage({ kind: "success", text: confirmationText(verb, result.trade, result.position) });
       if (!amending) {
@@ -489,7 +497,17 @@ export function TradeForm({
 
       <div className="ui-form-actions">
         <Button type="submit" primary disabled={busy}>
-          {pending === fingerprint ? (amending ? "Amend it" : "Book it") : amending ? "Amend" : "Book"}
+          {pending === fingerprint
+            ? amending
+              ? "Amend it"
+              : canApprove
+                ? "Book it"
+                : "Propose it"
+            : amending
+              ? "Amend"
+              : canApprove
+                ? "Book"
+                : "Propose"}
         </Button>
         {onCancel && <Button onClick={onCancel}>Close</Button>}
       </div>

@@ -116,7 +116,7 @@ corpApp.get("/actions", async (c) => {
   return c.json({ actions: results.map(toActionDto) });
 });
 
-corpApp.post("/actions", requireRole("trade"), async (c) => {
+corpApp.post("/actions", requireRole("pm"), async (c) => {
   const body = await parseBody(c.req.raw, createActionSchema);
   const db = c.env.DB;
   const sec = await db.prepare("SELECT security_id FROM securities WHERE security_id = ?").bind(body.securityId).first<{ security_id: string }>();
@@ -177,7 +177,7 @@ corpApp.get("/nav", async (c) => {
   return c.json({ nav: results.map(toNavDto) });
 });
 
-corpApp.put("/nav", requireRole("trade"), async (c) => {
+corpApp.put("/nav", requireRole("pm"), async (c) => {
   const body = await parseBody(c.req.raw, putNavSchema);
   const db = c.env.DB;
   const pf = await db.prepare("SELECT portfolio_id FROM portfolios WHERE portfolio_id = ?").bind(body.portfolioId).first<{ portfolio_id: string }>();

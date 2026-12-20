@@ -31,7 +31,7 @@ describe("ATTR API (/api/attr/benchmarks)", () => {
     const { jwks, sign } = await createKeys();
     const app = makeTestApp(jwks);
     const env = makeEnv(d1);
-    const jwt = await sign({ email: "view@example.com" });
+    const jwt = await sign({ email: "research@example.com" });
     const headers = { "Cf-Access-Jwt-Assertion": jwt, "Content-Type": "application/json" };
 
     // Initially empty

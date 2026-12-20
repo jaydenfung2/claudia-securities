@@ -6,7 +6,7 @@ import { Button, DateField, ErrorState, FormMessage, LoadingRows, NumberField, T
 
 export default function Settings(_props: FeaturePageProps) {
   void _props;
-  const canEdit = useHasRole("trade");
+  const canEdit = useHasRole("pm");
   const { portfolio, error: pError, retry } = usePortfolio();
 
   const [startingCapital, setStartingCapital] = useState("10000");
@@ -67,7 +67,7 @@ export default function Settings(_props: FeaturePageProps) {
         </div>
       </div>
 
-      {!canEdit && <p>{noPermissionText("trade")}</p>}
+      {!canEdit && <p>{noPermissionText("pm")}</p>}
 
       <form className="ui-form" onSubmit={(e) => void submit(e)} aria-label="Portfolio settings">
         <NumberField

@@ -101,8 +101,8 @@ async function listTrades(req: LocalRequest): Promise<unknown> {
   const date = q.get("date");
   const status = q.get("status");
   if (date !== null && date !== "" && !isIsoDate(date)) throw new ApiError(400, "bad_request", "date must be YYYY-MM-DD.");
-  if (status !== null && status !== "" && !["booked", "cancelled", "amended"].includes(status)) {
-    throw new ApiError(400, "bad_request", "status must be booked, cancelled or amended.");
+  if (status !== null && status !== "" && !["proposed", "booked", "rejected", "cancelled", "amended"].includes(status)) {
+    throw new ApiError(400, "bad_request", "status must be proposed, booked, rejected, cancelled or amended.");
   }
   const mine = await dbGetAllByIndex<StoredTrade>("trades", "byPortfolio", id);
   let ref: StoredTrade | undefined;

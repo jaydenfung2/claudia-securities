@@ -6,7 +6,7 @@ import { createFakeD1, createKeys, makeEnv, seedUsers } from "../../worker/testi
 let keys: Awaited<ReturnType<typeof createKeys>>;
 let ctx: ReturnType<typeof createFakeD1>;
 
-const EMAIL = { admin: undefined, view: "view@example.com", trade: "trade@example.com" } as const;
+const EMAIL = { admin: undefined, pm: "pm@example.com", view: "view@example.com", trade: "trade@example.com" } as const;
 
 beforeEach(async () => {
   keys = await createKeys();
@@ -45,7 +45,7 @@ describe("core /api/corp", () => {
     expect(denied.status).toBe(403);
 
     const created = await call("POST", "/api/corp/actions", {
-      as: "trade",
+      as: "pm",
       body: { securityId: "s_nvda", type: "dividend", effectiveDate: "2026-12-20", ratioOrAmount: "0.25" },
     });
     expect(created.status).toBe(201);
@@ -56,7 +56,7 @@ describe("core /api/corp", () => {
     expect((list.json as { actions: { symbol: string }[] }).actions).toHaveLength(1);
     expect((list.json as { actions: { symbol: string }[] }).actions[0]?.symbol).toBe("NVDA");
 
-    const delDenied = await call("DELETE", `/api/corp/actions/${id}`, { as: "trade" });
+    const delDenied = await call("DELETE", `/api/corp/actions/${id}`, { as: "pm" });
     expect(delDenied.status).toBe(403);
 
     const deleted = await call("DELETE", `/api/corp/actions/${id}`, { as: "admin" });
@@ -77,13 +77,13 @@ describe("core /api/corp", () => {
     expect(denied.status).toBe(403);
 
     const first = await call("PUT", "/api/corp/nav", {
-      as: "trade",
+      as: "pm",
       body: { portfolioId: "pf_main", date: "2026-12-19", nav: "1000000", cash: "120000" },
     });
     expect(first.status).toBe(200);
 
     const updated = await call("PUT", "/api/corp/nav", {
-      as: "trade",
+      as: "pm",
       body: { portfolioId: "pf_main", date: "2026-12-19", nav: "1015000", cash: "110000" },
     });
     expect(updated.status).toBe(200);
