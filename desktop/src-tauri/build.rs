@@ -10,6 +10,7 @@ fn main() {
             "sign_in",
             "sign_out",
             "open_url",
+            "open_popout_window",
             "get_settings",
             "save_settings",
             "set_twelve_data_key",

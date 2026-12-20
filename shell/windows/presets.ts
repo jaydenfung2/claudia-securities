@@ -75,7 +75,7 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     name: "PMDESK",
-    description: "PORT and RISK on the left, ATTR and MON tabbed on the right",
+    description: "PORT and RISK on the left, ATTR, MON and TRADE SIGN tabbed on the right",
     root: {
       split: "row",
       weights: [3, 2],
@@ -90,8 +90,26 @@ export const PRESETS: readonly Preset[] = [
           stack: [
             { command: "ATTR", subpage: "" },
             { command: "MON", subpage: "" },
+            { command: "TRADE", subpage: "SIGN" },
           ],
         },
+      ],
+    },
+  },
+  {
+    name: "FXDESK",
+    description: "FX and FX RATES on the left, MACRO on the right",
+    root: {
+      split: "row",
+      weights: [3, 2],
+      children: [
+        {
+          stack: [
+            { command: "FX", subpage: "" },
+            { command: "FX", subpage: "RATES" },
+          ],
+        },
+        { stack: [{ command: "MACRO", subpage: "" }] },
       ],
     },
   },

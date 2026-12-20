@@ -9,19 +9,19 @@ import {
   type OpenCommandOptions,
   type WindowStatus,
 } from "@shared/ui";
-import { formatClock } from "@shell/clock";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
 import { HelpPage } from "@shell/pages/HelpPage";
 import { LayoutsPage } from "@shell/pages/LayoutsPage";
 import { MenuPage } from "@shell/pages/MenuPage";
 import { SearchPage } from "@shell/pages/SearchPage";
+import { useDockActions } from "./dockActions";
 import { getDockController } from "./layout";
 import { useWindowsStore, type WindowState } from "./windowsStore";
 import "./window.css";
 
-/** "Updated" time per window, published by the frame so the tab header can show it. */
-const useUpdatedStore = create<{ at: Record<string, string | null | undefined> }>()(() => ({ at: {} }));
+/** "Updated" time per window, published by the frame so the group header can show it. */
+export const useUpdatedStore = create<{ at: Record<string, string | null | undefined> }>()(() => ({ at: {} }));
 
 function ageText(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)} s old`;
@@ -29,8 +29,8 @@ function ageText(seconds: number): string {
   return `${Math.round(seconds / 3600)} h old`;
 }
 
-/** Title split into the part inactive tabs keep (number, command, ticker) and the detail. */
-function titleParts(w: WindowState): { main: string[]; detail: string[] } {
+/** Title split into main label (command, ticker) and detail (subpage). */
+export function titleParts(w: WindowState): { main: string[]; detail: string[] } {
   const c = w.content;
   switch (c.kind) {
     case "open":
@@ -49,52 +49,67 @@ function titleParts(w: WindowState): { main: string[]; detail: string[] } {
 }
 
 /**
- * The window's title bar, rendered by the dock as the group's tab. It is the
- * drag handle. Inactive tabs show only number, command and ticker (the rest is
- * hidden by CSS from the dockview tab state). Double-click maximises.
+ * Compact, uniform, draggable tab rendered inside Dockview's `.dv-tab`.
+ * Group-level controls (link switcher, updated timestamp, pop-out, float,
+ * maximise, close group) live in `GroupHeaderActions` outside the tab strip
+ * so tab widths never jump when switching tabs.
  */
 export function WindowTab({ id }: { id: string }) {
   const win = useWindowsStore((s) => s.windows.find((w) => w.id === id));
   const focused = useWindowsStore((s) => s.focusedId === id);
   const index = useWindowsStore((s) => s.windows.findIndex((w) => w.id === id));
-  const updated = useUpdatedStore((s) => s.at[id]);
+  const actions = useDockActions();
   if (!win) return null;
-  const { cycleLinkGroup, closeWindow } = useWindowsStore.getState();
+  const { closeWindow } = useWindowsStore.getState();
   const { main, detail } = titleParts(win);
   const link = win.linkGroup;
   return (
     <div
       className={focused ? "win__title win__title--focused" : "win__title"}
+      onMouseDown={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+      onAuxClick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeWindow(id);
+        }
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        actions?.openTabMenu(id, e.clientX, e.clientY);
+      }}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button")) return;
-        getDockController()?.toggleMaximise();
+        if (actions) actions.toggleMaximiseGroup(id);
+        else getDockController()?.toggleMaximise();
       }}
     >
       <span className="win__index muted">{index + 1}</span>
+      {link > 0 && (
+        <span
+          className="win__dot"
+          title={`Link group ${link}`}
+          style={{ background: `var(--color-link${link})` }}
+        />
+      )}
       <span className="win__name">{main.join("  ")}</span>
       {detail.length > 0 && <span className="win__sub">{detail.join("  ")}</span>}
-      <span className="win__spacer" />
       <button
         type="button"
-        className="win__link win__extra"
-        aria-label={link === 0 ? "No link group. Click to link." : `Link group ${link}. Click to change.`}
-        title="Link group"
-        onClick={() => cycleLinkGroup(id)}
-      >
-        <span
-          className={link === 0 ? "win__dot win__dot--none" : "win__dot"}
-          style={link === 0 ? undefined : { background: `var(--color-link${link})` }}
-        />
-        <span className="muted">{link === 0 ? "no link" : `link ${link}`}</span>
-      </button>
-      {win.content.kind === "open" && (
-        <span className="win__updated win__extra muted">updated {updated ? formatClock(updated) : "-"}</span>
-      )}
-      <button
-        type="button"
-        className="win__close win__extra"
+        className="win__close"
         aria-label="Close window"
-        onClick={() => closeWindow(id)}
+        title="Close tab (middle-click)"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          closeWindow(id);
+        }}
       >
         ×
       </button>

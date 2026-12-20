@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { fixtureRegistry } from "@shell/commands/fixtures";
 import { RegistryContext } from "@shell/registryContext";
 import { Dock } from "./Dock";
@@ -64,16 +64,80 @@ describe("Dock", () => {
     expect(useWindowsStore.getState().windows).toHaveLength(0);
   });
 
-  it("shows the window title bar as the tab, with the controller registered", () => {
+  it("shows the window title bar as the tab, with right header actions and controller registered", () => {
     render(ui());
     expect(getDockController()).not.toBeNull();
     act(() => {
       open();
     });
     expect(document.querySelectorAll(".dv-tab .win__title")).toHaveLength(1);
+    expect(document.querySelectorAll(".dock__actions")).toHaveLength(1);
     expect(screen.getByLabelText(/^Link group|^No link group/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pop out to OS window" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Maximise group" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close group" })).toBeTruthy();
     cleanup();
     expect(getDockController()).toBeNull();
+  });
+
+  it("toggleFloat works when two panels are tabbed inside a single grid group", () => {
+    render(ui());
+    act(() => {
+      open("split", "ONE");
+      open("tab", "TWO");
+    });
+    expect(groups()).toBe(1);
+    expect(document.querySelectorAll(".dv-tab")).toHaveLength(2);
+    act(() => getDockController()?.toggleFloat());
+    expect(document.querySelector(".dv-resize-container")).toBeTruthy();
+    expect(document.querySelector(".dv-floating-titlebar .dock__float-dock")).toBeTruthy();
+    act(() => getDockController()?.toggleFloat());
+    expect(useWindowsStore.getState().windows).toHaveLength(2);
+  });
+
+  it("middle-clicking a tab closes it and right-clicking opens the tab context menu", () => {
+    render(ui());
+    act(() => {
+      open("split", "ONE");
+      open("tab", "TWO");
+      open("tab", "THREE");
+    });
+    const tabs = document.querySelectorAll(".dv-tab .win__title");
+    expect(tabs).toHaveLength(3);
+
+    // Right-click first tab -> context menu appears.
+    act(() => {
+      fireEvent.contextMenu(tabs[0]!, { clientX: 100, clientY: 80 });
+    });
+    expect(screen.getByRole("menu", { name: "Tab actions" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Duplicate Split" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Pop Out to OS Window" })).toBeTruthy();
+    expect(screen.getByRole("menuitemradio", { name: "Group 1" })).toBeTruthy();
+
+    // Link group from context menu.
+    act(() => {
+      screen.getByRole("menuitemradio", { name: "Group 2" }).click();
+    });
+    expect(useWindowsStore.getState().windows[0]?.linkGroup).toBe(2);
+    expect(screen.queryByRole("menu", { name: "Tab actions" })).toBeNull();
+
+    // Right-click first tab -> Close Right removes tabs 2 and 3.
+    act(() => {
+      fireEvent.contextMenu(document.querySelectorAll(".dv-tab .win__title")[0]!, { clientX: 100, clientY: 80 });
+    });
+    act(() => {
+      screen.getByRole("menuitem", { name: "Close Right" }).click();
+    });
+    expect(useWindowsStore.getState().windows).toHaveLength(1);
+
+    // Middle-click closes remaining tab.
+    act(() => {
+      fireEvent(
+        document.querySelector(".dv-tab .win__title")!,
+        new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(useWindowsStore.getState().windows).toHaveLength(0);
   });
 
   it("split makes a new group, tab joins the focused window's group, replace keeps one window", async () => {

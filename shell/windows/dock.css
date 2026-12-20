@@ -20,8 +20,8 @@
   width: 100%;
 }
 
-/* Dockview theme built from our tokens. The tab strip is the window title bar
-   (one row per group). No shadows, no animation beyond a 100 ms fade. */
+/* Dockview theme built from our tokens. The tab strip is the window header
+   (one row per group). No shadows; tab reorder and drop feedback animate at 80ms. */
 .dockview-theme-pm {
   --dv-group-view-background-color: var(--color-bg);
   --dv-tabs-and-actions-container-background-color: var(--color-surface);
@@ -45,7 +45,7 @@
   --dv-active-sash-color: transparent;
   --dv-active-sash-transition-duration: 0s;
   --dv-active-sash-transition-delay: 0s;
-  --dv-transition-duration: 100ms;
+  --dv-transition-duration: 80ms;
   --dv-drag-over-background-color: var(--color-accent-soft);
   --dv-drag-over-border-color: var(--color-accent);
   --dv-drag-over-border: 1px solid var(--color-accent);
@@ -53,32 +53,37 @@
   --dv-tab-border-radius: 2px;
   --dv-floating-box-shadow: none;
   --dv-floating-border: 1px solid var(--color-accent);
-  --dv-floating-group-dragging-opacity: 1;
-  --dv-floating-titlebar-height: 14px;
+  --dv-floating-group-dragging-opacity: 0.92;
+  --dv-floating-titlebar-height: 22px;
   --dv-floating-titlebar-background-color: var(--color-surface);
   --dv-floating-titlebar-border-bottom: 1px solid var(--color-border);
   --dv-icon-hover-background-color: var(--color-accent-soft);
-  --dv-overlay-z-index: 5;
+  /* Below .cmdbar__suggestions (z-index: 40) so command completion stays on top. */
+  --dv-overlay-z-index: 20;
   --dv-spacing-padding: 0px;
   background: var(--color-border);
 }
 
-.dockview-theme-pm * {
-  transition-duration: 0s !important;
-  animation: none !important;
-}
-
-.dockview-theme-pm .dv-floating-titlebar,
-.dockview-theme-pm .dv-resize-container {
-  border-radius: 2px;
-}
-
-/* Tabs: active on --color-bg, inactive muted on --color-surface. A single tab
-   fills the header (singleTabMode fullwidth). */
+/* Keep chrome snappy while allowing tab reorder and drop feedback transitions up to 80ms. */
 .dockview-theme-pm .dv-tab {
   padding: 0;
   border-right: 1px solid var(--color-border);
-  max-width: 100%;
+  max-width: 280px;
+  flex-shrink: 0;
+  transition-duration: 80ms;
+  transition-timing-function: ease-out;
+}
+
+.dockview-theme-pm .dv-drop-target-anchor,
+.dockview-theme-pm .dv-drop-target-selection {
+  transition-duration: 80ms;
+  transition-timing-function: ease-out;
+}
+
+.dockview-theme-pm .dv-tab.dv-tab-dragging {
+  opacity: 0.85;
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
 }
 
 .dock__tab {
@@ -92,7 +97,80 @@
   border-bottom: 1px solid var(--color-border);
 }
 
-/* Focus outline: the active group, inside its edge (replaces the old window border). */
+/* Always keep a draggable empty strip area for group drag & tear-off. */
+.dockview-theme-pm .dv-void-container {
+  min-width: 24px;
+}
+
+/* Right-side group header actions container. */
+.dock__header-actions {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.dock__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0 4px;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+}
+
+.dock__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  border-radius: 2px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dock__action:hover:not(:disabled),
+.dock__action:focus-visible:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: none;
+}
+
+.dock__action:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.dock__action--active {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.dock__action--close:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.dock__action--link {
+  padding: 0 5px;
+  font-size: 11px;
+}
+
+.dock__updated {
+  font-size: 11px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+/* Focus outline: the active group, inside its edge. */
 .dockview-theme-pm .dv-groupview {
   outline: 1px solid var(--color-border);
   outline-offset: -1px;
@@ -102,8 +180,7 @@
   outline-color: var(--color-accent);
 }
 
-/* Dividers: 1px line, 6px grab zone with the resize cursor. The sash is placed
-   by Dockview for a 4px zone, so the extra 2px is split with a negative margin. */
+/* Dividers: 1px line, 6px grab zone with the resize cursor. */
 .dockview-theme-pm .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
   width: 6px;
   margin-left: -1px;
@@ -130,8 +207,68 @@
   background: linear-gradient(var(--color-accent), var(--color-accent)) center / 100% 1px no-repeat;
 }
 
-/* Floating group: 1px accent border, no shadow. */
+/* Floating group: 1px accent border, no shadow, clean drag-handle titlebar. */
 .dockview-theme-pm .dv-resize-container {
   border: 1px solid var(--color-accent);
+  border-radius: 2px;
   box-shadow: none;
+}
+
+.dockview-theme-pm .dv-floating-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  border-radius: 2px 2px 0 0;
+  color: var(--color-text);
+  font-size: 11px;
+  cursor: grab;
+}
+
+.dockview-theme-pm .dv-floating-titlebar:active {
+  cursor: grabbing;
+}
+
+.dock__float-grip {
+  width: 14px;
+  height: 6px;
+  flex: none;
+  border-top: 1px solid var(--color-text-muted);
+  border-bottom: 1px solid var(--color-text-muted);
+}
+
+.dock__float-label {
+  font-weight: bold;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.dock__float-hint {
+  flex: 1;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock__float-dock {
+  flex: none;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 6px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.dock__float-dock:hover,
+.dock__float-dock:focus-visible {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  outline: none;
 }

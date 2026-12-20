@@ -103,4 +103,22 @@ describe("window keys", () => {
     render(<Harness />);
     expect(() => press({ altKey: true, code: "KeyM" })).not.toThrow();
   });
+
+  it("Alt+D duplicates focused window and Ctrl+Shift+T reopens last closed", () => {
+    render(<Harness />);
+    let id = "";
+    act(() => {
+      id = useWindowsStore.getState().openWindow({ content: { kind: "search", text: "DUP" } });
+    });
+    expect(press({ altKey: true, code: "KeyD", key: "∂" }).defaultPrevented).toBe(true);
+    expect(useWindowsStore.getState().windows).toHaveLength(2);
+    expect(useWindowsStore.getState().windows[1]?.content).toEqual({ kind: "search", text: "DUP" });
+
+    act(() => {
+      useWindowsStore.getState().closeWindow(id);
+    });
+    expect(useWindowsStore.getState().windows).toHaveLength(1);
+    expect(press({ ctrlKey: true, shiftKey: true, code: "KeyT", key: "T" }).defaultPrevented).toBe(true);
+    expect(useWindowsStore.getState().windows).toHaveLength(2);
+  });
 });

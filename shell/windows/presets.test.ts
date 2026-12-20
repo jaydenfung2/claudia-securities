@@ -47,10 +47,29 @@ beforeEach(() => useWindowsStore.getState().reset());
 
 describe("presets", () => {
   it("are found by name in any case", () => {
-    expect(PRESETS.map((p) => p.name)).toEqual(["BOOK", "REF", "RESEARCH", "PMDESK", "RISKHEDGE", "OPTIONS", "MACROPOLY", "CALENDAR"]);
+    expect(PRESETS.map((p) => p.name)).toEqual(["BOOK", "REF", "RESEARCH", "PMDESK", "FXDESK", "RISKHEDGE", "OPTIONS", "MACROPOLY", "CALENDAR"]);
     expect(findPreset("book")?.name).toBe("BOOK");
+    expect(findPreset("fxdesk")?.name).toBe("FXDESK");
     expect(findPreset("calendar")?.name).toBe("CALENDAR");
     expect(findPreset("nope")).toBeUndefined();
+  });
+
+  it("PMDESK includes TRADE SIGN and FXDESK opens FX, FX RATES and MACRO", () => {
+    const pmdesk = findPreset("PMDESK")!;
+    const fx = fixture({ command: "FX", group: "analytics", subpages: { "": { title: "FX", page }, RATES: { title: "Rates", page } } });
+    const macro = fixture({ command: "MACRO", group: "analytics" });
+    const portM = fixture({ command: "PORT", group: "reference" });
+    const riskM = fixture({ command: "RISK", group: "analytics" });
+    const attrM = fixture({ command: "ATTR", group: "analytics" });
+    const monM = fixture({ command: "MON", group: "analytics" });
+    const tradeM = fixture({ command: "TRADE", group: "operations", subpages: { "": { title: "Trades", page }, SIGN: { title: "Sign", page } } });
+
+    applyPreset(pmdesk, reg(portM, riskM, attrM, monM, tradeM), controller());
+    expect(opened()).toEqual(["PORT", "RISK", "ATTR", "MON", "TRADE SIGN"]);
+
+    useWindowsStore.getState().reset();
+    applyPreset(findPreset("FXDESK")!, reg(fx, macro), controller());
+    expect(opened()).toEqual(["FX", "FX RATES", "MACRO"]);
   });
 
   it("BOOK opens PORT then TRADE and sizes the split two to one", () => {
