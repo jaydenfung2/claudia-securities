@@ -1,0 +1,103 @@
+/* CORR feature styles. Colours use shared/theme CSS variables only. */
+
+.corr-wrap {
+  overflow-x: auto;
+}
+
+.corr-heatmap {
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+
+.corr-heatmap th,
+.corr-heatmap td {
+  border: 1px solid var(--color-border);
+  padding: 4px 6px;
+  text-align: center;
+  white-space: nowrap;
+  min-width: 52px;
+}
+
+.corr-heatmap thead th {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 700;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.corr-heatmap tbody th {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 700;
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.corr-cell--diag {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+.corr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-top: 6px;
+}
+
+.corr-legend__swatch {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  border: 1px solid var(--color-border);
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+.corr-chart-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-bottom: 4px;
+}
+
+.corr-scree-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.corr-scree-svg {
+  display: block;
+  width: 100%;
+}
+
+.corr-loading-bar {
+  display: inline-block;
+  width: 48px;
+  height: 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  vertical-align: middle;
+  margin-left: 6px;
+  position: relative;
+  overflow: hidden;
+}
+
+.corr-loading-fill {
+  height: 100%;
+  position: absolute;
+  top: 0;
+}
