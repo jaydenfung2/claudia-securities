@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { useHistory } from "@shared/market";
-import { Button, EmptyState, LoadingRows, PriceChart, useSetOptions, useSetSubpage, useWindowStatus } from "@shared/ui";
+import { Button, EmptyState, LoadingRows, PriceChart, useOpenCommand, useSetOptions, useSetSubpage, useWindowStatus } from "@shared/ui";
 
 const PAIRS = ["GBPUSD", "EURUSD", "USDJPY", "EURGBP", "USDCHF", "AUDUSD", "USDCAD"] as const;
 
@@ -9,6 +9,7 @@ export default function Fx({ options }: FeaturePageProps) {
   const pair = PAIRS.find((p) => p === (options["pair"] ?? "").toUpperCase()) ?? "GBPUSD";
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
+  const openCommand = useOpenCommand();
 
   const hist = useHistory(`FX:${pair}`);
   const bars = hist.data?.bars ?? [];
@@ -38,6 +39,7 @@ export default function Fx({ options }: FeaturePageProps) {
       <div className="rs-head">
         <h2 className="rs-head__title">FX Monitor — {pair}</h2>
         <div className="rs-actions">
+          <Button primary onClick={() => openCommand("FX")}>Open full FX workspace</Button>
           <Button onClick={() => setSubpage("")}>Overview</Button>
           <Button onClick={() => setSubpage("YIELDS")}>Yield Curve</Button>
         </div>
