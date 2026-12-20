@@ -635,7 +635,12 @@ export function computePortfolioRisk(
 }
 
 function isTechPosition(p: RiskPositionInput): boolean {
-  if (p.sector && /tech|semiconductor|software|information/i.test(p.sector)) return true;
+  const hasLiveSector = Boolean(p.sector && p.sector.trim().length > 0);
+  if (hasLiveSector) {
+    if (/tech|semiconductor|software|information/i.test(p.sector!)) return true;
+    if (p.industry && /tech|semiconductor|software/i.test(p.industry)) return true;
+    return false;
+  }
   if (TECH_SYMBOLS.has(p.symbol.toUpperCase())) return true;
   if (p.name && /\b(semiconductor|software|cloud|micro|tech|technologies|ai)\b/i.test(p.name)) return true;
   return false;

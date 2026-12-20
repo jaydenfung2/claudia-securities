@@ -31,6 +31,8 @@ export interface RiskPositionInput {
   exchange?: string;
   assetClass?: string;
   sector?: string | null;
+  industry?: string | null;
+  country?: string | null;
   currency: string;
   quantity: number;
   priceLocal?: number | null;

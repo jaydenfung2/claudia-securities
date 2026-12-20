@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Position, type Trade } from "@shared/api";
+import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Listing, type Position, type Trade } from "@shared/api";
 import { fetchCboeQuote, usePrices } from "@shared/market";
+import { fetchAssetProfile, type YahooAssetProfile } from "@shared/market/yahooQuoteSummary";
+import { getPlatform } from "@shared/platform";
 import { evaluatePortfolio } from "@shared/portfolio/valuation";
+import { parseYahooChartSeries } from "./factorMath";
 import type { DailyClosePoint, RiskLimit, RiskPositionInput } from "./types";
 
 const HISTORY_TTL_MS = 10 * 60_000;
 const historyCache = new Map<string, { at: number; bars: Bar[] }>();
+const yahooSeriesCache = new Map<string, { at: number; points: DailyClosePoint[] }>();
+const resolveCache = new Map<string, { at: number; listingId: string | null }>();
 
 async function fetchBars(listingId: string): Promise<Bar[]> {
   const hit = historyCache.get(listingId);
@@ -15,6 +20,120 @@ async function fetchBars(listingId: string): Promise<Bar[]> {
     historyCache.set(listingId, { at: Date.now(), bars: res.bars });
   }
   return res.bars;
+}
+
+async function resolveListingId(symbol: string): Promise<string | null> {
+  const key = symbol.trim().toUpperCase();
+  const hit = resolveCache.get(key);
+  if (hit && Date.now() - hit.at <= HISTORY_TTL_MS) return hit.listingId;
+  try {
+    const listings = await api.get<Listing[]>(`/api/listings/resolve/${encodeURIComponent(key)}`);
+    const picked = listings.find((l) => l.active) ?? listings[0] ?? null;
+    const listingId = picked?.listingId ?? null;
+    resolveCache.set(key, { at: Date.now(), listingId });
+    return listingId;
+  } catch {
+    resolveCache.set(key, { at: Date.now(), listingId: null });
+    return null;
+  }
+}
+
+async function fetchYahooDailySeries(symbol: string, range: string): Promise<DailyClosePoint[]> {
+  const key = `${symbol.trim().toUpperCase()}|${range}`;
+  const hit = yahooSeriesCache.get(key);
+  if (hit && Date.now() - hit.at <= HISTORY_TTL_MS) return hit.points;
+  try {
+    const path = `/v8/finance/chart/${encodeURIComponent(symbol.trim())}?range=${encodeURIComponent(range)}&interval=1d`;
+    const res = await getPlatform().external("yahoo", path);
+    if (res.status < 200 || res.status >= 300) {
+      yahooSeriesCache.set(key, { at: Date.now(), points: [] });
+      return [];
+    }
+    const points = parseYahooChartSeries(JSON.parse(res.body));
+    yahooSeriesCache.set(key, { at: Date.now(), points });
+    return points;
+  } catch {
+    return [];
+  }
+}
+
+function yahooRangeForDays(lookbackDays: number): string {
+  if (lookbackDays > 260) return "5y";
+  if (lookbackDays > 130) return "2y";
+  return "1y";
+}
+
+/**
+ * Loads daily close history for a factor ETF or macro symbol:
+ * tries `/api/listings/resolve/:sym` -> `/api/market/history/:listingId` first,
+ * falling back to Yahoo Finance chart history via the platform bridge (e.g. `^TNX`, `DX-Y.NYB`).
+ */
+export async function fetchFactorSymbolHistory(
+  symbol: string,
+  lookbackDays = 252,
+): Promise<DailyClosePoint[]> {
+  const clean = symbol.trim().toUpperCase();
+  if (!clean) return [];
+  const skipResolve = clean.startsWith("^") || clean.includes("=");
+  if (!skipResolve) {
+    const listingId = await resolveListingId(clean);
+    if (listingId) {
+      try {
+        const bars = await fetchBars(listingId);
+        if (bars.length >= 15) {
+          return bars.map((b) => ({ date: b.date, close: b.close }));
+        }
+      } catch {
+        // Fall through to Yahoo fallback.
+      }
+    }
+  }
+  return fetchYahooDailySeries(clean, yahooRangeForDays(lookbackDays));
+}
+
+export interface FactorSeriesState {
+  series: Record<string, DailyClosePoint[]>;
+  loading: boolean;
+}
+
+/** Loads and caches daily close series for a dynamic list of factor ETF / macro symbols. */
+export function useFactorSeries(symbols: readonly string[], lookbackDays = 252): FactorSeriesState {
+  const key = useMemo(
+    () => [...new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))].sort().join("|"),
+    [symbols],
+  );
+  const [series, setSeries] = useState<Record<string, DailyClosePoint[]>>({});
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!key) {
+      setSeries({});
+      setLoading(false);
+      return;
+    }
+    const list = key.split("|");
+    let cancelled = false;
+    setLoading(true);
+    void Promise.all(
+      list.map(async (sym) => {
+        const pts = await fetchFactorSymbolHistory(sym, lookbackDays).catch(() => [] as DailyClosePoint[]);
+        return [sym, pts] as const;
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, DailyClosePoint[]> = {};
+      for (const [sym, pts] of entries) {
+        if (pts.length > 0) next[sym] = pts;
+      }
+      setSeries(next);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, lookbackDays]);
+
+  return { series, loading };
 }
 
 export function computeAdv20(bars: readonly Bar[]): number | null {
@@ -106,6 +225,41 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
     };
   }, [missingQuoteKey]);
 
+  const symbolKey = useMemo(
+    () =>
+      [...new Set(activePositions.map((p) => p.symbol.toUpperCase()).filter(Boolean))]
+        .sort()
+        .join("|"),
+    [activePositions],
+  );
+
+  const [profilesBySymbol, setProfilesBySymbol] = useState<Record<string, YahooAssetProfile>>({});
+
+  useEffect(() => {
+    if (!symbolKey) {
+      setProfilesBySymbol({});
+      return;
+    }
+    const symbols = symbolKey.split("|");
+    let cancelled = false;
+    void Promise.all(
+      symbols.map(async (sym) => {
+        const profile = await fetchAssetProfile(sym).catch(() => null);
+        return [sym, profile] as const;
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, YahooAssetProfile> = {};
+      for (const [sym, profile] of entries) {
+        if (profile) next[sym] = profile;
+      }
+      setProfilesBySymbol(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [symbolKey]);
+
   const { positions, unpricedCount, navGbp } = useMemo(() => {
     const out: RiskPositionInput[] = [];
     let unpriced = 0;
@@ -134,11 +288,16 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       totalNet += marketValueGbp;
       totalGross += Math.abs(marketValueGbp);
 
+      const profile = profilesBySymbol[sym];
+
       out.push({
         symbol: sym,
         name: p.name,
         exchange: p.exchange,
         assetClass: p.assetClass,
+        sector: profile?.sector ?? null,
+        industry: profile?.industry ?? null,
+        country: profile?.country ?? null,
         currency: p.currency,
         quantity: qty,
         priceLocal,
@@ -159,7 +318,7 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       unpricedCount: unpriced,
       navGbp: trRes.data && trRes.data.length > 0 ? val.totalNavGbp : totalNet > 0 ? totalNet : totalGross,
     };
-  }, [activePositions, prices.quotes, prices.fx, cboeQuotes, port.portfolio?.startingCapital, port.portfolio?.baseCurrency, trRes.data]);
+  }, [activePositions, prices.quotes, prices.fx, cboeQuotes, profilesBySymbol, port.portfolio?.startingCapital, port.portfolio?.baseCurrency, trRes.data]);
 
   const listingKey = useMemo(
     () => activePositions.map((p) => `${p.symbol.toUpperCase()}=${p.exchange}:${p.symbol}`).sort().join("|"),
