@@ -4,6 +4,7 @@ import { fixtureRegistry } from "@shell/commands/fixtures";
 import { useThemeStore } from "@shared/theme";
 import { useFeedbackStore } from "@shell/feedbackStore";
 import { takePlacement, useWindowsStore } from "@shell/windows/windowsStore";
+import { useBookmarksStore } from "./bookmarksStore";
 import { execute, LOGOUT_URL } from "./execute";
 
 const registry = fixtureRegistry();
@@ -12,6 +13,7 @@ beforeEach(() => {
   useWindowsStore.getState().reset();
   useFeedbackStore.getState().clear();
   useThemeStore.getState().setTheme("light");
+  useBookmarksStore.getState().reset();
 });
 
 describe("execute shell commands", () => {
@@ -42,9 +44,30 @@ describe("execute shell commands", () => {
     expect(useFeedbackStore.getState().message).toBe("Active ticker cleared");
   });
 
-  it.each(["GO", "MENU"])("%s is not available yet", (command) => {
-    execute({ kind: "shell", command, args: [] }, { registry });
-    expect(useFeedbackStore.getState().message).toBe("Not available yet");
+  it("opens MENU all, MENU <COMMAND>, MENU <GROUP>, and GO", () => {
+    execute({ kind: "shell", command: "MENU", args: [] }, { registry });
+    execute({ kind: "shell", command: "MENU", args: ["HEDGE"] }, { registry });
+    execute({ kind: "shell", command: "MENU", args: ["ANALYTICS"] }, { registry });
+    execute({ kind: "shell", command: "GO", args: [] }, { registry });
+    expect(useWindowsStore.getState().windows.map((w) => w.content)).toEqual([
+      { kind: "menu", command: null },
+      { kind: "menu", command: "HEDGE" },
+      { kind: "menu", command: null, group: "ANALYTICS" },
+      { kind: "go" },
+    ]);
+  });
+
+  it("GO <name> launches a saved bookmark and reports missing bookmarks", async () => {
+    useBookmarksStore.setState({
+      bookmarks: [{ name: "DESK", commandText: "HEDGE PUTS", label: null, updatedAt: "2026-01-01T00:00:00.000Z" }],
+      loaded: true,
+    });
+    execute({ kind: "shell", command: "GO", args: ["DESK"] }, { registry });
+    await vi.waitFor(() => {
+      expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "open", command: "HEDGE", subpage: "PUTS" });
+    });
+    execute({ kind: "shell", command: "GO", args: ["NOPE"] }, { registry });
+    expect(useFeedbackStore.getState().message).toBe("No bookmark called NOPE. Type GO for the list.");
   });
 
   it("opens a menu window and a help window", () => {

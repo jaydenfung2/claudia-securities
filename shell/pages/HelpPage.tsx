@@ -3,7 +3,7 @@ import type { FeatureGroup, FeatureManifest } from "@shared/feature/defineFeatur
 import { useThemeStore } from "@shared/theme";
 import { EmptyState } from "@shared/ui";
 import { execute } from "@shell/commandBar/execute";
-import { SHELL_COMMAND_HELP } from "@shell/commandBar/suggest";
+import { SHELL_COMMAND_HELP } from "@shell/commands/shellRegistry";
 import { lookupTicker } from "@shell/commandBar/tickerLookup";
 import { parseCommand } from "@shell/commands/parse";
 import { HELP_KEYS_TOPIC, isReserved, RESERVED_WORDS, type ReservedWord } from "@shell/commands/reserved";
@@ -341,6 +341,32 @@ function ShellQuickActions({
   word: ReservedWord;
   openHelpTopic: (topic: string | null) => void;
 }) {
+  if (word === "MENU") {
+    return (
+      <span className="help__actions">
+        <button
+          type="button"
+          className="help__chip"
+          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null }, mode: "split" })}
+        >
+          Open menu
+        </button>
+      </span>
+    );
+  }
+  if (word === "GO") {
+    return (
+      <span className="help__actions">
+        <button
+          type="button"
+          className="help__chip"
+          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "go" }, mode: "split" })}
+        >
+          Open GO
+        </button>
+      </span>
+    );
+  }
   if (word === "LAYOUT") {
     return (
       <span className="help__actions">

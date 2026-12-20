@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api, useConnectivityStore } from "@shared/api";
 import { formatTime, formatTimestamp } from "@shared/format";
+import { dbGetAll, hasIndexedDb } from "@shared/local/db";
+import { syncNow, useLocalDataStore } from "@shared/local";
+import { useThemeStore } from "@shared/theme";
 import { useAuthStore } from "./auth/authStore";
 import { signOutNow } from "./auth/logout";
-import { selectActiveTicker, useWindowsStore } from "./windows/windowsStore";
+import { useFeedbackStore } from "./feedbackStore";
+import { roleAllows } from "./pages/FeaturePage";
+import { selectActiveTicker, selectFocusedWindow, useWindowsStore } from "./windows/windowsStore";
 import "./statusLine.css";
 
 function Clock() {
@@ -59,9 +64,14 @@ function UserMenu({ navigate }: { navigate: (url: string) => void }) {
             <div>{user?.email ?? ""}</div>
             <div className="muted">{user?.role ?? ""}</div>
           </div>
-          <button type="button" role="menuitem" className="statusline__menu-item" onClick={() => {
-            signOutNow(navigate);
-          }}>
+          <button
+            type="button"
+            role="menuitem"
+            className="statusline__menu-item"
+            onClick={() => {
+              signOutNow(navigate);
+            }}
+          >
             Sign out
           </button>
         </div>
@@ -102,22 +112,194 @@ function AlertBadge() {
       type="button"
       className="statusline__alerts"
       title="Open unacknowledged alerts"
-      onClick={() => openWindow({ content: { kind: "open", command: "ALERT", subpage: "LOG", options: {} }, ticker: null, takesTicker: true, mode: "split" })}
+      onClick={() =>
+        openWindow({ content: { kind: "open", command: "ALERT", subpage: "LOG", options: {} }, ticker: null, takesTicker: true, mode: "split" })
+      }
     >
       Alerts: {count}
     </button>
   );
 }
 
-/** Bottom line: who is signed in, the active ticker, and UK time. */
+function PendingSignOffBadge() {
+  const userRole = useAuthStore((s) => s.user?.role);
+  const phase = useAuthStore((s) => s.phase);
+  const version = useLocalDataStore((s) => s.version);
+  const openWindow = useWindowsStore((s) => s.openWindow);
+  const [count, setCount] = useState(0);
+  const isPmOrAdmin = roleAllows(userRole, "pm");
+
+  useEffect(() => {
+    if (phase !== "ok" || !isPmOrAdmin || !hasIndexedDb()) {
+      setCount(0);
+      return;
+    }
+    let alive = true;
+    const readPending = () => {
+      void dbGetAll<{ status?: string }>("trades")
+        .then((rows) => {
+          if (!alive) return;
+          setCount(rows.filter((r) => r.status === "proposed").length);
+        })
+        .catch(() => {
+          // Local DB not opened yet or unavailable.
+        });
+    };
+    readPending();
+    const id = setInterval(readPending, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [phase, isPmOrAdmin, version]);
+
+  if (!isPmOrAdmin || count <= 0) return null;
+  return (
+    <button
+      type="button"
+      className="statusline__signoff"
+      title="Open PM trade sign-off queue"
+      onClick={() =>
+        openWindow({ content: { kind: "open", command: "TRADE", subpage: "SIGN", options: {} }, ticker: null, takesTicker: false, mode: "split" })
+      }
+    >
+      Sign-off: {count}
+    </button>
+  );
+}
+
+function SyncStatus() {
+  const lastSyncAt = useLocalDataStore((s) => s.lastSyncAt);
+  const syncing = useLocalDataStore((s) => s.syncing);
+  const error = useLocalDataStore((s) => s.error);
+  const label = syncing
+    ? "Syncing..."
+    : lastSyncAt
+      ? `Synced ${formatTime(lastSyncAt)}`
+      : error
+        ? "Sync failed"
+        : "Sync";
+  return (
+    <button
+      type="button"
+      className="statusline__sync num"
+      title={error ? `${error} — click to retry sync` : "Click to sync now"}
+      onClick={() => void syncNow({ fresh: true }).catch(() => undefined)}
+    >
+      {label}
+    </button>
+  );
+}
+
+function FeedbackLogPopover() {
+  const history = useFeedbackStore((s) => s.history);
+  const clearHistory = useFeedbackStore((s) => s.clearHistory);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [open]);
+
+  return (
+    <span className="statusline__popover-anchor" ref={ref}>
+      <button
+        type="button"
+        className="statusline__btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Recent notifications log"
+        onClick={() => setOpen((o) => !o)}
+      >
+        Log{history.length > 0 ? ` (${history.length})` : ""}
+      </button>
+      {open && (
+        <div className="statusline__menu statusline__menu--right" role="dialog" aria-label="Recent feedback log">
+          <div className="statusline__log-head">
+            <strong>Recent log</strong>
+            {history.length > 0 && (
+              <button type="button" className="statusline__btn" onClick={() => clearHistory()}>
+                Clear
+              </button>
+            )}
+          </div>
+          {history.length === 0 ? (
+            <div className="statusline__menu-info muted">No recent messages.</div>
+          ) : (
+            <ul className="statusline__log-list">
+              {history.map((entry) => (
+                <li key={entry.id} className="statusline__log-item">
+                  <span className={entry.kind === "error" ? "statusline__log-msg--error" : undefined}>
+                    {entry.message}
+                  </span>
+                  <span className="muted num">{formatTime(entry.at).replace(" UK", "")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** Bottom line: user menu, quick launchers, ticker & link dot, badges, sync, theme, log, and UK time. */
 export function StatusLine({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
   const ticker = useWindowsStore(selectActiveTicker);
+  const focusedWin = useWindowsStore(selectFocusedWindow);
   const clearActiveTicker = useWindowsStore((s) => s.clearActiveTicker);
+  const openWindow = useWindowsStore((s) => s.openWindow);
   const online = useConnectivityStore((s) => s.online);
+  const theme = useThemeStore((s) => s.name);
+  const setTheme = useThemeStore((s) => s.setTheme);
+  const linkGroup = focusedWin?.linkGroup ?? 0;
+
   return (
     <footer className="statusline">
       <UserMenu navigate={navigate} />
+      <button
+        type="button"
+        className="statusline__pill"
+        title="Open terminal menu (MENU)"
+        onClick={() => openWindow({ content: { kind: "menu", command: null }, mode: "split" })}
+      >
+        MENU
+      </button>
+      <button
+        type="button"
+        className="statusline__pill"
+        title="Open bookmarks & quick launcher (GO)"
+        onClick={() => openWindow({ content: { kind: "go" }, mode: "split" })}
+      >
+        GO
+      </button>
+      <button
+        type="button"
+        className="statusline__pill"
+        title="Open window layouts (LAYOUT)"
+        onClick={() => openWindow({ content: { kind: "layouts" }, mode: "split" })}
+      >
+        LAYOUT
+      </button>
       <span className="statusline__ticker">
+        <span
+          className="statusline__link-dot"
+          aria-label={linkGroup === 0 ? "No link group" : `Link group ${linkGroup}`}
+          title={linkGroup === 0 ? "No link group" : `Link group ${linkGroup}`}
+          style={linkGroup === 0 ? undefined : { background: `var(--color-link${linkGroup})`, borderColor: `var(--color-link${linkGroup})` }}
+        />
         <span className="muted">Ticker</span> {ticker ?? "-"}
         {ticker && (
           <button
@@ -131,9 +313,21 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
           </button>
         )}
       </span>
+      <PendingSignOffBadge />
       <AlertBadge />
       {!online && <OfflineNote />}
       <span className="statusline__spacer" />
+      <SyncStatus />
+      <FeedbackLogPopover />
+      <button
+        type="button"
+        className="statusline__btn"
+        aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+        title="Toggle light/dark theme"
+        onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+      >
+        {theme === "dark" ? "Light" : "Dark"}
+      </button>
       <Clock />
     </footer>
   );

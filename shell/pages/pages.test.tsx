@@ -6,7 +6,9 @@ import { buildRegistry } from "@shell/commands/registry";
 import { fixture, fixtureRegistry } from "@shell/commands/fixtures";
 import { RegistryContext } from "@shell/registryContext";
 import { useAuthStore } from "@shell/auth/authStore";
+import { useBookmarksStore } from "@shell/commandBar/bookmarksStore";
 import { FeaturePage } from "./FeaturePage";
+import { GoPage } from "./GoPage";
 import { HelpPage } from "./HelpPage";
 import { MenuPage } from "./MenuPage";
 import { SearchPage } from "./SearchPage";
@@ -203,12 +205,119 @@ describe("search page", () => {
 });
 
 describe("menu page", () => {
-  beforeEach(() => useWindowsStore.getState().reset());
+  beforeEach(() => {
+    useWindowsStore.getState().reset();
+    useAuthStore.setState({
+      phase: "ok",
+      devFallback: false,
+      user: { userId: "u", email: "e", username: "u", initials: "U", role: "view" },
+    });
+  });
+
   it("lists sub-pages and opens the chosen one in the same window", async () => {
     const id = useWindowsStore.getState().openWindow({ content: { kind: "menu", command: "HEDGE" } });
     render(wrap(fixtureRegistry(), <MenuPage windowId={id} command="HEDGE" />));
     screen.getByRole("button", { name: /PUTS/ }).click();
     expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "open", command: "HEDGE", subpage: "PUTS" });
+  });
+
+  it("auto-discovers a brand-new synthetic feature manifest with zero edits to MenuPage", () => {
+    const synthetic = fixture({
+      command: "ZYXW",
+      aliases: ["ZYX"],
+      title: "Quantum Yield",
+      description: "Brand new synthetic feature.",
+      group: "analytics",
+      menuCategory: "Exotics Lab",
+      keywords: ["quantum", "unicorn"],
+      minRole: "pm",
+      subpages: {
+        "": { title: "Overview", page: () => Promise.resolve({ default: () => null }) },
+        CALC: { title: "Calculator", page: () => Promise.resolve({ default: () => null }) },
+      },
+    });
+    const registry = buildRegistry([
+      { manifest: fixture({ command: "HEDGE", aliases: ["HDG"], title: "Hedge" }) },
+      { manifest: synthetic },
+    ]).registry;
+    const id = useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null } });
+    render(wrap(registry, <MenuPage windowId={id} command={null} />));
+
+    expect(screen.getByRole("heading", { name: "Exotics Lab" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ZYXW" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "CALC" })).toBeTruthy();
+    expect(screen.getByText("pm")).toBeTruthy();
+    const row = screen.getByRole("button", { name: "ZYXW" }).closest("[data-restricted]");
+    expect(row?.getAttribute("data-restricted")).toBe("true");
+  });
+
+  it("filters by keywords/aliases/group and supports keyboard navigation", async () => {
+    const user = userEvent.setup();
+    const registry = buildRegistry([
+      { manifest: fixture({ command: "FXAA", title: "FX Desk", menuCategory: "Macro & FX", keywords: ["carry"] }) },
+      { manifest: fixture({ command: "PORT", title: "Portfolio", menuCategory: "Core Book" }) },
+    ]).registry;
+    const id = useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null } });
+    const { rerender } = render(wrap(registry, <MenuPage windowId={id} command={null} group="Macro & FX" />));
+    expect(screen.getByRole("button", { name: "FXAA" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "PORT" })).toBeNull();
+
+    rerender(wrap(registry, <MenuPage windowId={id} command={null} />));
+    await user.click(screen.getByRole("tab", { name: /All/ }));
+    const search = screen.getByRole("searchbox", { name: "Filter menu" });
+    await user.type(search, "carry");
+    expect(screen.getByRole("button", { name: "FXAA" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "PORT" })).toBeNull();
+
+    await user.keyboard("{Enter}");
+    expect(useWindowsStore.getState().windows.some((w) => w.content.kind === "open" && w.content.command === "FXAA")).toBe(true);
+  });
+});
+
+describe("go page", () => {
+  beforeEach(() => {
+    useWindowsStore.getState().reset();
+    useFeedbackStore.getState().clear();
+    useBookmarksStore.setState({
+      bookmarks: [
+        { name: "DESK", commandText: "HEDGE PUTS", label: "My desk", updatedAt: "2026-01-01T10:00:00.000Z" },
+      ],
+      loaded: true,
+      loading: false,
+      error: null,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              bookmarks: [
+                { name: "DESK", commandText: "HEDGE PUTS", label: "My desk", updatedAt: "2026-01-01T10:00:00.000Z" },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        ),
+      ),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders bookmarks, recent commands, and layout presets and launches a bookmark", async () => {
+    const user = userEvent.setup();
+    const historyStore = { load: () => ["RISK", "HEDGE PUTS"], save: () => undefined };
+    render(wrap(fixtureRegistry(), <GoPage historyStore={historyStore} />));
+    expect(screen.getByRole("button", { name: "DESK" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "RISK" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /BOOK/ })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "DESK" }));
+    await vi.waitFor(() => {
+      expect(
+        useWindowsStore.getState().windows.some((w) => w.content.kind === "open" && w.content.command === "HEDGE" && w.content.subpage === "PUTS"),
+      ).toBe(true);
+    });
   });
 });
 

@@ -9,3 +9,4 @@ export * from "./DataTable";
 export * from "./forms";
 export * from "./PriceChart";
 export * from "./XyChart";
+export * from "./TickerLink";

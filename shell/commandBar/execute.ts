@@ -1,14 +1,12 @@
 import type { ParseResult } from "@shell/commands/parse";
 import type { Registry } from "@shell/commands/registry";
-import { useThemeStore } from "@shared/theme";
+import { isReserved } from "@shell/commands/reserved";
+import { SHELL_COMMAND_MAP } from "@shell/commands/shellRegistry";
 import { useFeedbackStore } from "@shell/feedbackStore";
 import type { LayoutApi } from "@shell/windows/layoutApi";
 import type { DockController } from "@shell/windows/layout";
-import { runLayoutCommand } from "@shell/windows/layoutCommands";
 import { useWindowsStore, type OpenMode } from "@shell/windows/windowsStore";
-import { THEME_NAMES } from "./suggest";
-
-import { LOGOUT_URL, signOutNow } from "@shell/auth/logout";
+import { LOGOUT_URL } from "@shell/auth/logout";
 
 export { LOGOUT_URL };
 
@@ -22,6 +20,8 @@ export interface ExecuteDeps {
   layoutApi?: LayoutApi;
   /** The dock. Defaults to the live one. Injected by tests. */
   controller?: DockController | null;
+  /** Optional ticker resolver used by GO bookmark execution. */
+  lookupTicker?: (word: string) => Promise<string | null>;
 }
 
 /** Carry out a parsed command. Everything the user sees goes through the stores. */
@@ -69,56 +69,26 @@ export function execute(result: ParseResult, deps: ExecuteDeps): void {
     case "help":
       windows.openWindow({ content: { kind: "help", command: result.command }, mode });
       return;
-    case "shell":
-      runShell(result.command, result.args, navigate, deps);
+    case "shell": {
+      const upper = result.command.toUpperCase();
+      if (isReserved(upper) && SHELL_COMMAND_MAP[upper].execute) {
+        SHELL_COMMAND_MAP[upper].execute(result.args, {
+          registry: deps.registry,
+          navigate,
+          mode: deps.mode,
+          layoutApi: deps.layoutApi,
+          controller: deps.controller,
+          lookupTicker: deps.lookupTicker,
+          executeResult: (res) => execute(res, deps),
+        });
+        return;
+      }
+      feedback.notice("Not available yet");
       return;
+    }
   }
 }
 
 function notices(list: string[]): void {
   if (list.length > 0) useFeedbackStore.getState().notice(list.join(". "));
-}
-
-function runShell(command: string, args: string[], navigate: (url: string) => void, deps: ExecuteDeps): void {
-  const feedback = useFeedbackStore.getState();
-  switch (command) {
-    case "LOGOUT":
-      signOutNow(navigate);
-      return;
-    case "SET": {
-      const [what, value] = args;
-      if (what === "TICKER") {
-        if (!value || value === "NONE" || value === "CLEAR" || value === "-") {
-          useWindowsStore.getState().clearActiveTicker();
-          feedback.notice("Active ticker cleared");
-          return;
-        }
-        feedback.error("SET TICKER takes NONE or CLEAR to unselect the active ticker.");
-        return;
-      }
-      if (what !== "THEME") {
-        feedback.error("SET takes THEME <name> or TICKER NONE, e.g. SET THEME DARK.");
-        return;
-      }
-      const name = THEME_NAMES.find((t) => t === value?.toLowerCase());
-      if (!name) {
-        feedback.error(`SET THEME takes ${THEME_NAMES.join(" or ")}.`);
-        return;
-      }
-      useThemeStore.getState().setTheme(name);
-      feedback.notice(`Theme ${name}`);
-      return;
-    }
-    case "LAYOUT":
-      // Fire and forget: the result appears on the feedback line.
-      void runLayoutCommand(args, {
-        registry: deps.registry,
-        api: deps.layoutApi,
-        controller: deps.controller,
-        mode: deps.mode,
-      });
-      return;
-    default:
-      feedback.notice("Not available yet");
-  }
 }

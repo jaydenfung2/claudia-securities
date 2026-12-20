@@ -1,6 +1,8 @@
 import type { Registry } from "@shell/commands/registry";
-import { HELP_KEYS_TOPIC, RESERVED_WORDS } from "@shell/commands/reserved";
-import { PRESETS } from "@shell/windows/presets";
+import { SHELL_COMMAND_HELP, SHELL_COMMAND_MAP, SHELL_COMMANDS, THEME_NAMES, type ShellWord } from "@shell/commands/shellRegistry";
+import { isReserved } from "@shell/commands/reserved";
+
+export { SHELL_COMMAND_HELP, THEME_NAMES };
 
 export interface Suggestion {
   /** Full replacement for the bar text (without trailing space). */
@@ -9,46 +11,24 @@ export interface Suggestion {
   detail: string;
 }
 
-export const SHELL_COMMAND_HELP: Record<(typeof RESERVED_WORDS)[number], string> = {
-  HELP: "Help for a command or all commands",
-  GO: "Go to a saved place (not available yet)",
-  MENU: "Terminal menu (not available yet)",
-  LAYOUT: "List, save and load window layouts, e.g. LAYOUT SAVE MYDESK",
-  LOGOUT: "Sign out",
-  SET: "Change a setting, e.g. SET THEME DARK",
-};
-
-export const THEME_NAMES = ["light", "dark"] as const;
-
-interface Word {
-  word: string;
-  detail: string;
-}
-
 function startsWith(candidate: string, typed: string): boolean {
   return candidate.toUpperCase().startsWith(typed.toUpperCase());
 }
 
-function commandWords(registry: Registry): Word[] {
-  const out: Word[] = [];
+function commandWords(registry: Registry): ShellWord[] {
+  const out: ShellWord[] = [];
   for (const m of registry.list()) {
     out.push({ word: m.command, detail: m.title });
     for (const a of m.aliases) out.push({ word: a, detail: `${m.title} (alias of ${m.command})` });
   }
-  for (const w of RESERVED_WORDS) out.push({ word: w, detail: SHELL_COMMAND_HELP[w] });
+  for (const s of SHELL_COMMANDS) out.push({ word: s.command, detail: s.description });
   return out;
 }
 
-const LAYOUT_ARGS: Word[] = [
-  { word: "SAVE", detail: "Save the windows as a layout" },
-  { word: "DELETE", detail: "Delete a saved layout" },
-  { word: "RESET", detail: "Close all windows" },
-  ...PRESETS.map((p) => ({ word: p.name, detail: `Preset: ${p.description}` })),
-];
-
 /**
  * Suggestions for the text in the bar: commands and aliases, then (once a
- * command is typed) its sub-pages and option names, plus the shell commands.
+ * command is typed) its sub-pages and option names, plus the shell commands
+ * driven from the single shell command registry.
  * Ticker suggestions are merged in by the bar from suggestTickers().
  */
 export function suggest(input: string, registry: Registry): Suggestion[] {
@@ -74,38 +54,12 @@ export function suggest(input: string, registry: Registry): Suggestion[] {
 
   const first = (done[0] ?? "").toUpperCase();
 
-  if (first === "HELP" && done.length === 1) {
-    return [...commandWords(registry), { word: HELP_KEYS_TOPIC, detail: "Keys for windows and the command bar" }]
-      .filter((c) => startsWith(c.word, current))
-      .map((c) => make(c.word, c.detail));
-  }
-
-  if (first === "SET") {
-    if (done.length === 1) {
-      return [
-        { word: "THEME", detail: "Switch light or dark" },
-        { word: "TICKER", detail: "Clear the active ticker (SET TICKER NONE)" },
-      ]
-        .filter((w) => startsWith(w.word, current))
-        .map((w) => make(w.word, w.detail));
-    }
-    if (done.length === 2 && (done[1] ?? "").toUpperCase() === "THEME") {
-      return THEME_NAMES.filter((t) => startsWith(t, current)).map((t) => make(t.toUpperCase(), `${t} theme`));
-    }
-    if (done.length === 2 && (done[1] ?? "").toUpperCase() === "TICKER") {
-      return [
-        { word: "NONE", detail: "Unselect the active ticker" },
-        { word: "CLEAR", detail: "Unselect the active ticker" },
-      ]
-        .filter((w) => startsWith(w.word, current))
-        .map((w) => make(w.word, w.detail));
-    }
-    return [];
-  }
-
-  if (first === "LAYOUT") {
-    if (done.length !== 1) return [];
-    return LAYOUT_ARGS.filter((a) => startsWith(a.word, current)).map((a) => make(a.word, a.detail));
+  if (isReserved(first)) {
+    const desc = SHELL_COMMAND_MAP[first];
+    if (!desc.suggestArgs) return [];
+    return desc
+      .suggestArgs(done, current, { registry, commandWords: () => commandWords(registry) })
+      .map((w) => make(w.word, w.detail));
   }
 
   const manifest = registry.resolve(first);

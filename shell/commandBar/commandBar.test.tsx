@@ -6,6 +6,7 @@ import { fixtureRegistry, lookupTicker } from "@shell/commands/fixtures";
 import { RegistryContext } from "@shell/registryContext";
 import { useFeedbackStore } from "@shell/feedbackStore";
 import { takePlacement, useWindowsStore } from "@shell/windows/windowsStore";
+import { useBookmarksStore } from "./bookmarksStore";
 import { CommandBar } from "./CommandBar";
 import type { HistoryStore } from "./historyStore";
 
@@ -37,6 +38,7 @@ function setup(history = memoryHistory(), suggestTickers: ComponentProps<typeof 
 beforeEach(() => {
   useWindowsStore.getState().reset();
   useFeedbackStore.getState().clear();
+  useBookmarksStore.getState().reset();
 });
 afterEach(cleanup);
 
@@ -203,5 +205,62 @@ describe("CommandBar", () => {
     await new Promise((r) => setTimeout(r, 350));
     expect(suggestTickers).toHaveBeenCalledTimes(1);
     expect(suggestTickers).toHaveBeenCalledWith("msf");
+  });
+
+  it("supports arrow-key suggestion selection and accepting with Enter or Tab", async () => {
+    const { user, input } = setup();
+    await user.type(input, "h");
+    const opts = screen.getAllByRole("option");
+    expect(opts.length).toBeGreaterThanOrEqual(2);
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(opts[1]?.getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{Enter}");
+    expect(input.value).toBe("HELP ");
+  });
+
+  it("focuses the bar with Ctrl+K and '/' outside inputs", async () => {
+    const { user, input } = setup();
+    screen.getByText("elsewhere").focus();
+    await user.keyboard("/");
+    expect(document.activeElement).toBe(input);
+
+    screen.getByText("elsewhere").focus();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("searches command history fuzzily with Ctrl+R and runs the match", async () => {
+    const { user, input } = setup(memoryHistory(["risk", "opts msft chain", "hedge puts"]));
+    await user.click(input);
+    await user.keyboard("{Control>}r{/Control}omc{Enter}");
+    await vi.waitFor(() => {
+      expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "open", command: "OPTS", subpage: "CHAIN" });
+    });
+  });
+
+  it("guards Escape when a modal dialog is open", async () => {
+    const { user, input } = setup();
+    useWindowsStore.getState().openWindow({ content: { kind: "help", command: null } });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    await user.click(input);
+    await user.keyboard("{Escape}");
+    expect(useWindowsStore.getState().windows).toHaveLength(1);
+    dialog.remove();
+    await user.keyboard("{Escape}");
+    expect(useWindowsStore.getState().windows).toHaveLength(0);
+  });
+
+  it("expands personal bookmarks directly as aliases", async () => {
+    useBookmarksStore.setState({
+      bookmarks: [{ name: "MYH", commandText: "HEDGE PUTS", label: null, updatedAt: "2026-01-01T00:00:00.000Z" }],
+      loaded: true,
+    });
+    const { user, input } = setup();
+    await user.type(input, "myh{Enter}");
+    await vi.waitFor(() => {
+      expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "open", command: "HEDGE", subpage: "PUTS" });
+    });
   });
 });
