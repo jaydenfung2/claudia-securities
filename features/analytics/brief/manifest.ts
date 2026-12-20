@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "One-page pre-market desk digest aggregating overnight movers across portfolio holdings and watchlists, GBP FX moves, today's calendar events, unacknowledged alerts, pending trade sign-off proposals, and recent SEC filings.",
   group: "analytics",
-  menuCategory: "Portfolio & Execution",
+  menuCategory: "Portfolio",
   menuOrder: 5,
   keywords: ["brief", "desk", "morning", "digest", "pre-market", "summary", "movers", "filings", "alerts"],
   owner: "@jaydenfung2",

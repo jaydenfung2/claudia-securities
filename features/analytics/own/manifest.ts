@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Institutional holder concentration, activist 13D/13G tags, smart-money watch lists, short interest trends, and multi-year capital allocation analysis.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

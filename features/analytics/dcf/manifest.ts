@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Discounted cash flow valuation with 5-year and 10-year projections, WACC build-up, reverse DCF, sensitivity matrices, football field range, and shared team models.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

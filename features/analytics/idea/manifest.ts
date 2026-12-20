@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Investment idea funnel from sourcing through IC approval, with quick stage progression, conviction ratings, cross-feature research drill-downs, and a passed-idea shadow performance tracker.",
   group: "analytics",
-  menuCategory: "Research & Workflow",
+  menuCategory: "Research",
   keywords: ["idea", "pipeline", "pipe", "funnel", "sourcing", "shadow", "passed", "conviction"],
   owner: "@jaydenfung2",
   ticker: "optional",

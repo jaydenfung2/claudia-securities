@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Live VIX/VIX3M term-structure regime monitor, VVIX/SKEW percentile context, vol-targeting gross exposure calculator, and portfolio implied vs realised vol comparison.",
   group: "analytics",
-  menuCategory: "Risk & Hedging",
+  menuCategory: "Analytics",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

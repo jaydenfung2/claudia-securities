@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Credit and rates ETF spread monitor with ratio charts and optional FRED IG/HY OAS, central bank rate path combining live Polymarket decision markets with US Treasury front-end yields, and an interactive bond pricing calculator.",
   group: "analytics",
-  menuCategory: "Macro & FX",
+  menuCategory: "Analytics",
   menuOrder: 30,
   keywords: [
     "bond",

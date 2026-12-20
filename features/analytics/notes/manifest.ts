@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Shared markdown research notebook with folders, tags, multi-ticker chips, pinning, soft-archiving, a unified feed across terminal notes, and an offline local scratchpad.",
   group: "analytics",
-  menuCategory: "Research & Workflow",
+  menuCategory: "Research",
   keywords: ["notes", "pad", "scratchpad", "markdown", "research", "journal", "ic"],
   owner: "@jaydenfung2",
   ticker: "optional",

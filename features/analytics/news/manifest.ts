@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Live equity and market headlines, SEC Form 4 insider and 13D/13G ownership filings, SEC 8-K material corporate events, and shared team pinned research notes.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

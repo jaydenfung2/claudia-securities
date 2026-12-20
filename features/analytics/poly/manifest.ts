@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Searches live Polymarket prediction markets, charts historical implied probabilities, and links catalyst or event-hedge markets to tickers and the book.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

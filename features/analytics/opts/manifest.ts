@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "15-minute delayed US equity and ETF options chains (bid/ask, OI, IV, Greeks, expected move, max pain), IV skew/term structure charts, and multi-leg strategy payoff builder.",
   group: "analytics",
+  menuCategory: "Analytics",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

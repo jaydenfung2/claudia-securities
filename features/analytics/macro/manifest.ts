@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "US Treasury yield curve (1M to 30Y), 2s10s/3m10y spreads, US Fiscal Data, optional FRED inflation and credit indicators, FX monitor, and shared team macro regime notes.",
   group: "analytics",
+  menuCategory: "Analytics",
   owner: "@jaydenfung2",
   ticker: "none",
   subpages: {

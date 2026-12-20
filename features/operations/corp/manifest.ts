@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Records splits, dividends and ticker changes, projects dividend payouts from current positions, and maintains the daily portfolio NAV ledger.",
   group: "operations",
+  menuCategory: "Operations",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

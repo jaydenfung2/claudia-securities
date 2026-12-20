@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Live multi-horizon watchlists with sparklines, 52-week range distance, proportional treemap heatmaps, and movers boards from quotes and daily history.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

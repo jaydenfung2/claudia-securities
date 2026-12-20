@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Multi-factor equity screener and cross-sectional factor ranker across fund securities and preset universes, with composable metric rules, Value/Quality/Growth/Momentum/Low-Vol weighting, CSV export, and shared D1 saved screens.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "none",
   subpages: {

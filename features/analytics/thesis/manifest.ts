@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Structured per-ticker investment memos (stance, conviction, target price, bull/base/bear cases, variant perception, risks, kill criteria) with live snapshot diffs, dated catalyst tracking, and a fund-wide IC log.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

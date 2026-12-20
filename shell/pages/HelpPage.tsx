@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import type { FeatureGroup, FeatureManifest } from "@shared/feature/defineFeature";
+import { DISPLAY_CATEGORIES, displayCategoryOf, type FeatureManifest } from "@shared/feature/defineFeature";
 import { useThemeStore } from "@shared/theme";
 import { EmptyState } from "@shared/ui";
 import { execute } from "@shell/commandBar/execute";
@@ -12,13 +12,22 @@ import { useRegistry } from "@shell/registryContext";
 import { selectActiveTicker, useWindowsStore, type OpenMode } from "@shell/windows/windowsStore";
 import "./pages.css";
 
-const GROUPS: { key: FeatureGroup; title: string }[] = [
-  { key: "analytics", title: "Analytics" },
-  { key: "operations", title: "Operations" },
-  { key: "reference", title: "Reference" },
-];
+const CATEGORY_ORDER: readonly string[] = DISPLAY_CATEGORIES;
 
-type CategoryFilter = "all" | FeatureGroup | "shell" | "keys";
+function compareCategories(a: string, b: string): number {
+  const ai = CATEGORY_ORDER.indexOf(a);
+  const bi = CATEGORY_ORDER.indexOf(b);
+  if (ai !== -1 && bi !== -1) return ai - bi;
+  if (ai !== -1) return -1;
+  if (bi !== -1) return 1;
+  return a.localeCompare(b);
+}
+
+function categorySlug(cat: string): string {
+  return cat.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+}
+
+type CategoryFilter = string;
 
 /** Key rows for the platform. Alt and Ctrl are named as the computer names them. */
 export function keyRows({ alt, ctrl }: KeyNames): [string, string][] {
@@ -164,18 +173,37 @@ function HelpAll({ windowId }: { windowId?: string }) {
   const [category, setCategory] = useState<CategoryFilter>("all");
   const q = query.trim().toLowerCase();
 
-  const filteredByGroup = useMemo(() => {
-    const map = new Map<FeatureGroup, FeatureManifest[]>();
-    for (const g of GROUPS) {
-      const items = all.filter((m) => {
-        if (m.group !== g.key) return false;
-        const subpageTerms = Object.entries(m.subpages).flatMap(([k, def]) => [k, def.title]);
-        return matchesQuery(q, [m.command, m.title, m.description, ...m.aliases, ...subpageTerms]);
-      });
-      map.set(g.key, items);
+  const categories = useMemo(() => {
+    const set = new Set<string>(DISPLAY_CATEGORIES);
+    for (const m of all) {
+      set.add(displayCategoryOf(m));
+    }
+    return Array.from(set).sort(compareCategories);
+  }, [all]);
+
+  const countByCategory = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of all) {
+      const cat = displayCategoryOf(m);
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return counts;
+  }, [all]);
+
+  const filteredByCategory = useMemo(() => {
+    const map = new Map<string, FeatureManifest[]>();
+    for (const cat of categories) {
+      const items = all
+        .filter((m) => {
+          if (displayCategoryOf(m) !== cat) return false;
+          const subpageTerms = Object.entries(m.subpages).flatMap(([k, def]) => [k, def.title]);
+          return matchesQuery(q, [m.command, m.title, m.description, cat, ...m.aliases, ...subpageTerms, ...(m.keywords ?? [])]);
+        })
+        .sort((a, b) => (a.menuOrder ?? 999) - (b.menuOrder ?? 999) || a.command.localeCompare(b.command));
+      map.set(cat, items);
     }
     return map;
-  }, [all, q]);
+  }, [all, categories, q]);
 
   const filteredShell = useMemo(
     () => RESERVED_WORDS.filter((w) => matchesQuery(q, [w, SHELL_COMMAND_HELP[w]])),
@@ -184,19 +212,19 @@ function HelpAll({ windowId }: { windowId?: string }) {
 
   const tabs: { id: CategoryFilter; label: string; count: number }[] = [
     { id: "all", label: "All", count: all.length + RESERVED_WORDS.length },
-    ...GROUPS.map((g) => ({ id: g.key, label: g.title, count: all.filter((m) => m.group === g.key).length })),
+    ...categories.map((cat) => ({ id: cat, label: cat, count: countByCategory.get(cat) ?? 0 })),
     { id: "shell", label: "Shell", count: RESERVED_WORDS.length },
     { id: "keys", label: "Keys", count: keyRows(keyNames(detectPlatform())).length },
   ];
 
-  const showGroup = (key: FeatureGroup) => category === "all" || category === key;
+  const showCategory = (cat: string) => category === "all" || category === cat;
   const showShell = (category === "all" || category === "shell") && filteredShell.length > 0;
   const showKeys = category === "all" || category === "keys";
 
-  const hasFeatureMatch = GROUPS.some((g) => (filteredByGroup.get(g.key)?.length ?? 0) > 0);
+  const hasFeatureMatch = categories.some((cat) => (filteredByCategory.get(cat)?.length ?? 0) > 0);
   const hasAnyMatch =
     (all.length === 0 && q === "") ||
-    (GROUPS.some((g) => showGroup(g.key) && (filteredByGroup.get(g.key)?.length ?? 0) > 0)) ||
+    categories.some((cat) => showCategory(cat) && (filteredByCategory.get(cat)?.length ?? 0) > 0) ||
     showShell ||
     (showKeys && (q === "" || keyRows(keyNames(detectPlatform())).some(([k, v]) => matchesQuery(q, [k, v]))));
 
@@ -230,7 +258,7 @@ function HelpAll({ windowId }: { windowId?: string }) {
         </div>
       </div>
 
-      {all.length === 0 && (category === "all" || GROUPS.some((g) => g.key === category)) ? (
+      {all.length === 0 && (category === "all" || categories.includes(category)) ? (
         <EmptyState>No features yet. Features are added from briefs in features/.</EmptyState>
       ) : null}
 
@@ -240,13 +268,13 @@ function HelpAll({ windowId }: { windowId?: string }) {
 
       {all.length > 0 &&
         hasFeatureMatch &&
-        GROUPS.map(({ key, title }) => {
-          if (!showGroup(key)) return null;
-          const items = filteredByGroup.get(key) ?? [];
+        categories.map((cat) => {
+          if (!showCategory(cat)) return null;
+          const items = filteredByCategory.get(cat) ?? [];
           if (items.length === 0) return null;
           return (
-            <section key={key} data-testid={`help-group-${key}`}>
-              <h3 className="page__subheading">{title}</h3>
+            <section key={cat} data-testid={`help-group-${categorySlug(cat)}`}>
+              <h3 className="page__subheading">{cat}</h3>
               <div className="help__grid">
                 {items.map((m) => {
                   const subpages = Object.entries(m.subpages).filter(([k]) => k !== "");
@@ -478,7 +506,8 @@ function ManifestHelp({
   const registry = useRegistry();
   const subpages = Object.entries(m.subpages);
   const options = Object.entries(m.options);
-  const related = registry.list().filter((other) => other.group === m.group && other.command !== m.command);
+  const category = displayCategoryOf(m);
+  const related = registry.list().filter((other) => displayCategoryOf(other) === category && other.command !== m.command);
   return (
     <div className="page" data-testid="help-one">
       {backBar}

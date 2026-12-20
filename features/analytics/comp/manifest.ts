@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Side-by-side equity comparable valuation multiples, margins, growth, mean/median benchmarks and shared peer groups from SEC EDGAR financials and live quotes.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

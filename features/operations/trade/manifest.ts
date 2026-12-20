@@ -7,7 +7,8 @@ export default defineFeature({
   description:
     "Fast paper execution ticket with live quote and FX autofill, synced sizing modes, foreign cash settlement, pre-trade impact checks, FX conversions, and audit blotter.",
   group: "operations",
-  menuCategory: "Portfolio & Execution",
+  menuCategory: "Operations",
+  menuOrder: 1,
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

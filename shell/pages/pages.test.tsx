@@ -42,6 +42,38 @@ describe("HELP page", () => {
     expect(screen.getByText("RISK")).toBeTruthy();
   });
 
+  it("separates Research and Analytics tabs and sections, and keeps Operations free of Portfolio overlap", async () => {
+    const user = userEvent.setup();
+    const registry = buildRegistry([
+      { manifest: fixture({ command: "PORT", group: "reference", menuCategory: "Portfolio", menuOrder: 1 }) },
+      { manifest: fixture({ command: "CASH", group: "operations", menuCategory: "Portfolio" }) },
+      { manifest: fixture({ command: "SEC", group: "reference", menuCategory: "Research" }) },
+      { manifest: fixture({ command: "THESIS", group: "analytics", menuCategory: "Research" }) },
+      { manifest: fixture({ command: "HEDGE", group: "analytics", menuCategory: "Analytics" }) },
+      { manifest: fixture({ command: "TRADE", group: "operations", menuCategory: "Operations", menuOrder: 1 }) },
+      { manifest: fixture({ command: "AUDIT", group: "operations", menuCategory: "Operations" }) },
+    ]).registry;
+    render(wrap(registry, <HelpPage command={null} />));
+
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent?.trim().replace(/\s+\d+$/, ""));
+    expect(tabs).toEqual(["All", "Portfolio", "Research", "Analytics", "Operations", "Shell", "Keys"]);
+
+    const opsSection = screen.getByTestId("help-group-operations");
+    expect(opsSection.textContent).toContain("TRADE");
+    expect(opsSection.textContent).toContain("AUDIT");
+    expect(opsSection.textContent).not.toContain("PORT");
+    expect(opsSection.textContent).not.toContain("CASH");
+
+    const researchSection = screen.getByTestId("help-group-research");
+    expect(researchSection.textContent).toContain("SEC");
+    expect(researchSection.textContent).toContain("THESIS");
+    expect(researchSection.textContent).not.toContain("HEDGE");
+
+    await user.click(screen.getByRole("tab", { name: /Research/ }));
+    expect(screen.getByTestId("help-group-research")).toBeTruthy();
+    expect(screen.queryByTestId("help-group-analytics")).toBeNull();
+  });
+
   it("generates HELP <CMD> from the manifest", () => {
     const registry = buildRegistry([
       { manifest: fixture({ command: "OPTS", ticker: "required", options: { exp: "string" }, examples: ["OPTS MSFT CHAIN exp=Jan27"], minRole: "trade", description: "Option chains." }) },
@@ -271,6 +303,49 @@ describe("menu page", () => {
 
     await user.keyboard("{Enter}");
     expect(useWindowsStore.getState().windows.some((w) => w.content.kind === "open" && w.content.command === "FXAA")).toBe(true);
+  });
+
+  it("matches HELP category ordering and appends custom categories alphabetically", () => {
+    const registry = buildRegistry([
+      { manifest: fixture({ command: "TRADE", group: "operations", menuCategory: "Operations", menuOrder: 1 }) },
+      { manifest: fixture({ command: "HEDGE", group: "analytics", menuCategory: "Analytics" }) },
+      { manifest: fixture({ command: "SEC", group: "reference", menuCategory: "Research" }) },
+      { manifest: fixture({ command: "PORT", group: "reference", menuCategory: "Portfolio", menuOrder: 1 }) },
+      { manifest: fixture({ command: "ZETA", group: "analytics", menuCategory: "Zeta Lab" }) },
+      { manifest: fixture({ command: "ALFA", group: "analytics", menuCategory: "Alpha Lab" }) },
+    ]).registry;
+    const id = useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null } });
+    const { unmount } = render(wrap(registry, <MenuPage windowId={id} command={null} />));
+    const menuHeadings = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.textContent);
+    expect(menuHeadings).toEqual(["Portfolio", "Research", "Analytics", "Operations", "Alpha Lab", "Zeta Lab"]);
+    unmount();
+
+    render(wrap(registry, <HelpPage command={null} />));
+    const helpHeadings = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.textContent)
+      .filter((t) => t !== "Shell commands" && t !== "Keys");
+    expect(helpHeadings).toEqual(menuHeadings);
+  });
+
+  it("filters MENU <GROUP> by both display category and legacy folder group", () => {
+    const registry = buildRegistry([
+      { manifest: fixture({ command: "SEC", group: "reference", menuCategory: "Research" }) },
+      { manifest: fixture({ command: "PORT", group: "reference", menuCategory: "Portfolio" }) },
+      { manifest: fixture({ command: "CASH", group: "operations", menuCategory: "Portfolio" }) },
+      { manifest: fixture({ command: "TRADE", group: "operations", menuCategory: "Operations" }) },
+    ]).registry;
+    const id = useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null } });
+    const { rerender } = render(wrap(registry, <MenuPage windowId={id} command={null} group="RESEARCH" />));
+    expect(screen.getByRole("button", { name: "SEC" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "PORT" })).toBeNull();
+
+    rerender(wrap(registry, <MenuPage windowId={id} command={null} group="reference" />));
+    expect(screen.getByRole("button", { name: "SEC" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "PORT" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "TRADE" })).toBeNull();
   });
 });
 

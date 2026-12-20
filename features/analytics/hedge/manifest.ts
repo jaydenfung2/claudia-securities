@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Computes realized beta, R-squared, hedge ratios, correlation matrices, downside stress tests, and Black-Scholes protective put, collar and pair hedge payoffs.",
   group: "analytics",
+  menuCategory: "Analytics",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {

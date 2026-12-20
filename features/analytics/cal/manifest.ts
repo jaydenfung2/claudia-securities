@@ -7,6 +7,7 @@ export default defineFeature({
   description:
     "Unified event calendar merging global macro releases, portfolio and watchlist earnings, dividends, corporate actions, thesis catalysts, linked Polymarket events, and team custom events.",
   group: "analytics",
+  menuCategory: "Research",
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {
