@@ -11,7 +11,7 @@ export interface Column<T> {
   render: (row: T) => ReactNode;
   /** Value to sort by. Omit to make the column unsortable. */
   sortValue?: (row: T) => SortValue;
-  /** Optional raw value used when exporting CSV. Defaults to sortValue when present. */
+  /** Optional raw value used when exporting CSV/TSV/Markdown. Defaults to sortValue when present. */
   csvValue?: (row: T) => string | number | null | undefined;
   width?: string;
 }
@@ -41,8 +41,15 @@ export interface DataTableProps<T> {
   selectedKey?: string | null;
   /** Extra class on a row, for example "muted" for cancelled trades. */
   rowClassName?: (row: T) => string | undefined;
-  /** Show a compact Export CSV button. Pass a string to set the downloaded filename stem. */
+  /** Show compact Export CSV, Copy TSV, and Copy MD buttons. Pass a string to set the downloaded filename stem. */
   exportCsv?: boolean | string;
+  /** Show a compact inline quick-filter input above the table. */
+  filterable?: boolean;
+}
+
+function rawCellValue<T>(col: Column<T>, row: T): string {
+  const raw = col.csvValue ? col.csvValue(row) : col.sortValue ? col.sortValue(row) : "";
+  return raw === null || raw === undefined ? "" : String(raw);
 }
 
 function escapeCsvCell(value: unknown): string {
@@ -51,17 +58,42 @@ function escapeCsvCell(value: unknown): string {
   return s;
 }
 
+function escapeTsvCell(value: string): string {
+  return value.replace(/[\t\r\n]+/g, " ");
+}
+
+function escapeMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+}
+
 export function buildCsv<T>(columns: Column<T>[], rows: T[]): string {
   const header = columns.map((c) => escapeCsvCell(c.header)).join(",");
-  const lines = rows.map((row) =>
-    columns
-      .map((c) => {
-        const raw = c.csvValue ? c.csvValue(row) : c.sortValue ? c.sortValue(row) : "";
-        return escapeCsvCell(raw);
-      })
-      .join(","),
-  );
+  const lines = rows.map((row) => columns.map((c) => escapeCsvCell(rawCellValue(c, row))).join(","));
   return [header, ...lines].join("\r\n");
+}
+
+export function buildTsv<T>(columns: Column<T>[], rows: T[]): string {
+  const header = columns.map((c) => escapeTsvCell(c.header)).join("\t");
+  const lines = rows.map((row) => columns.map((c) => escapeTsvCell(rawCellValue(c, row))).join("\t"));
+  return [header, ...lines].join("\n");
+}
+
+export function buildMarkdown<T>(columns: Column<T>[], rows: T[]): string {
+  const header = `| ${columns.map((c) => escapeMdCell(c.header)).join(" | ")} |`;
+  const sep = `| ${columns.map((c) => (c.numeric ? "---:" : "---")).join(" | ")} |`;
+  const lines = rows.map((row) => `| ${columns.map((c) => escapeMdCell(rawCellValue(c, row))).join(" | ")} |`);
+  return [header, sep, ...lines].join("\n");
+}
+
+function extractNodeText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).join(" ");
+  if (typeof node === "object" && "props" in node) {
+    const props = (node as { props?: { children?: ReactNode } }).props;
+    return extractNodeText(props?.children);
+  }
+  return "";
 }
 
 const COLLATOR = new Intl.Collator("en-GB", { numeric: true, sensitivity: "base" });
@@ -90,20 +122,36 @@ export function DataTable<T>({
   selectedKey,
   rowClassName,
   exportCsv,
+  filterable,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<SortState | null>(initialSort ?? null);
+  const [filter, setFilter] = useState("");
+  const [copied, setCopied] = useState<"tsv" | "md" | null>(null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
+
+  const filtered = useMemo(() => {
+    if (!filterable) return rows;
+    const q = filter.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((row) =>
+      columns.some((col) => {
+        const raw = rawCellValue(col, row);
+        if (raw && raw.toLowerCase().includes(q)) return true;
+        return extractNodeText(col.render(row)).toLowerCase().includes(q);
+      }),
+    );
+  }, [rows, columns, filterable, filter]);
 
   const sorted = useMemo(() => {
     const col = sort ? columns.find((c) => c.key === sort.key) : undefined;
-    if (!sort || !col?.sortValue) return rows;
+    if (!sort || !col?.sortValue) return filtered;
     const get = col.sortValue;
     const factor = sort.dir === "asc" ? 1 : -1;
-    return rows
+    return filtered
       .map((row, i) => ({ row, i, val: get(row) }))
       .sort((x, y) => factor * compare(x.val, y.val) || x.i - y.i)
       .map((x) => x.row);
-  }, [rows, columns, sort]);
+  }, [filtered, columns, sort]);
 
   const clickHeader = (col: Column<T>) => {
     if (!col.sortValue) return;
@@ -128,10 +176,11 @@ export function DataTable<T>({
   const interactive = onRowClick !== undefined;
   const doExportCsv = () => {
     const csv = buildCsv(columns, sorted);
-    const stem = (typeof exportCsv === "string" && exportCsv.trim() ? exportCsv.trim() : label)
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "table";
+    const stem =
+      (typeof exportCsv === "string" && exportCsv.trim() ? exportCsv.trim() : label)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "table";
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -140,13 +189,52 @@ export function DataTable<T>({
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const copyText = (kind: "tsv" | "md") => {
+    const text = kind === "tsv" ? buildTsv(columns, sorted) : buildMarkdown(columns, sorted);
+    void navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopied(kind);
+    setTimeout(() => setCopied((prev) => (prev === kind ? null : prev)), 1200);
+  };
+
+  const showToolbar = Boolean(filterable || (exportCsv && rows.length > 0));
+
   return (
     <div className="ui-table-wrap">
-      {exportCsv && rows.length > 0 && (
-        <div className="ui-table-toolbar">
-          <button type="button" className="ui-table__export" onClick={doExportCsv}>
-            Export CSV
-          </button>
+      {showToolbar && (
+        <div className="ui-table-toolbar" style={{ gap: 4, alignItems: "center" }}>
+          {filterable && (
+            <input
+              type="search"
+              aria-label={`Filter ${label}`}
+              placeholder="Filter..."
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              style={{
+                marginRight: "auto",
+                fontSize: 11,
+                padding: "1px 6px",
+                color: "var(--color-text)",
+                background: "var(--color-surface)",
+                border: "1px solid var(--color-border)",
+                borderRadius: 2,
+                maxWidth: 200,
+              }}
+            />
+          )}
+          {exportCsv && rows.length > 0 && (
+            <>
+              <button type="button" className="ui-table__export" onClick={doExportCsv}>
+                Export CSV
+              </button>
+              <button type="button" className="ui-table__export" onClick={() => copyText("tsv")}>
+                {copied === "tsv" ? "Copied TSV" : "Copy TSV"}
+              </button>
+              <button type="button" className="ui-table__export" onClick={() => copyText("md")}>
+                {copied === "md" ? "Copied MD" : "Copy MD"}
+              </button>
+            </>
+          )}
         </div>
       )}
       <table className="ui-table" aria-label={label}>
@@ -210,9 +298,11 @@ export function DataTable<T>({
                 {columns.map((col) => (
                   <td
                     key={col.key}
-                    className={[col.numeric ? "num" : "", t.accent?.includes(col.key) ? "ui-table__key-total" : ""]
-                      .filter(Boolean)
-                      .join(" ") || undefined}
+                    className={
+                      [col.numeric ? "num" : "", t.accent?.includes(col.key) ? "ui-table__key-total" : ""]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
                   >
                     {t.cells[col.key] ?? null}
                   </td>
