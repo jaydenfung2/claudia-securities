@@ -44,6 +44,14 @@ function toneClass(v: number | null): string {
   return "";
 }
 
+const EPS_PERIODS = [
+  { key: "4Q", n: 4 },
+  { key: "8Q", n: 8 },
+  { key: "12Q", n: 12 },
+  { key: "ALL", n: Infinity },
+] as const;
+type EpsPeriodKey = (typeof EPS_PERIODS)[number]["key"];
+
 export default function History({ ticker, options }: FeaturePageProps) {
   const setSubpage = useSetSubpage();
   const setActiveTicker = useSetActiveTicker();
@@ -52,6 +60,7 @@ export default function History({ ticker, options }: FeaturePageProps) {
   const [surprises, setSurprises] = useState<EarningsSurpriseRow[]>([]);
   const [forecasts, setForecasts] = useState<EarningsForecastRow[]>([]);
   const [bars, setBars] = useState<{ date: string; close: number }[]>([]);
+  const [epsPeriod, setEpsPeriod] = useState<EpsPeriodKey>("ALL");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -135,23 +144,28 @@ export default function History({ ticker, options }: FeaturePageProps) {
     return vals.reduce((a, b) => a + b, 0) / vals.length;
   }, [rows]);
 
-  const chartSeries: XySeries[] = useMemo(() => {
+  const chartRows = useMemo(() => {
     const ordered = [...rows].reverse();
-    const actualPts = ordered
+    const limit = EPS_PERIODS.find((p) => p.key === epsPeriod)?.n ?? Infinity;
+    return Number.isFinite(limit) ? ordered.slice(-limit) : ordered;
+  }, [rows, epsPeriod]);
+
+  const chartSeries: XySeries[] = useMemo(() => {
+    const actualPts = chartRows
       .map((r, i) => (r.epsActual !== null ? { x: i, y: r.epsActual, label: r.fiscalQuarter } : null))
       .filter((p): p is { x: number; y: number; label: string } => p !== null);
-    const estPts = ordered
+    const estPts = chartRows
       .map((r, i) => (r.epsForecast !== null ? { x: i, y: r.epsForecast, label: r.fiscalQuarter } : null))
       .filter((p): p is { x: number; y: number; label: string } => p !== null);
     const out: XySeries[] = [];
     if (actualPts.length > 0) out.push({ label: "Actual EPS", points: actualPts, tone: "primary", dots: true });
     if (estPts.length > 0) out.push({ label: "Consensus EPS", points: estPts, tone: "muted", dashed: true, dots: true });
     return out;
-  }, [rows]);
+  }, [chartRows]);
 
   const xTicks = useMemo(
-    () => [...rows].reverse().map((r, i) => ({ x: i, label: r.fiscalQuarter })),
-    [rows],
+    () => chartRows.map((r, i) => ({ x: i, label: r.fiscalQuarter })),
+    [chartRows],
   );
 
   useWindowStatus({
@@ -276,14 +290,23 @@ export default function History({ ticker, options }: FeaturePageProps) {
             <>
               {chartSeries.length > 0 && (
                 <div className="rs-card">
-                  <h3 className="rs-card__title">Actual vs Consensus EPS</h3>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                    <h3 className="rs-card__title" style={{ margin: 0 }}>Actual vs Consensus EPS ({epsPeriod})</h3>
+                    <div className="rs-group" role="group" aria-label="EPS chart periods">
+                      {EPS_PERIODS.map((p) => (
+                        <Button key={p.key} className={epsPeriod === p.key ? "rs-on" : ""} onClick={() => setEpsPeriod(p.key)}>
+                          {p.key}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
                   <XyChart
                     series={chartSeries}
                     height={220}
                     xTicks={xTicks}
                     yFormat={(y) => `$${y.toFixed(2)}`}
                     zeroLine
-                    ariaLabel={`${symbol} actual versus consensus EPS by quarter`}
+                    ariaLabel={`${symbol} actual versus consensus EPS by quarter (${epsPeriod})`}
                   />
                 </div>
               )}

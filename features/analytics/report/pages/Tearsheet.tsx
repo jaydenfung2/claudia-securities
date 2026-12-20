@@ -14,7 +14,11 @@ import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatMoneyShort, formatPct, formatTimestamp, todayUk } from "@shared/format";
 import { fetchAssetProfile, usePrices } from "@shared/market";
 import { getPlatform } from "@shared/platform";
-import { buildHistoricalPortfolioCurve, evaluatePortfolio } from "@shared/portfolio/valuation";
+import {
+  buildHistoricalPortfolioCurve,
+  effectiveBookedTrades,
+  evaluatePortfolio,
+} from "@shared/portfolio/valuation";
 import { fixedFxToGbp } from "@features/analytics/pnl/pnlMath";
 import { MARKET_PROXIES, resolveSectorEtf } from "@features/analytics/risk/factorMath";
 import {
@@ -23,10 +27,10 @@ import {
   ErrorState,
   FormMessage,
   LoadingRows,
-  XyChart,
+  PriceChart,
   useSetOptions,
   useWindowStatus,
-  type XySeries,
+  type ChartSeries,
 } from "@shared/ui";
 import {
   buildHtmlTearsheet,
@@ -92,7 +96,74 @@ function parseYahooBars(raw: unknown): Bar[] {
   return out;
 }
 
-async function fetchSymbolBars(symbol: string): Promise<Bar[]> {
+const MIC_TO_YAHOO_SUFFIX: Readonly<Record<string, string>> = {
+  XLON: ".L",
+  XFRA: ".F",
+  XETR: ".DE",
+  XTSE: ".TO",
+  XHKG: ".HK",
+  XASX: ".AX",
+  XPAR: ".PA",
+  XAMS: ".AS",
+  XSWX: ".SW",
+  XTKS: ".T",
+};
+
+const US_MICS = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG"]);
+
+function toYahooSymbolLocal(symbol: string, mic: string): string {
+  const sym = symbol.trim().toUpperCase();
+  const upperMic = mic.trim().toUpperCase();
+  if (US_MICS.has(upperMic)) return sym.replace(/\./g, "-");
+  const suffix = MIC_TO_YAHOO_SUFFIX[upperMic];
+  if (suffix) {
+    return sym.endsWith(suffix) ? sym : `${sym}${suffix}`;
+  }
+  return sym;
+}
+
+function lastCloseAtOrBefore(bars: readonly Bar[], date: string): number | null {
+  let lo = 0;
+  let hi = bars.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((bars[mid]?.date ?? "") <= date) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? bars[ans]!.close : null;
+}
+
+async function fetchListingBars(exchange: string, symbol: string): Promise<Bar[]> {
+  const ex = exchange.trim().toUpperCase();
+  const sym = symbol.trim().toUpperCase();
+  if (!sym) return [];
+  if (ex && ex !== "CASH") {
+    try {
+      const hist = await api.get<HistoryResponse>(`/api/market/history/${encodeURIComponent(`${ex}:${sym}`)}`);
+      if (hist.bars.length > 0) return hist.bars;
+    } catch {
+      // Fall through to Yahoo chart fallback.
+    }
+  }
+  const yahooSym = ex ? toYahooSymbolLocal(sym, ex) : sym;
+  try {
+    const res = await getPlatform().external(
+      "yahoo",
+      `/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=2y&interval=1d`,
+    );
+    if (res.status < 200 || res.status >= 300) return [];
+    return parseYahooBars(JSON.parse(res.body));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchBenchmarkOrFactorBars(symbol: string): Promise<Bar[]> {
   const clean = symbol.trim().toUpperCase();
   if (!clean) return [];
   try {
@@ -117,18 +188,32 @@ async function fetchSymbolBars(symbol: string): Promise<Bar[]> {
   }
 }
 
+/** Fetches direct FX bars expressed as GBP per 1 unit of `ccy` (e.g. USDGBP). */
 async function fetchFxPairBars(ccy: string): Promise<{ pair: string; bars: Bar[] }> {
-  const pair = `GBP${ccy.trim().toUpperCase()}`;
+  const code = ccy.trim().toUpperCase();
+  const pair = `${code}GBP`;
+  try {
+    const hist = await api.get<HistoryResponse>(`/api/market/history/${encodeURIComponent(`FX:${pair}`)}`);
+    if (hist.bars.length > 0) {
+      const sorted = [...hist.bars]
+        .filter((b) => Number.isFinite(b.close) && b.close > 0)
+        .sort((a, b) => a.date.localeCompare(b.date));
+      return { pair, bars: sorted };
+    }
+  } catch {
+    // Fall through to Yahoo direct pair fallback.
+  }
   try {
     const res = await getPlatform().external(
       "yahoo",
       `/v8/finance/chart/${encodeURIComponent(`${pair}=X`)}?range=2y&interval=1d`,
     );
     if (res.status >= 200 && res.status < 300) {
-      return { pair, bars: parseYahooBars(JSON.parse(res.body)) };
+      const sorted = parseYahooBars(JSON.parse(res.body)).sort((a, b) => a.date.localeCompare(b.date));
+      return { pair, bars: sorted };
     }
   } catch {
-    // Fallback to live FX rate in holding move calculation.
+    // Fallback to live FX rate in caller.
   }
   return { pair, bars: [] };
 }
@@ -195,15 +280,43 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     };
   }, []);
 
-  // Fetch historical daily bars for held securities + benchmark + sector labels.
+  // Fetch historical daily bars for ALL traded securities (open & closed), FX pairs, benchmark & sector labels.
   const benchmarkSymbol = (portfolio?.benchmarkSymbol ?? "SPY").trim().toUpperCase();
-  const heldKey = useMemo(() => {
-    const syms = valuation.openPositions
+  const bookedTrades = useMemo(() => effectiveBookedTrades(trades), [trades]);
+
+  const tradedSecs = useMemo(() => {
+    const map = new Map<string, { securityId: string; exchange: string; symbol: string }>();
+    for (const t of bookedTrades) {
+      const ex = t.exchange.trim().toUpperCase();
+      if (ex === "CASH") continue;
+      if (!map.has(t.securityId)) {
+        map.set(t.securityId, {
+          securityId: t.securityId,
+          exchange: ex,
+          symbol: t.symbol.trim().toUpperCase(),
+        });
+      }
+    }
+    return [...map.values()].sort((a, b) => a.securityId.localeCompare(b.securityId));
+  }, [bookedTrades]);
+
+  const tradedCcys = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of bookedTrades) {
+      const ccy = (t.exchange.trim().toUpperCase() === "CASH" ? t.symbol : t.currency).trim().toUpperCase();
+      if (ccy && fixedFxToGbp(ccy) === null) set.add(ccy);
+    }
+    return [...set].sort();
+  }, [bookedTrades]);
+
+  const tradedKey = useMemo(() => {
+    const syms = tradedSecs.map((s) => `${s.securityId}:${s.exchange}:${s.symbol}`);
+    const openSyms = valuation.openPositions
       .filter((p) => !p.isCash)
-      .map((p) => `${p.securityId}:${p.symbol.toUpperCase()}`)
+      .map((p) => p.symbol.toUpperCase())
       .sort();
-    return `${benchmarkSymbol}|${syms.join(",")}`;
-  }, [benchmarkSymbol, valuation.openPositions]);
+    return `${benchmarkSymbol}|${syms.join(",")}|${tradedCcys.join(",")}|${openSyms.join(",")}`;
+  }, [benchmarkSymbol, tradedSecs, tradedCcys, valuation.openPositions]);
 
   const [barsLoading, setBarsLoading] = useState(false);
   const [posBarsBySecId, setPosBarsBySecId] = useState<Record<string, Bar[]>>({});
@@ -217,28 +330,21 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     let cancelled = false;
     setBarsLoading(true);
     const openNonCash = valuation.openPositions.filter((p) => !p.isCash);
-    const uniqueCcys = [
-      ...new Set(
-        openNonCash
-          .map((p) => p.currency.trim().toUpperCase())
-          .filter((c) => fixedFxToGbp(c) === null),
-      ),
-    ];
     const marketProxy = (MARKET_PROXIES as readonly string[]).includes(benchmarkSymbol) ? benchmarkSymbol : "SPY";
 
     void (async () => {
       const [bBars, secResults, sectorResults, fxResults] = await Promise.all([
-        fetchSymbolBars(benchmarkSymbol),
+        fetchBenchmarkOrFactorBars(benchmarkSymbol),
         Promise.all(
-          openNonCash.map(async (p) => ({
-            securityId: p.securityId,
-            bars: await fetchSymbolBars(p.symbol),
+          tradedSecs.map(async (s) => ({
+            securityId: s.securityId,
+            bars: await fetchListingBars(s.exchange, s.symbol),
           })),
         ),
         Promise.all(
           openNonCash.slice(0, 20).map(async (p) => {
             try {
-              const prof = await fetchAssetProfile(p.symbol);
+              const prof = await fetchAssetProfile(toYahooSymbolLocal(p.symbol, p.exchange));
               return [p.symbol.toUpperCase(), prof?.sector ?? undefined, prof?.industry ?? undefined] as const;
             } catch {
               return [p.symbol.toUpperCase(), undefined, undefined] as const;
@@ -246,7 +352,7 @@ export default function Tearsheet({ options }: FeaturePageProps) {
           }),
         ),
         Promise.all(
-          uniqueCcys.map(async (ccy) => ({ ccy, ...(await fetchFxPairBars(ccy)) })),
+          tradedCcys.map(async (ccy) => ({ ccy, ...(await fetchFxPairBars(ccy)) })),
         ),
       ]);
       if (cancelled) return;
@@ -267,7 +373,7 @@ export default function Tearsheet({ options }: FeaturePageProps) {
       const factorResults = await Promise.all(
         factorSyms.map(async (sym) => {
           if (sym === benchmarkSymbol && bBars.length > 0) return { sym, bars: bBars };
-          return { sym, bars: await fetchSymbolBars(sym) };
+          return { sym, bars: await fetchBenchmarkOrFactorBars(sym) };
         }),
       );
       if (cancelled) return;
@@ -287,49 +393,69 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     return () => {
       cancelled = true;
     };
-  }, [portfolio?.portfolioId, heldKey, benchmarkSymbol]);
+  }, [portfolio?.portfolioId, tradedKey, benchmarkSymbol, tradedSecs, tradedCcys]);
 
   const rawCurve: CurvePoint[] = useMemo(() => {
-    if (!portfolio || trades.length === 0) return [];
+    if (!portfolio || bookedTrades.length === 0) return [];
     const dateSet = new Set<string>();
     for (const b of benchBars) dateSet.add(b.date);
     for (const bars of Object.values(posBarsBySecId)) {
       for (const b of bars) dateSet.add(b.date);
     }
-    const earliestTrade = trades
-      .filter((t) => t.status === "booked")
-      .map((t) => t.tradeDate)
-      .sort()[0];
+    const earliestTrade = bookedTrades[0]?.tradeDate ?? null;
+    const start = portfolio.inceptionDate ?? earliestTrade;
     const dates = [...dateSet]
-      .filter((d) => !earliestTrade || d >= earliestTrade)
+      .filter((d) => !start || d >= start)
       .sort();
     if (dates.length === 0) return [];
+
+    const fxBarsPlain: Record<string, Bar[]> = {};
+    for (const [ccy, entry] of Object.entries(fxBarsByCcy)) {
+      fxBarsPlain[ccy] = entry.bars;
+    }
 
     const hist = buildHistoricalPortfolioCurve({
       startingCapital: portfolio.startingCapital ?? "10000",
       baseCurrency: portfolio.baseCurrency,
-      inceptionDate: portfolio.inceptionDate ?? earliestTrade ?? null,
+      inceptionDate: start,
       trades,
       dates,
       posBarsBySecId,
-      fxBarsByCcy: {},
+      fxBarsByCcy: fxBarsPlain,
       liveFx: prices.fx,
     });
 
-    const benchMap = new Map<string, number>();
-    for (const b of benchBars) benchMap.set(b.date, b.close);
-    let lastBench: number | null = null;
+    const sortedBench = [...benchBars]
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
 
-    return hist.map((h) => {
-      const exact = benchMap.get(h.date);
-      if (exact !== undefined && Number.isFinite(exact) && exact > 0) lastBench = exact;
-      return {
-        date: h.date,
-        nav: h.navGbp,
-        benchmark: lastBench,
-      };
-    });
-  }, [portfolio, trades, benchBars, posBarsBySecId, prices.fx]);
+    const pts: CurvePoint[] = hist.map((h) => ({
+      date: h.date,
+      nav: h.navGbp,
+      benchmark: lastCloseAtOrBefore(sortedBench, h.date),
+    }));
+
+    // Reconcile the tail point with the live portfolio valuation when available.
+    if (pts.length > 0 && Number.isFinite(valuation.totalNavGbp) && valuation.totalNavGbp > 0) {
+      let liveDate = "";
+      for (const q of Object.values(prices.quotes)) {
+        const d = q.asOf?.slice(0, 10) ?? "";
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > liveDate) liveDate = d;
+      }
+      const lastPt = pts[pts.length - 1]!;
+      if (liveDate === lastPt.date) {
+        pts[pts.length - 1] = { ...lastPt, nav: valuation.totalNavGbp };
+      } else if (liveDate > lastPt.date) {
+        pts.push({
+          date: liveDate,
+          nav: valuation.totalNavGbp,
+          benchmark: lastCloseAtOrBefore(sortedBench, liveDate) ?? lastPt.benchmark ?? null,
+        });
+      }
+    }
+
+    return pts;
+  }, [portfolio, bookedTrades, trades, benchBars, posBarsBySecId, fxBarsByCcy, prices.fx, prices.quotes, valuation.totalNavGbp]);
 
   const commentary = useMemo(
     () => notes.find((n) => n.noteId === selectedNoteId) ?? null,
@@ -347,8 +473,9 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         refDateIso: refDate,
         posBarsBySecId,
         fxBarsByCcy,
+        trades,
       }),
-    [valuation.openPositions, valuation.totalNavGbp, period, refDate, posBarsBySecId, fxBarsByCcy],
+    [valuation.openPositions, valuation.totalNavGbp, period, refDate, posBarsBySecId, fxBarsByCcy, trades],
   );
 
   const factors = useMemo(
@@ -382,19 +509,18 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     [portfolio, benchmarkSymbol, period, valuation, rawCurve, sectorBySymbol, holdingMoves, factors, commentary],
   );
 
-  const chartSeries: XySeries[] = useMemo(() => {
+  const chartSeries: ChartSeries[] = useMemo(() => {
     const pts = tearsheet.curve;
     if (pts.length < 2) return [];
     const baseNav = pts[0]!.nav;
-    const series: XySeries[] = [];
+    const series: ChartSeries[] = [];
     if (baseNav > 0) {
       series.push({
         label: tearsheet.fundName,
         tone: "primary",
-        points: pts.map((p, idx) => ({
-          x: idx,
-          y: (p.nav / baseNav) * 100,
-          label: p.date,
+        points: pts.map((p) => ({
+          date: p.date,
+          value: (p.nav / baseNav) * 100,
         })),
       });
     }
@@ -405,32 +531,14 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         label: benchmarkSymbol,
         tone: "secondary",
         dashed: true,
-        points: pts
-          .map((p, idx) => ({ idx, val: p.benchmark }))
-          .filter((x): x is { idx: number; val: number } => x.val !== null && x.val !== undefined && x.val > 0)
-          .map((x) => ({
-            x: x.idx,
-            y: (x.val / baseBench) * 100,
-            label: pts[x.idx]?.date,
-          })),
+        points: benchPts.map((p) => ({
+          date: p.date,
+          value: (p.benchmark! / baseBench) * 100,
+        })),
       });
     }
     return series;
   }, [tearsheet.curve, tearsheet.fundName, benchmarkSymbol]);
-
-  const xTicks = useMemo(() => {
-    const pts = tearsheet.curve;
-    if (pts.length < 2) return [];
-    const step = Math.max(1, Math.floor((pts.length - 1) / 4));
-    const ticks: { x: number; label: string }[] = [];
-    for (let i = 0; i < pts.length; i += step) {
-      ticks.push({ x: i, label: pts[i]!.date.slice(2, 10) });
-    }
-    if (ticks[ticks.length - 1]?.x !== pts.length - 1) {
-      ticks.push({ x: pts.length - 1, label: pts[pts.length - 1]!.date.slice(2, 10) });
-    }
-    return ticks;
-  }, [tearsheet.curve]);
 
   const loading = port.loading || posRes.loading || trRes.loading;
   const loadError = port.error ?? posRes.error ?? trRes.error;
@@ -636,11 +744,11 @@ export default function Tearsheet({ options }: FeaturePageProps) {
           NAV vs Benchmark (Rebased = 100){barsLoading ? " · Updating history..." : ""}
         </div>
         {chartSeries.length > 0 ? (
-          <XyChart
+          <PriceChart
             series={chartSeries}
             height={240}
-            xTicks={xTicks}
-            yFormat={(v) => v.toFixed(1)}
+            horizontalLines={[{ value: 100, label: "Base", tone: "muted" }]}
+            valueFormat={(v) => v.toFixed(1)}
             ariaLabel={`NAV vs ${benchmarkSymbol} rebased chart`}
           />
         ) : (

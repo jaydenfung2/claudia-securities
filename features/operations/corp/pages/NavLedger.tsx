@@ -24,6 +24,22 @@ import {
   type NavReturnRow,
 } from "../corpMath";
 
+const NAV_RANGES = ["1M", "3M", "6M", "YTD", "1Y", "ALL"] as const;
+type NavRange = (typeof NAV_RANGES)[number];
+
+function navCutoffDate(range: NavRange, anchorDate: string): string | null {
+  if (range === "ALL") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchorDate);
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (range === "YTD") return `${d.getUTCFullYear()}-01-01`;
+  if (range === "1M") d.setUTCMonth(d.getUTCMonth() - 1);
+  else if (range === "3M") d.setUTCMonth(d.getUTCMonth() - 3);
+  else if (range === "6M") d.setUTCMonth(d.getUTCMonth() - 6);
+  else if (range === "1Y") d.setUTCFullYear(d.getUTCFullYear() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
 export default function NavLedger() {
   const canTrade = useHasRole("pm");
   const { portfolio, error: pError, retry: pRetry } = usePortfolio();
@@ -33,17 +49,25 @@ export default function NavLedger() {
   const [date, setDate] = useState(todayUk());
   const [navInput, setNavInput] = useState("");
   const [cashInput, setCashInput] = useState("");
+  const [navRange, setNavRange] = useState<NavRange>("ALL");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
 
   const rows = useMemo(() => computeNavReturns(navResp?.nav ?? []), [navResp]);
-  const chartPoints = useMemo(
+  const allChartPoints = useMemo(
     () =>
       [...rows]
         .reverse()
         .map((r) => ({ date: r.date, value: r.nav })),
     [rows],
   );
+  const chartPoints = useMemo(() => {
+    if (navRange === "ALL" || allChartPoints.length === 0) return allChartPoints;
+    const cutoff = navCutoffDate(navRange, allChartPoints[allChartPoints.length - 1]!.date);
+    if (!cutoff) return allChartPoints;
+    const filtered = allChartPoints.filter((p) => p.date >= cutoff);
+    return filtered.length > 0 ? filtered : allChartPoints.slice(-1);
+  }, [allChartPoints, navRange]);
   const latest = rows[0] ?? null;
 
   useWindowStatus({ source: "corp-nav", rows: navResp ? rows.length : null, updatedAt });
@@ -179,11 +203,20 @@ export default function NavLedger() {
         </div>
       </div>
 
-      {chartPoints.length > 0 && (
+      {allChartPoints.length > 0 && (
         <div className="rs-card">
-          <h2 className="rs-card__title">NAV history ({ccy})</h2>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+            <h2 className="rs-card__title" style={{ margin: 0 }}>NAV history ({ccy} · {navRange})</h2>
+            <div className="rs-group" role="group" aria-label="NAV history period">
+              {NAV_RANGES.map((r) => (
+                <Button key={r} className={navRange === r ? "rs-on" : ""} onClick={() => setNavRange(r)}>
+                  {r}
+                </Button>
+              ))}
+            </div>
+          </div>
           <PriceChart
-            ariaLabel={`Portfolio NAV history in ${ccy}`}
+            ariaLabel={`Portfolio NAV history in ${ccy} (${navRange})`}
             series={[{ label: `NAV (${ccy})`, points: chartPoints, tone: "primary" }]}
             height={240}
             valueFormat={(v) => v.toLocaleString("en-GB", { maximumFractionDigits: 0 })}

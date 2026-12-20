@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import {
   Button,
   DataTable,
@@ -11,6 +12,20 @@ import { MODE_LABELS, type BacktestStats, type MonthlyReturnRow } from "../types
 import { fmtNum, fmtPct, useBtstState } from "../useBtstData";
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DD_RANGES = ["3M", "6M", "1Y", "3Y", "ALL"] as const;
+type DdRange = (typeof DD_RANGES)[number];
+
+function ddCutoff(range: DdRange, anchorDate: string): string | null {
+  if (range === "ALL") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchorDate);
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (range === "3M") d.setUTCMonth(d.getUTCMonth() - 3);
+  else if (range === "6M") d.setUTCMonth(d.getUTCMonth() - 6);
+  else if (range === "1Y") d.setUTCFullYear(d.getUTCFullYear() - 1);
+  else if (range === "3Y") d.setUTCFullYear(d.getUTCFullYear() - 3);
+  return d.toISOString().slice(0, 10);
+}
 
 interface SplitComparisonRow {
   segment: string;
@@ -20,6 +35,16 @@ interface SplitComparisonRow {
 export default function Stats() {
   const setSubpage = useSetSubpage();
   const { config, result, lastRunAt } = useBtstState();
+  const [ddRange, setDdRange] = useState<DdRange>("ALL");
+
+  const drawdownShown = useMemo(() => {
+    const full = result?.drawdownCurve ?? [];
+    if (ddRange === "ALL" || full.length === 0) return full;
+    const cutoff = ddCutoff(ddRange, full[full.length - 1]!.date);
+    if (!cutoff) return full;
+    const filtered = full.filter((p) => p.date >= cutoff);
+    return filtered.length >= 2 ? filtered : full.slice(-2);
+  }, [result?.drawdownCurve, ddRange]);
 
   useWindowStatus({
     source: result ? `BTST Stats · ${MODE_LABELS[config.mode]}` : "BTST Stats",
@@ -142,13 +167,22 @@ export default function Stats() {
       </div>
 
       <div className="rs-card">
-        <h3 className="rs-card__title">Drawdown Curve (%)</h3>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+          <h3 className="rs-card__title" style={{ margin: 0 }}>Drawdown Curve (% · {ddRange})</h3>
+          <div className="rs-group" role="group" aria-label="Drawdown curve period">
+            {DD_RANGES.map((r) => (
+              <Button key={r} className={ddRange === r ? "rs-on" : ""} onClick={() => setDdRange(r)}>
+                {r}
+              </Button>
+            ))}
+          </div>
+        </div>
         <PriceChart
-          series={[{ label: "Drawdown %", points: result.drawdownCurve, tone: "primary" }]}
+          series={[{ label: "Drawdown %", points: drawdownShown, tone: "primary" }]}
           horizontalLines={[{ value: 0, label: "High-water", tone: "muted" }]}
           height={220}
           valueFormat={(v) => `${v.toFixed(1)}%`}
-          ariaLabel="Strategy drawdown curve percentage"
+          ariaLabel={`Strategy drawdown curve percentage (${ddRange})`}
         />
       </div>
 

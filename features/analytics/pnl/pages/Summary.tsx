@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { formatMoney, formatPct, formatTimestamp } from "@shared/format";
+import { formatDay, formatMoney, formatPct, formatTimestamp } from "@shared/format";
 import {
   Button,
   DataTable,
@@ -53,6 +53,11 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
         <span className="rs-actions">
           <TickerLink symbol={r.symbol} />
           {r.currency === "GBX" ? <span className="rs-tag">GBX</span> : null}
+          {r.addedSinceDate ? (
+            <span className="rs-tag" title={`Position opened ${r.addedSinceDate}`}>
+              since {formatDay(r.addedSinceDate)}
+            </span>
+          ) : null}
           {r.stale ? <span className="rs-tag">stale</span> : null}
         </span>
       ),

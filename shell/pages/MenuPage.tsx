@@ -44,10 +44,17 @@ function matchesQuery(m: FeatureManifest, q: string): boolean {
   return haystack.some((term) => term.toLowerCase().includes(q));
 }
 
-function matchesGroup(m: FeatureManifest, group: string): boolean {
+function matchesGroup(
+  m: FeatureManifest,
+  group: string,
+  knownDisplayCategories: ReadonlySet<string>,
+): boolean {
   const g = group.trim().toLowerCase();
   if (!g) return true;
   const cat = displayCategoryOf(m).toLowerCase();
+  if (knownDisplayCategories.has(g)) {
+    return cat === g;
+  }
   return m.group.toLowerCase() === g || cat === g || cat.includes(g);
 }
 
@@ -152,10 +159,15 @@ function MenuAll({
     return Array.from(counts.entries()).sort(([a], [b]) => compareCategories(a, b));
   }, [all]);
 
+  const knownDisplayCategories = useMemo(
+    () => new Set(categories.map(([cat]) => cat.toLowerCase())),
+    [categories],
+  );
+
   const q = query.trim().toLowerCase();
 
   const grouped = useMemo(() => {
-    const filtered = all.filter((m) => matchesGroup(m, activeGroup) && matchesQuery(m, q));
+    const filtered = all.filter((m) => matchesGroup(m, activeGroup, knownDisplayCategories) && matchesQuery(m, q));
     const map = new Map<string, FeatureManifest[]>();
     for (const m of filtered) {
       const cat = displayCategoryOf(m);
@@ -168,7 +180,7 @@ function MenuAll({
       list.sort((a, b) => (a.menuOrder ?? 999) - (b.menuOrder ?? 999) || a.command.localeCompare(b.command));
     }
     return entries;
-  }, [all, activeGroup, q]);
+  }, [all, activeGroup, knownDisplayCategories, q]);
 
   const flatItems = useMemo(() => grouped.flatMap(([, items]) => items), [grouped]);
 

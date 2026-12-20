@@ -347,6 +347,33 @@ describe("menu page", () => {
     expect(screen.getByRole("button", { name: "PORT" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "TRADE" })).toBeNull();
   });
+
+  it("shows only the selected display category when tabs are clicked", async () => {
+    const user = userEvent.setup();
+    const registry = buildRegistry([
+      { manifest: fixture({ command: "PNL", group: "analytics", menuCategory: "Portfolio" }) },
+      { manifest: fixture({ command: "FX", group: "analytics", menuCategory: "Research" }) },
+      { manifest: fixture({ command: "RISK", group: "analytics", menuCategory: "Analytics" }) },
+      { manifest: fixture({ command: "CASH", group: "operations", menuCategory: "Portfolio" }) },
+      { manifest: fixture({ command: "TRADE", group: "operations", menuCategory: "Operations" }) },
+    ]).registry;
+    const id = useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null } });
+    render(wrap(registry, <MenuPage windowId={id} command={null} />));
+
+    await user.click(screen.getByRole("tab", { name: /^Analytics/ }));
+    expect(screen.getByTestId("menu-group-analytics")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "RISK" })).toBeTruthy();
+    expect(screen.queryByTestId("menu-group-portfolio")).toBeNull();
+    expect(screen.queryByTestId("menu-group-research")).toBeNull();
+    expect(screen.queryByRole("button", { name: "PNL" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "FX" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: /^Operations/ }));
+    expect(screen.getByTestId("menu-group-operations")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "TRADE" })).toBeTruthy();
+    expect(screen.queryByTestId("menu-group-portfolio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "CASH" })).toBeNull();
+  });
 });
 
 describe("go page", () => {

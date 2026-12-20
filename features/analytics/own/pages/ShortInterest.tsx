@@ -29,11 +29,20 @@ function fmtShortDate(ts: number): string {
   return `${mon} ${yy}`;
 }
 
+const SI_RANGES = [
+  { key: "3M", days: 91 },
+  { key: "6M", days: 182 },
+  { key: "1Y", days: 365 },
+  { key: "ALL", days: Infinity },
+] as const;
+type SiRangeKey = (typeof SI_RANGES)[number]["key"];
+
 export default function ShortInterest({ ticker }: FeaturePageProps) {
   const setSubpage = useSetSubpage();
   const symbol = ticker?.trim().toUpperCase() ?? "";
 
   const [rows, setRows] = useState<ShortInterestRow[]>([]);
+  const [siRange, setSiRange] = useState<SiRangeKey>("ALL");
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -62,7 +71,7 @@ export default function ShortInterest({ ticker }: FeaturePageProps) {
   const prior = rows[1] ?? null;
   const changePct = useMemo(() => shortInterestChangePct(rows), [rows]);
 
-  const chartSeries = useMemo(() => {
+  const fullChartSeries = useMemo(() => {
     const pts = rows
       .map((r, i) => {
         const ts = parseSettlementTs(r.settlementDate);
@@ -74,6 +83,15 @@ export default function ShortInterest({ ticker }: FeaturePageProps) {
       .sort((a, b) => a.x - b.x);
     return pts;
   }, [rows]);
+
+  const chartSeries = useMemo(() => {
+    const days = SI_RANGES.find((r) => r.key === siRange)?.days ?? Infinity;
+    if (!Number.isFinite(days) || fullChartSeries.length === 0) return fullChartSeries;
+    const latestTs = fullChartSeries[fullChartSeries.length - 1]!.x;
+    const cutoff = latestTs - days * 86_400_000;
+    const filtered = fullChartSeries.filter((p) => p.x >= cutoff);
+    return filtered.length >= 2 ? filtered : fullChartSeries.slice(-2);
+  }, [fullChartSeries, siRange]);
 
   useWindowStatus({
     source: symbol ? "Nasdaq short interest" : "Short interest",
@@ -176,14 +194,23 @@ export default function ShortInterest({ ticker }: FeaturePageProps) {
             </div>
           </div>
 
-          {chartSeries.length >= 2 && (
+          {fullChartSeries.length >= 2 && (
             <div className="rs-card">
-              <h3 className="rs-card__title">Short Interest Trend</h3>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                <h3 className="rs-card__title" style={{ margin: 0 }}>Short Interest Trend ({siRange})</h3>
+                <div className="rs-group" role="group" aria-label="Short interest period">
+                  {SI_RANGES.map((r) => (
+                    <Button key={r.key} className={siRange === r.key ? "rs-on" : ""} onClick={() => setSiRange(r.key)}>
+                      {r.key}
+                    </Button>
+                  ))}
+                </div>
+              </div>
               <XyChart
                 series={[{ label: `${symbol} Short Interest`, points: chartSeries, tone: "primary", dots: true }]}
                 xFormat={fmtShortDate}
                 yFormat={(y) => fmtShares(y)}
-                ariaLabel={`${symbol} short interest trend`}
+                ariaLabel={`${symbol} short interest trend (${siRange})`}
               />
             </div>
           )}

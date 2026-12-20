@@ -381,4 +381,54 @@ describe("reportBuilder", () => {
     expect(html).toContain("ACME &quot;Short&quot; Ltd");
     expect(html).toContain("10D VaR (95 / 99)");
   });
+
+  it("uses entry price and FX for holding period moves when a position was opened inside the period", () => {
+    const val = makeValuation();
+    const mkBar = (date: string, close: number): Bar => ({ date, open: close, high: close, low: close, close, volume: null });
+    const moves = computeHoldingPeriodMoves({
+      positions: [val.openPositions[0]!], // NVDA: 500 shares, live 120 USD, live fx 0.8
+      navGbp: val.totalNavGbp,
+      period: "YTD",
+      refDateIso: "2026-03-10",
+      posBarsBySecId: {
+        sec_nvda: [mkBar("2025-12-31", 80), mkBar("2026-03-09", 120)],
+      },
+      fxBarsByCcy: {
+        USD: { pair: "USDGBP", bars: [mkBar("2025-12-31", 0.75), mkBar("2026-03-09", 0.8)] },
+      },
+      trades: [
+        {
+          tradeId: "t_nvda",
+          securityId: "sec_nvda",
+          symbol: "NVDA",
+          exchange: "XNAS",
+          name: "NVIDIA",
+          currency: "USD",
+          side: "buy",
+          quantity: "500",
+          price: "110",
+          fees: "0",
+          tradeDate: "2026-03-05",
+          settleDate: "2026-03-07",
+          status: "booked",
+          supersedes: null,
+          note: null,
+          fxRate: "0.8",
+          settlementCurrency: "GBP",
+          sizingMode: "shares",
+          execPriceSource: "test",
+          linkedTradeId: null,
+          createdBy: "JF",
+          createdAt: "2026-03-05T12:00:00Z",
+          version: 1,
+        },
+      ],
+    });
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.startPrice).toBeCloseTo(110, 4);
+    // 500 * (120 - 110) * 0.8 = £4,000 (NOT from 2025-12-31 price of 80)
+    expect(moves[0]!.periodPnlGbp).toBeCloseTo(4_000, 4);
+    expect(moves[0]!.localPnlGbp).toBeCloseTo(4_000, 4);
+    expect(moves[0]!.fxPnlGbp).toBeCloseTo(0, 4);
+  });
 });

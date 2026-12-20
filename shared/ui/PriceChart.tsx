@@ -306,8 +306,8 @@ export function PriceChart({
           const cx = x(m.date);
           const cy = y(m.value);
           const d = m.kind === "buy"
-            ? `M${cx} ${cy - 6}L${cx + 5} ${cy + 3}L${cx - 5} ${cy + 3}Z`
-            : `M${cx} ${cy + 6}L${cx + 5} ${cy - 3}L${cx - 5} ${cy - 3}Z`;
+            ? `M${cx} ${cy - 7}L${cx + 5.5} ${cy + 3.5}L${cx - 5.5} ${cy + 3.5}Z`
+            : `M${cx} ${cy + 7}L${cx + 5.5} ${cy - 3.5}L${cx - 5.5} ${cy - 3.5}Z`;
           return (
             <path key={i} data-testid="pc-marker" className={`pc__marker pc__marker--${m.kind}`} d={d}>
               <title>{m.label}</title>

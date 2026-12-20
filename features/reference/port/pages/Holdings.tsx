@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { api, priceKeyOf, useApi, usePortfolio, type Bar, type HistoryResponse, type Listing, type Position, type Trade } from "@shared/api";
+import { formatDay } from "@shared/format";
 import { usePrices } from "@shared/market";
-import { buildHistoricalPortfolioCurve, evaluatePortfolio, type ValuatedPosition } from "@shared/portfolio/valuation";
+import { buildHistoricalPortfolioCurve, effectiveBookedTrades, evaluatePortfolio, type ValuatedPosition } from "@shared/portfolio/valuation";
 import {
   Button,
   DataTable,
@@ -74,11 +75,29 @@ export default function Holdings({ ticker, options }: FeaturePageProps) {
   return <PortfolioDashboard sort={options["sort"]} />;
 }
 
+const NAV_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "ALL"] as const;
+type NavRange = (typeof NAV_RANGES)[number];
+
+function navRangeCutoff(range: NavRange, anchorDate: string): string | null {
+  if (range === "ALL") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchorDate);
+  if (!m) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (range === "YTD") return `${d.getUTCFullYear()}-01-01`;
+  if (range === "1W") d.setUTCDate(d.getUTCDate() - 7);
+  else if (range === "1M") d.setUTCMonth(d.getUTCMonth() - 1);
+  else if (range === "3M") d.setUTCMonth(d.getUTCMonth() - 3);
+  else if (range === "6M") d.setUTCMonth(d.getUTCMonth() - 6);
+  else if (range === "1Y") d.setUTCFullYear(d.getUTCFullYear() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
 function PortfolioDashboard({ sort }: { sort: string | undefined }) {
   const { portfolio, error: pError, retry } = usePortfolio();
   const setActiveTicker = useSetActiveTicker();
   const setSubpage = useSetSubpage();
   const openCommand = useOpenCommand();
+  const [navRange, setNavRange] = useState<NavRange>("ALL");
 
   const pid = portfolio?.portfolioId ?? null;
   const startingCapital = portfolio?.startingCapital ?? "10000";
@@ -109,16 +128,20 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
   const [fxBars, setFxBars] = useState<Record<string, Bar[]>>({});
   const [benchBars, setBenchBars] = useState<Bar[]>([]);
 
-  const holdingKey = useMemo(
-    () =>
-      openPosRaw
-        .filter((p) => p.exchange !== "CASH")
-        .slice(0, 20)
-        .map((p) => `${p.securityId}|${p.exchange}:${p.symbol}`)
-        .sort()
-        .join(","),
-    [openPosRaw],
-  );
+  const bookedTrades = useMemo(() => effectiveBookedTrades(trades), [trades]);
+
+  const holdingKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of bookedTrades) {
+      if (t.exchange.toUpperCase() === "CASH") continue;
+      if (!map.has(t.securityId)) map.set(t.securityId, `${t.securityId}|${t.exchange.toUpperCase()}:${t.symbol.toUpperCase()}`);
+    }
+    for (const p of openPosRaw) {
+      if (p.exchange === "CASH") continue;
+      if (!map.has(p.securityId)) map.set(p.securityId, `${p.securityId}|${p.exchange}:${p.symbol}`);
+    }
+    return [...map.values()].slice(0, 30).sort().join(",");
+  }, [bookedTrades, openPosRaw]);
   const fxCcyKey = useMemo(
     () =>
       [...new Set(trades.map((t) => (t.exchange === "CASH" ? t.symbol.toUpperCase() : t.currency.toUpperCase())))]
@@ -181,13 +204,13 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
   }, [holdingKey, fxCcyKey, benchmarkSymbol]);
 
   const { navCurve, benchCurve, benchReturnPct } = useMemo(() => {
-    const earliestTrade = trades.reduce<string | null>((min, t) => (!min || t.tradeDate < min ? t.tradeDate : min), null);
+    const earliestTrade = bookedTrades[0]?.tradeDate ?? null;
     const start = inceptionDate ?? earliestTrade;
     const dateSet = new Set<string>();
     for (const bars of Object.values(posBars)) for (const b of bars) dateSet.add(b.date);
     for (const b of benchBars) dateSet.add(b.date);
     const dates = [...dateSet].filter((d) => !start || d >= start).sort();
-    const curve = buildHistoricalPortfolioCurve({
+    const fullCurve = buildHistoricalPortfolioCurve({
       startingCapital,
       baseCurrency: portfolio?.baseCurrency ?? "GBP",
       inceptionDate: start,
@@ -197,17 +220,41 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       fxBarsByCcy: fxBars,
       liveFx: prices.fx,
     });
-    const navPts = curve.map((c) => ({ date: c.date, value: c.twrIndex }));
+
+    let sliced = fullCurve;
+    if (navRange !== "ALL" && fullCurve.length > 0) {
+      const anchor = fullCurve[fullCurve.length - 1]!.date;
+      const cutoff = navRangeCutoff(navRange, anchor);
+      if (cutoff) {
+        let prior: (typeof fullCurve)[number] | null = null;
+        const inside: typeof fullCurve = [];
+        for (const pt of fullCurve) {
+          if (pt.date < cutoff) prior = pt;
+          else inside.push(pt);
+        }
+        sliced = inside.length > 0 ? (prior ? [prior, ...inside] : inside) : prior ? [prior] : fullCurve.slice(-1);
+      }
+    }
+
+    const baseNav = sliced[0]?.navGbp ?? 0;
+    const navPts =
+      baseNav > 0
+        ? sliced.map((c) => ({ date: c.date, value: (c.navGbp / baseNav) * 100 }))
+        : sliced.map((c) => ({ date: c.date, value: c.twrIndex }));
+
     let bPts: { date: string; value: number }[] = [];
     let bRet: number | null = null;
-    const benchFiltered = benchBars.filter((b) => !start || b.date >= start);
+    const rangeStart = sliced[0]?.date ?? start;
+    const benchFiltered = benchBars
+      .filter((b) => Number.isFinite(b.close) && b.close > 0 && (!rangeStart || b.date >= rangeStart))
+      .sort((a, b) => a.date.localeCompare(b.date));
     if (benchFiltered.length >= 2 && benchFiltered[0]!.close > 0) {
       const base = benchFiltered[0]!.close;
       bPts = benchFiltered.map((b) => ({ date: b.date, value: (b.close / base) * 100 }));
       bRet = (benchFiltered[benchFiltered.length - 1]!.close / base - 1) * 100;
     }
     return { navCurve: navPts, benchCurve: bPts, benchReturnPct: bRet };
-  }, [trades, inceptionDate, startingCapital, portfolio?.baseCurrency, posBars, benchBars, fxBars, prices.fx]);
+  }, [bookedTrades, trades, inceptionDate, startingCapital, portfolio?.baseCurrency, posBars, benchBars, fxBars, prices.fx, navRange]);
 
   const view: PriceView = useMemo(
     () => ({ quotes: prices.quotes, missing: prices.missing, fx: prices.fx, loaded: prices.loaded || prices.error !== null }),
@@ -521,12 +568,23 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
         </div>
 
         <div className="rs-card">
-          <h3 className="rs-card__title">Portfolio NAV vs {benchmarkSymbol} (Indexed to 100)</h3>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+            <h3 className="rs-card__title" style={{ margin: 0 }}>
+              Portfolio NAV vs {benchmarkSymbol} (Indexed to 100 · {navRange})
+            </h3>
+            <div className="rs-group" role="group" aria-label="NAV chart period">
+              {NAV_RANGES.map((r) => (
+                <Button key={r} className={navRange === r ? "rs-on" : ""} onClick={() => setNavRange(r)}>
+                  {r}
+                </Button>
+              ))}
+            </div>
+          </div>
           {navCurve.length < 2 ? (
             <EmptyState>Book trades and load price history to plot performance versus {benchmarkSymbol}.</EmptyState>
           ) : (
             <PriceChart
-              ariaLabel={`Portfolio NAV indexed versus ${benchmarkSymbol}`}
+              ariaLabel={`Portfolio NAV indexed versus ${benchmarkSymbol} (${navRange}${navCurve[0] ? `, from ${formatDay(navCurve[0].date)}` : ""})`}
               height={180}
               valueFormat={(n) => n.toFixed(1)}
               horizontalLines={[{ value: 100, label: "Base", tone: "muted" }]}

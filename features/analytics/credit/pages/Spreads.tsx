@@ -32,14 +32,31 @@ function fmtPctCell(v: number | null | undefined) {
   return <span className={v >= 0 ? "rs-up" : "rs-down"}>{`${v >= 0 ? "+" : ""}${v.toFixed(2)}%`}</span>;
 }
 
-function RatioPanel({ title, points, tone }: { title: string; points: DateValuePoint[]; tone: "primary" | "secondary" }) {
-  const stats = useMemo(() => computeRatioStats(points.slice(-252)), [points]);
-  const chartPoints = useMemo(() => {
-    const tail = points.slice(-252);
-    return tail.map((p, i) => ({ x: i, y: p.value, label: formatDay(p.date) }));
-  }, [points]);
+const SPREAD_RANGES = [
+  { key: "3M", days: 63 },
+  { key: "6M", days: 126 },
+  { key: "1Y", days: 252 },
+  { key: "2Y", days: 504 },
+] as const;
+type SpreadRangeKey = (typeof SPREAD_RANGES)[number]["key"];
+
+function RatioPanel({
+  title,
+  points,
+  tone,
+  rangeDays,
+  rangeLabel,
+}: {
+  title: string;
+  points: DateValuePoint[];
+  tone: "primary" | "secondary";
+  rangeDays: number;
+  rangeLabel: string;
+}) {
+  const tail = useMemo(() => points.slice(-rangeDays), [points, rangeDays]);
+  const stats = useMemo(() => computeRatioStats(tail), [tail]);
+  const chartPoints = useMemo(() => tail.map((p, i) => ({ x: i, y: p.value, label: formatDay(p.date) })), [tail]);
   const xTicks = useMemo(() => {
-    const tail = points.slice(-252);
     if (tail.length < 2) return [];
     const step = Math.max(1, Math.floor((tail.length - 1) / 4));
     const ticks: { x: number; label: string }[] = [];
@@ -47,7 +64,7 @@ function RatioPanel({ title, points, tone }: { title: string; points: DateValueP
       ticks.push({ x: i, label: tail[i]!.date.slice(2, 7) });
     }
     return ticks;
-  }, [points]);
+  }, [tail]);
 
   return (
     <div className="rs-card">
@@ -67,7 +84,7 @@ function RatioPanel({ title, points, tone }: { title: string; points: DateValueP
           )}
         </span>
         <span>
-          1Y Mean: <strong>{stats.mean !== null ? stats.mean.toFixed(4) : "—"}</strong>
+          {rangeLabel} Mean: <strong>{stats.mean !== null ? stats.mean.toFixed(4) : "—"}</strong>
         </span>
         <span>
           Z-Score: <strong>{stats.zScore !== null ? `${stats.zScore >= 0 ? "+" : ""}${stats.zScore.toFixed(2)}` : "—"}</strong>
@@ -97,8 +114,10 @@ export default function Spreads() {
   const [data, setData] = useState<Record<string, YahooChartParsed | null>>({});
   const [oas, setOas] = useState<FredOasItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [rangeKey, setRangeKey] = useState<SpreadRangeKey>("1Y");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const rangeDays = SPREAD_RANGES.find((r) => r.key === rangeKey)?.days ?? 252;
 
   useEffect(() => {
     let alive = true;
@@ -233,9 +252,20 @@ export default function Spreads() {
             exportCsv="credit-etfs"
           />
 
+          <div className="rs-controls" style={{ marginTop: 8 }}>
+            <div className="rs-group" role="group" aria-label="Spread ratio range">
+              <span className="rs-group__label">Range</span>
+              {SPREAD_RANGES.map((r) => (
+                <Button key={r.key} className={rangeKey === r.key ? "rs-on" : ""} onClick={() => setRangeKey(r.key)}>
+                  {r.key}
+                </Button>
+              ))}
+            </div>
+          </div>
+
           <div className="rs-grid2">
-            <RatioPanel title="HYG / LQD (HY vs IG Risk Appetite)" points={hygLqd} tone="primary" />
-            <RatioPanel title="HYG / IEF (HY vs 7-10Y Treasuries)" points={hygIef} tone="secondary" />
+            <RatioPanel title="HYG / LQD (HY vs IG Risk Appetite)" points={hygLqd} tone="primary" rangeDays={rangeDays} rangeLabel={rangeKey} />
+            <RatioPanel title="HYG / IEF (HY vs 7-10Y Treasuries)" points={hygIef} tone="secondary" rangeDays={rangeDays} rangeLabel={rangeKey} />
           </div>
         </>
       )}

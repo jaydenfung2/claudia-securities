@@ -1,12 +1,13 @@
-import type { Bar } from "@shared/api";
+import type { Bar, Trade } from "@shared/api";
 import { formatPct, formatTimestamp } from "@shared/format";
-import type { PortfolioValuation, ValuatedPosition } from "@shared/portfolio/valuation";
+import { effectiveBookedTrades, type PortfolioValuation, type ValuatedPosition } from "@shared/portfolio/valuation";
 import { themes } from "@shared/theme/themes";
 import {
   decomposeHoldingPnl,
   fixedFxToGbp,
   gbpPerUnitFromPair,
   resolveBaselineBar,
+  resolveTradeAdjustedBaseline,
 } from "@features/analytics/pnl/pnlMath";
 import {
   computeFactorModel,
@@ -287,9 +288,20 @@ export function computeHoldingPeriodMoves(params: {
   refDateIso: string;
   posBarsBySecId: Readonly<Record<string, readonly Bar[]>>;
   fxBarsByCcy?: Readonly<Record<string, { pair: string; bars: readonly Bar[] }>>;
+  trades?: readonly Trade[];
 }): HoldingPeriodMove[] {
-  const { positions, navGbp, period, refDateIso, posBarsBySecId, fxBarsByCcy = {} } = params;
+  const { positions, navGbp, period, refDateIso, posBarsBySecId, fxBarsByCcy = {}, trades } = params;
   const rows: HoldingPeriodMove[] = [];
+
+  const tradesBySecId = new Map<string, Trade[]>();
+  if (trades && trades.length > 0) {
+    for (const t of effectiveBookedTrades(trades)) {
+      if (t.exchange.trim().toUpperCase() === "CASH") continue;
+      const list = tradesBySecId.get(t.securityId);
+      if (list) list.push(t);
+      else tradesBySecId.set(t.securityId, [t]);
+    }
+  }
 
   for (const p of positions) {
     if (p.isCash || p.side === "FLAT" || !Number.isFinite(p.quantity) || p.quantity === 0) continue;
@@ -299,6 +311,7 @@ export function computeHoldingPeriodMoves(params: {
       .sort((a, b) => a.date.localeCompare(b.date));
 
     let startPrice: number | null = null;
+    let baseStartDate: string | null = null;
     let endPrice: number | null =
       p.livePriceLocal !== null && Number.isFinite(p.livePriceLocal) && p.livePriceLocal > 0
         ? p.livePriceLocal
@@ -307,10 +320,12 @@ export function computeHoldingPeriodMoves(params: {
     if (cleanBars.length > 0) {
       if (period === "ALL") {
         startPrice = cleanBars[0]!.close;
+        baseStartDate = cleanBars[0]!.date;
         if (endPrice === null) endPrice = cleanBars[cleanBars.length - 1]!.close;
       } else {
         const res = resolveBaselineBar(cleanBars, period, refDateIso);
         startPrice = res.startBar?.close ?? cleanBars[0]!.close;
+        baseStartDate = res.startBar?.date ?? null;
         if (endPrice === null) endPrice = res.endBar?.close ?? cleanBars[cleanBars.length - 1]!.close;
       }
     }
@@ -347,9 +362,32 @@ export function computeHoldingPeriodMoves(params: {
       }
     }
 
-    if (!(fx0 > 0) || !(fx1 > 0)) continue;
+    let extraLocal = 0;
+    let extraFx = 0;
+    let extraCross = 0;
+    const secTrades = tradesBySecId.get(p.securityId);
+    if (secTrades && secTrades.length > 0) {
+      const adj = resolveTradeAdjustedBaseline({
+        trades: secTrades,
+        currency: ccy,
+        baselineDate: period === "ALL" ? null : baseStartDate,
+        windowStartIso: periodStartDate(period, refDateIso) ?? "",
+        windowP0: startPrice,
+        windowFx0: fx0,
+      });
+      startPrice = adj.effectiveP0;
+      fx0 = adj.effectiveFx0;
+      extraLocal = adj.intraWindowLocalPnlGbp;
+      extraFx = adj.intraWindowFxPnlGbp;
+      extraCross = adj.intraWindowCrossPnlGbp;
+    }
+
+    if (!(startPrice > 0) || !(fx0 > 0) || !(fx1 > 0)) continue;
     const d = decomposeHoldingPnl(p.quantity, startPrice, endPrice, fx0, fx1);
-    const contribBps = Math.abs(navGbp) > 1e-9 ? (d.totalPnlGbp / navGbp) * 10_000 : null;
+    const localPnlGbp = d.localPnlGbp + extraLocal;
+    const fxPnlGbp = d.fxPnlGbp + extraFx;
+    const periodPnlGbp = d.totalPnlGbp + extraLocal + extraFx + extraCross;
+    const contribBps = Math.abs(navGbp) > 1e-9 ? (periodPnlGbp / navGbp) * 10_000 : null;
 
     rows.push({
       symbol: p.symbol,
@@ -360,9 +398,9 @@ export function computeHoldingPeriodMoves(params: {
       startPrice,
       endPrice,
       periodMovePct: d.localReturnPct,
-      localPnlGbp: d.localPnlGbp,
-      fxPnlGbp: d.fxPnlGbp,
-      periodPnlGbp: d.totalPnlGbp,
+      localPnlGbp,
+      fxPnlGbp,
+      periodPnlGbp,
       contribBps,
     });
   }

@@ -11,12 +11,14 @@ import {
 import { todayUk } from "@shared/format";
 import { fetchAssetProfile } from "@shared/market/yahooQuoteSummary";
 import { getPlatform } from "@shared/platform";
-import { evaluatePortfolio } from "@shared/portfolio/valuation";
+import { effectiveBookedTrades, evaluatePortfolio } from "@shared/portfolio/valuation";
 import {
   computePnlDecomposition,
   fixedFxToGbp,
   gbpPerUnitFromPair,
   resolveBaselineBar,
+  resolveTradeAdjustedBaseline,
+  windowStartDate,
   type HoldingPnlInput,
   type PnlDecompositionResult,
   type PnlWindow,
@@ -303,6 +305,14 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
       valBySecId.set(vp.securityId, vp);
     }
 
+    const tradesBySecId = new Map<string, Trade[]>();
+    for (const t of effectiveBookedTrades(snap.trades)) {
+      if (t.exchange.trim().toUpperCase() === "CASH") continue;
+      const list = tradesBySecId.get(t.securityId);
+      if (list) list.push(t);
+      else tradesBySecId.set(t.securityId, [t]);
+    }
+
     let extraRealisedGbp = 0;
     const inputs: HoldingPnlInput[] = [];
     let anyTruncated = false;
@@ -331,19 +341,18 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
       const avco = Number(p.avgCost);
 
       const p1 = Number.isFinite(livePx) && livePx > 0 ? livePx : base.endBar?.close ?? (Number.isFinite(avco) && avco > 0 ? avco : NaN);
-      let p0: number;
+      let rawP0: number;
       let truncated = false;
       if (windowKey === "1D") {
-        p0 = Number.isFinite(prevClose) && prevClose > 0 ? prevClose : base.startBar?.close ?? p1;
+        rawP0 = Number.isFinite(prevClose) && prevClose > 0 ? prevClose : base.startBar?.close ?? p1;
       } else {
-        p0 = base.startBar?.close ?? (Number.isFinite(prevClose) && prevClose > 0 ? prevClose : p1);
+        rawP0 = base.startBar?.close ?? (Number.isFinite(prevClose) && prevClose > 0 ? prevClose : p1);
         truncated = base.truncated || !base.startBar;
       }
-      if (!Number.isFinite(p0) || !Number.isFinite(p1) || p0 <= 0 || p1 <= 0) continue;
-      if (truncated) anyTruncated = true;
+      if (!Number.isFinite(rawP0) || !Number.isFinite(p1) || rawP0 <= 0 || p1 <= 0) continue;
 
       const fixed = fixedFxToGbp(ccy);
-      let fx0 = fixed ?? 1;
+      let rawFx0 = fixed ?? 1;
       let fx1 = fixed ?? 1;
       if (fixed === null) {
         const liveFxRate = snap.fxLive[ccy] ? Number(snap.fxLive[ccy]!.rate) : NaN;
@@ -352,8 +361,29 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
         const histFx1 = fxBase?.endBar && fxHist ? gbpPerUnitFromPair(fxHist.pair, fxBase.endBar.close) : null;
         const histFx0 = fxBase?.startBar && fxHist ? gbpPerUnitFromPair(fxHist.pair, fxBase.startBar.close) : null;
         fx1 = Number.isFinite(liveFxRate) && liveFxRate > 0 ? liveFxRate : histFx1 ?? 1;
-        fx0 = histFx0 ?? fx1;
+        rawFx0 = histFx0 ?? fx1;
       }
+
+      const secTrades = tradesBySecId.get(p.securityId) ?? [];
+      const windowStartIso = windowStartDate(windowKey, base.endBar?.date ?? refDate);
+      const baselineDate =
+        windowKey === "1D" ? (base.startBar?.date ?? windowStartIso) : (base.startBar?.date ?? null);
+      const adj = resolveTradeAdjustedBaseline({
+        trades: secTrades,
+        currency: ccy,
+        baseCurrency: snap.baseCurrency,
+        baselineDate,
+        windowStartIso,
+        windowP0: rawP0,
+        windowFx0: rawFx0,
+        liveFx: snap.fxLive,
+      });
+
+      const p0 = adj.effectiveP0;
+      const fx0 = adj.effectiveFx0;
+      if (!Number.isFinite(p0) || p0 <= 0 || !Number.isFinite(fx0) || fx0 <= 0) continue;
+      if (adj.addedSinceDate) truncated = false;
+      if (truncated) anyTruncated = true;
 
       inputs.push({
         securityId: p.securityId,
@@ -374,6 +404,10 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
         priceSource: q?.source ?? hist?.source ?? null,
         stale: Boolean(q?.stale || hist?.stale),
         truncated,
+        addedSinceDate: adj.addedSinceDate,
+        extraLocalPnlGbp: adj.intraWindowLocalPnlGbp,
+        extraFxPnlGbp: adj.intraWindowFxPnlGbp,
+        extraCrossPnlGbp: adj.intraWindowCrossPnlGbp,
       });
     }
 

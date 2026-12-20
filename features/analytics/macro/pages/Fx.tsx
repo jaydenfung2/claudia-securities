@@ -1,18 +1,36 @@
 import { useMemo } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { useHistory } from "@shared/market";
+import { sliceRange, useHistory } from "@shared/market";
+import { todayUk } from "@shared/format";
 import { Button, EmptyState, LoadingRows, PriceChart, useOpenCommand, useSetOptions, useSetSubpage, useWindowStatus } from "@shared/ui";
 
 const PAIRS = ["GBPUSD", "EURUSD", "USDJPY", "EURGBP", "USDCHF", "AUDUSD", "USDCAD"] as const;
+const FX_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "2Y", "ALL"] as const;
+type FxRange = (typeof FX_RANGES)[number];
 
 export default function Fx({ options }: FeaturePageProps) {
   const pair = PAIRS.find((p) => p === (options["pair"] ?? "").toUpperCase()) ?? "GBPUSD";
+  const range: FxRange = FX_RANGES.find((r) => r === (options["range"] ?? "").toUpperCase()) ?? "1Y";
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
   const openCommand = useOpenCommand();
 
   const hist = useHistory(`FX:${pair}`);
   const bars = hist.data?.bars ?? [];
+  const today = todayUk();
+
+  const shownBars = useMemo(() => {
+    if (bars.length === 0) return [];
+    if (range === "ALL") return bars;
+    if (range === "2Y") {
+      const anchor = bars[bars.length - 1]!.date;
+      const ms = Date.parse(`${anchor}T00:00:00Z`);
+      if (!Number.isFinite(ms)) return bars;
+      const cutoff = new Date(ms - 730 * 86_400_000).toISOString().slice(0, 10);
+      return bars.filter((b) => b.date >= cutoff);
+    }
+    return sliceRange(bars, range, today);
+  }, [bars, range, today]);
 
   const stats = useMemo(() => {
     if (bars.length === 0) return null;
@@ -54,6 +72,14 @@ export default function Fx({ options }: FeaturePageProps) {
             </Button>
           ))}
         </div>
+        <div className="rs-group" role="group" aria-label="Range">
+          <span className="rs-group__label">Range</span>
+          {FX_RANGES.map((r) => (
+            <Button key={r} className={range === r ? "rs-on" : ""} onClick={() => setOptions({ range: r })}>
+              {r}
+            </Button>
+          ))}
+        </div>
       </div>
 
       {hist.loading && bars.length === 0 ? (
@@ -88,10 +114,10 @@ export default function Fx({ options }: FeaturePageProps) {
           </div>
 
           <PriceChart
-            series={[{ label: pair, tone: "primary", points: bars.slice(-252).map((b) => ({ date: b.date, value: b.close })) }]}
+            series={[{ label: pair, tone: "primary", points: shownBars.map((b) => ({ date: b.date, value: b.close })) }]}
             height={280}
             valueFormat={(v) => v.toFixed(4)}
-            ariaLabel={`${pair} daily FX history`}
+            ariaLabel={`${pair} daily FX history (${range})`}
           />
         </>
       )}

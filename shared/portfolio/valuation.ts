@@ -495,6 +495,21 @@ export function buildHistoricalPortfolioCurve(params: {
     .sort();
   if (dates.length === 0) return [];
 
+  const sortCleanBars = (bars: readonly Bar[] | undefined): Bar[] =>
+    (bars ?? [])
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+  const sortedPosBars: Record<string, Bar[]> = {};
+  for (const [secId, bars] of Object.entries(params.posBarsBySecId)) {
+    sortedPosBars[secId] = sortCleanBars(bars);
+  }
+  const sortedFxBars: Record<string, Bar[]> = {};
+  for (const [ccy, bars] of Object.entries(params.fxBarsByCcy)) {
+    sortedFxBars[ccy.toUpperCase()] = sortCleanBars(bars);
+  }
+
   const out: HistoricalCurvePoint[] = [];
   for (const d of dates) {
     const upToDate = trades.filter((t) => t.tradeDate <= d);
@@ -502,20 +517,21 @@ export function buildHistoricalPortfolioCurve(params: {
     const dayFx: Record<string, FxRate> = { ...(params.liveFx ?? {}) };
 
     // Populate date-matched FX bars when available.
-    for (const [ccy, bars] of Object.entries(params.fxBarsByCcy)) {
+    for (const [ccy, bars] of Object.entries(sortedFxBars)) {
       const rate = lastBarCloseAtOrBefore(bars, d);
       if (rate !== null && rate > 0) {
-        dayFx[ccy.toUpperCase()] = { rate: String(rate), asOf: `${d}T00:00:00Z`, source: "yahoo", stale: false };
+        dayFx[ccy] = { rate: String(rate), asOf: `${d}T00:00:00Z`, source: "yahoo", stale: false };
       }
     }
 
-    // Populate date-matched security bars when available.
+    // Populate date-matched security bars when available; fall back to the most recent trade price on or before d.
     const seenSecs = new Set<string>();
-    for (const t of upToDate) {
+    for (let i = upToDate.length - 1; i >= 0; i--) {
+      const t = upToDate[i]!;
       if (seenSecs.has(t.securityId)) continue;
       seenSecs.add(t.securityId);
       if (t.exchange.toUpperCase() === "CASH") continue;
-      const px = lastBarCloseAtOrBefore(params.posBarsBySecId[t.securityId], d);
+      const px = lastBarCloseAtOrBefore(sortedPosBars[t.securityId], d);
       const usePx = px !== null && px > 0 ? px : Number(t.price);
       if (Number.isFinite(usePx) && usePx > 0) {
         dayQuotes[t.securityId] = {

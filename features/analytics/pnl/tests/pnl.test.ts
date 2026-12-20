@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Bar } from "@shared/api";
+import type { Bar, Trade } from "@shared/api";
 import {
   aggregateBySector,
   computePnlDecomposition,
@@ -8,8 +8,31 @@ import {
   gbpPerUnitFromPair,
   parsePnlWindow,
   resolveBaselineBar,
+  resolveTradeAdjustedBaseline,
   windowStartDate,
 } from "../pnlMath";
+
+function mkTrade(over: Partial<Trade> & Pick<Trade, "tradeId" | "securityId" | "symbol" | "side" | "quantity" | "price" | "tradeDate">): Trade {
+  return {
+    exchange: "XNAS",
+    name: over.symbol,
+    currency: "USD",
+    fees: "0",
+    settleDate: over.tradeDate,
+    status: "booked",
+    supersedes: null,
+    note: null,
+    fxRate: "0.8",
+    settlementCurrency: "GBP",
+    sizingMode: "shares",
+    execPriceSource: "test",
+    linkedTradeId: null,
+    createdBy: "JF",
+    createdAt: `${over.tradeDate}T12:00:00Z`,
+    version: 1,
+    ...over,
+  };
+}
 
 describe("pnlMath", () => {
   it("satisfies exact Local + FX + Cross === Total GBP P&L identity for longs and shorts", () => {
@@ -168,5 +191,174 @@ describe("pnlMath", () => {
     expect(tech.longPnlGbp).toBeCloseTo(80, 10);
     expect(tech.shortPnlGbp).toBeCloseTo(40, 10);
     expect(tech.totalPnlGbp).toBeCloseTo(120, 10);
+  });
+
+  it("adjusts baseline to entry price/FX for positions opened inside the window", () => {
+    const tBuy = mkTrade({
+      tradeId: "t1",
+      securityId: "s_new",
+      symbol: "NEW",
+      side: "buy",
+      quantity: "10",
+      price: "150",
+      fxRate: "0.8",
+      tradeDate: "2026-12-15",
+    });
+
+    // Under a 1Y window, windowP0 is 50 (a year ago), but position was opened at 150 on 2026-12-15.
+    const adj = resolveTradeAdjustedBaseline({
+      trades: [tBuy],
+      currency: "USD",
+      baselineDate: "2025-12-19",
+      windowStartIso: "2025-12-20",
+      windowP0: 50,
+      windowFx0: 0.75,
+    });
+    expect(adj.effectiveP0).toBeCloseTo(150, 10);
+    expect(adj.effectiveFx0).toBeCloseTo(0.8, 10);
+    expect(adj.addedSinceDate).toBe("2026-12-15");
+    expect(adj.intraWindowLocalPnlGbp).toBe(0);
+
+    // At live price 160 / fx 0.80, P&L is £80 (NOT £880 from 1Y ago).
+    const res = computePnlDecomposition([
+      {
+        securityId: "s_new",
+        symbol: "NEW",
+        exchange: "XNAS",
+        listingId: "XNAS:NEW",
+        name: "New Co",
+        assetClass: "Equity",
+        currency: "USD",
+        quantity: 10,
+        p0: adj.effectiveP0,
+        p1: 160,
+        fx0ToGbp: adj.effectiveFx0,
+        fx1ToGbp: 0.8,
+        addedSinceDate: adj.addedSinceDate,
+        extraLocalPnlGbp: adj.intraWindowLocalPnlGbp,
+        extraFxPnlGbp: adj.intraWindowFxPnlGbp,
+        extraCrossPnlGbp: adj.intraWindowCrossPnlGbp,
+      },
+    ]);
+    expect(res.totalPnlGbp).toBeCloseTo(80, 10);
+    expect(res.topContributors[0]?.totalPnlGbp).toBeCloseTo(80, 10);
+    expect(res.rows[0]?.addedSinceDate).toBe("2026-12-15");
+    expect(res.residualGbp).toBeCloseTo(0, 10);
+  });
+
+  it("handles mid-window adds, partial trims with zero residual, pre-window holds, shorts, and GBX", () => {
+    // 1. Pre-window hold with no in-window trades stays unchanged.
+    const tOld = mkTrade({
+      tradeId: "old",
+      securityId: "s1",
+      symbol: "OLD",
+      side: "buy",
+      quantity: "10",
+      price: "80",
+      fxRate: "0.75",
+      tradeDate: "2025-06-01",
+    });
+    const unchanged = resolveTradeAdjustedBaseline({
+      trades: [tOld],
+      currency: "USD",
+      baselineDate: "2025-12-31",
+      windowStartIso: "2026-01-01",
+      windowP0: 100,
+      windowFx0: 0.8,
+    });
+    expect(unchanged.effectiveP0).toBe(100);
+    expect(unchanged.effectiveFx0).toBe(0.8);
+    expect(unchanged.addedSinceDate).toBeNull();
+
+    // 2. Held 10 @ 100 (fx 0.8) entering window, added 10 @ 120 (fx 0.8) mid-window -> blended p0 = 110.
+    const tAdd = mkTrade({
+      tradeId: "add",
+      securityId: "s1",
+      symbol: "OLD",
+      side: "buy",
+      quantity: "10",
+      price: "120",
+      fxRate: "0.8",
+      tradeDate: "2026-06-01",
+    });
+    const added = resolveTradeAdjustedBaseline({
+      trades: [tOld, tAdd],
+      currency: "USD",
+      baselineDate: "2025-12-31",
+      windowStartIso: "2026-01-01",
+      windowP0: 100,
+      windowFx0: 0.8,
+    });
+    expect(added.effectiveP0).toBeCloseTo(110, 10);
+    expect(added.addedSinceDate).toBeNull();
+
+    // 3. Held 10 @ 100 (fx 0.8), trimmed 4 @ 130 (fx 0.85) mid-window -> realised slice + zero residual.
+    const tTrim = mkTrade({
+      tradeId: "trim",
+      securityId: "s1",
+      symbol: "OLD",
+      side: "sell",
+      quantity: "4",
+      price: "130",
+      fxRate: "0.85",
+      tradeDate: "2026-06-01",
+    });
+    const trimmed = resolveTradeAdjustedBaseline({
+      trades: [tOld, tTrim],
+      currency: "USD",
+      baselineDate: "2025-12-31",
+      windowStartIso: "2026-01-01",
+      windowP0: 100,
+      windowFx0: 0.8,
+    });
+    // Realised on 4 shares: 4*(130*0.85 - 100*0.8) = 4*(110.5 - 80) = 122 GBP.
+    expect(trimmed.intraWindowLocalPnlGbp + trimmed.intraWindowFxPnlGbp + trimmed.intraWindowCrossPnlGbp).toBeCloseTo(122, 10);
+    const trimmedRes = computePnlDecomposition([
+      {
+        securityId: "s1",
+        symbol: "OLD",
+        exchange: "XNAS",
+        listingId: "XNAS:OLD",
+        name: "Old Co",
+        assetClass: "Equity",
+        currency: "USD",
+        quantity: 6,
+        p0: trimmed.effectiveP0,
+        p1: 140,
+        fx0ToGbp: trimmed.effectiveFx0,
+        fx1ToGbp: 0.85,
+        extraLocalPnlGbp: trimmed.intraWindowLocalPnlGbp,
+        extraFxPnlGbp: trimmed.intraWindowFxPnlGbp,
+        extraCrossPnlGbp: trimmed.intraWindowCrossPnlGbp,
+      },
+    ]);
+    // Open 6 shares: 6*(140*0.85 - 100*0.8) = 6*39 = 234 GBP. Total = 234 + 122 = 356 GBP.
+    expect(trimmedRes.totalPnlGbp).toBeCloseTo(356, 10);
+    expect(trimmedRes.residualGbp).toBeCloseTo(0, 10);
+
+    // 4. Short opened mid-window in GBX enforces 0.01 scaling and sets addedSinceDate.
+    const tShortGbx = mkTrade({
+      tradeId: "sh1",
+      securityId: "s_gbx",
+      symbol: "AZN",
+      exchange: "XLON",
+      currency: "GBX",
+      side: "short",
+      quantity: "100",
+      price: "12000",
+      fxRate: "0.01",
+      tradeDate: "2026-12-10",
+    });
+    const shortAdj = resolveTradeAdjustedBaseline({
+      trades: [tShortGbx],
+      currency: "GBX",
+      baselineDate: "2025-12-31",
+      windowStartIso: "2026-01-01",
+      windowP0: 9000,
+      windowFx0: 1,
+    });
+    expect(shortAdj.effectiveP0).toBeCloseTo(12000, 10);
+    expect(shortAdj.effectiveFx0).toBe(0.01);
+    expect(shortAdj.addedSinceDate).toBe("2026-12-10");
   });
 });

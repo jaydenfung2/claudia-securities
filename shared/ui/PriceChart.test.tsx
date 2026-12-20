@@ -36,7 +36,10 @@ describe("PriceChart", () => {
         ]}
       />,
     );
-    expect(screen.getAllByTestId("pc-marker")).toHaveLength(2);
+    const markers = screen.getAllByTestId("pc-marker");
+    expect(markers).toHaveLength(2);
+    expect(markers[0]?.getAttribute("class")).toContain("pc__marker--buy");
+    expect(markers[1]?.getAttribute("class")).toContain("pc__marker--sell");
     expect(screen.getByTestId("pc-volume").children).toHaveLength(5);
   });
 

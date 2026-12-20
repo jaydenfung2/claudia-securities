@@ -15,22 +15,33 @@ import {
   computeSeriesStats,
   fetchCommoditySeries,
   fetchFredBreakeven,
+  rangeToDays,
   type BreakevenSnapshot,
   type CommRatioDef,
 } from "../commData";
 import "../comm.css";
 
 const NEEDED_SYMBOLS = ["HG=F", "GC=F", "SI=F", "CL=F"] as const;
+const RATIO_RANGES = ["3M", "6M", "1Y", "2Y"] as const;
+type RatioRange = (typeof RATIO_RANGES)[number];
 
-function RatioCard({ def, barsBySymbol }: { def: CommRatioDef; barsBySymbol: Record<string, Bar[]> }) {
+function RatioCard({
+  def,
+  barsBySymbol,
+  maxDays,
+}: {
+  def: CommRatioDef;
+  barsBySymbol: Record<string, Bar[]>;
+  maxDays: number;
+}) {
   const points = useMemo(
     () =>
       alignRatioSeries(
         barsBySymbol[def.numerator] ?? [],
         barsBySymbol[def.denominator] ?? [],
         def.scale ?? 1,
-      ).slice(-504),
-    [barsBySymbol, def],
+      ).slice(-maxDays),
+    [barsBySymbol, def, maxDays],
   );
   const stats = useMemo(() => computeSeriesStats(points), [points]);
   const chartPts = useMemo(() => points.map((p, i) => ({ x: i, y: p.value, label: formatDay(p.date) })), [points]);
@@ -108,8 +119,10 @@ export default function Ratios() {
   const [barsBySymbol, setBarsBySymbol] = useState<Record<string, Bar[]>>({});
   const [breakeven, setBreakeven] = useState<BreakevenSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [range, setRange] = useState<RatioRange>("2Y");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const maxDays = rangeToDays(range);
 
   useEffect(() => {
     let alive = true;
@@ -148,12 +161,23 @@ export default function Ratios() {
       <div className="rs-head">
         <div>
           <h2 className="rs-head__title">Commodity Macro Ratios</h2>
-          <span className="rs-head__sub">Copper/Gold, Gold/Silver, and Oil/Gold cross-ratios with z-score &amp; percentile stats (2Y trailing)</span>
+          <span className="rs-head__sub">Copper/Gold, Gold/Silver, and Oil/Gold cross-ratios with z-score &amp; percentile stats ({range} trailing)</span>
         </div>
         <div className="rs-actions">
           <Button onClick={() => setReloadTick((n) => n + 1)}>Refresh</Button>
           <Button onClick={() => setSubpage("")}>Board</Button>
           <Button onClick={() => setSubpage("BETA")}>Beta</Button>
+        </div>
+      </div>
+
+      <div className="rs-controls">
+        <div className="rs-group" role="group" aria-label="Range">
+          <span className="rs-group__label">Range</span>
+          {RATIO_RANGES.map((r) => (
+            <Button key={r} className={range === r ? "rs-on" : ""} onClick={() => setRange(r)}>
+              {r}
+            </Button>
+          ))}
         </div>
       </div>
 
@@ -181,7 +205,9 @@ export default function Ratios() {
       {loading && loadedCount === 0 ? (
         <LoadingRows rows={6} />
       ) : (
-        COMM_RATIOS.map((def) => <RatioCard key={def.id} def={def} barsBySymbol={barsBySymbol} />)
+        COMM_RATIOS.map((def) => (
+          <RatioCard key={def.id} def={def} barsBySymbol={barsBySymbol} maxDays={maxDays} />
+        ))
       )}
     </div>
   );

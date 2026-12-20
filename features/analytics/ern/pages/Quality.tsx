@@ -24,6 +24,14 @@ function fmtRatio(v: number | null, digits = 2, suffix = ""): string {
   return `${v.toFixed(digits)}${suffix}`;
 }
 
+const QUAL_PERIODS = [
+  { key: "3Y", n: 3 },
+  { key: "5Y", n: 5 },
+  { key: "10Y", n: 10 },
+  { key: "ALL", n: Infinity },
+] as const;
+type QualPeriodKey = (typeof QUAL_PERIODS)[number]["key"];
+
 export default function Quality({ ticker }: FeaturePageProps) {
   const setSubpage = useSetSubpage();
   const setActiveTicker = useSetActiveTicker();
@@ -31,6 +39,7 @@ export default function Quality({ ticker }: FeaturePageProps) {
 
   const [listing, setListing] = useState<Listing | null>(null);
   const [fa, setFa] = useState<FundamentalsResponse | null>(null);
+  const [qualPeriod, setQualPeriod] = useState<QualPeriodKey>("ALL");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -112,13 +121,18 @@ export default function Quality({ ticker }: FeaturePageProps) {
 
   const scorecard = useMemo(() => computeQualityScorecard(fa, marketCap), [fa, marketCap]);
 
-  const cashFlowSeries: XySeries[] = useMemo(() => {
+  const annualSlice = useMemo(() => {
     if (!fa || fa.annual.length === 0) return [];
-    const annual = fa.annual.slice(-6);
-    const niPts = annual
+    const limit = QUAL_PERIODS.find((p) => p.key === qualPeriod)?.n ?? Infinity;
+    return Number.isFinite(limit) ? fa.annual.slice(-limit) : fa.annual;
+  }, [fa, qualPeriod]);
+
+  const cashFlowSeries: XySeries[] = useMemo(() => {
+    if (annualSlice.length === 0) return [];
+    const niPts = annualSlice
       .map((p, i) => (typeof p.values.netIncome === "number" ? { x: i, y: p.values.netIncome / 1e9, label: p.label } : null))
       .filter((x): x is { x: number; y: number; label: string } => x !== null);
-    const cfoPts = annual
+    const cfoPts = annualSlice
       .map((p, i) =>
         typeof p.values.operatingCashFlow === "number"
           ? { x: i, y: p.values.operatingCashFlow / 1e9, label: p.label }
@@ -129,11 +143,11 @@ export default function Quality({ ticker }: FeaturePageProps) {
     if (cfoPts.length > 0) out.push({ label: "Operating CF ($B)", points: cfoPts, tone: "up", dots: true });
     if (niPts.length > 0) out.push({ label: "Net Income ($B)", points: niPts, tone: "primary", dots: true });
     return out;
-  }, [fa]);
+  }, [annualSlice]);
 
   const xTicks = useMemo(
-    () => (fa ? fa.annual.slice(-6).map((p, i) => ({ x: i, label: p.label })) : []),
-    [fa],
+    () => annualSlice.map((p, i) => ({ x: i, label: p.label })),
+    [annualSlice],
   );
 
   useWindowStatus({
@@ -262,14 +276,23 @@ export default function Quality({ ticker }: FeaturePageProps) {
 
           {cashFlowSeries.length > 0 && (
             <div className="rs-card">
-              <h3 className="rs-card__title">Cash Conversion: Operating Cash Flow vs Net Income ($B)</h3>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+                <h3 className="rs-card__title" style={{ margin: 0 }}>Cash Conversion: Operating Cash Flow vs Net Income ($B · {qualPeriod})</h3>
+                <div className="rs-group" role="group" aria-label="Cash conversion period">
+                  {QUAL_PERIODS.map((p) => (
+                    <Button key={p.key} className={qualPeriod === p.key ? "rs-on" : ""} onClick={() => setQualPeriod(p.key)}>
+                      {p.key}
+                    </Button>
+                  ))}
+                </div>
+              </div>
               <XyChart
                 series={cashFlowSeries}
                 height={220}
                 xTicks={xTicks}
                 yFormat={(y) => `$${y.toFixed(1)}B`}
                 zeroLine
-                ariaLabel={`${symbol} operating cash flow versus net income`}
+                ariaLabel={`${symbol} operating cash flow versus net income (${qualPeriod})`}
               />
             </div>
           )}

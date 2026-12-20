@@ -23,6 +23,13 @@ import {
 import "../corr.css";
 
 const SPIKE_THRESHOLD = 0.3;
+const LOOKBACK_OPTIONS = [
+  { key: "3M", days: 63 },
+  { key: "6M", days: 126 },
+  { key: "1Y", days: 252 },
+  { key: "2Y", days: 504 },
+] as const;
+type LookbackKey = (typeof LOOKBACK_OPTIONS)[number]["key"];
 
 function fmtCorr(v: number | null | undefined, signed = false): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
@@ -36,11 +43,13 @@ export default function Breakdown() {
   const setSubpage = useSetSubpage();
   const [spikesOnly, setSpikesOnly] = useState(false);
   const [includeAnchors, setIncludeAnchors] = useState(true);
+  const [lookbackKey, setLookbackKey] = useState<LookbackKey>("1Y");
+  const lookbackDays = LOOKBACK_OPTIONS.find((o) => o.key === lookbackKey)?.days ?? 252;
 
   const data = useCorrUniverse(includeAnchors);
 
   const analysis = useMemo(() => {
-    const aligned = alignReturnSeries(data.seriesBySymbol, 252, 20);
+    const aligned = alignReturnSeries(data.seriesBySymbol, lookbackDays, 20);
     if (aligned.symbols.length < 2 || aligned.dates.length < 30) {
       return null;
     }
@@ -48,7 +57,7 @@ export default function Breakdown() {
       aligned.symbols,
       aligned.returns,
       30,
-      252,
+      lookbackDays,
       SPIKE_THRESHOLD,
     );
     const avg30 = averagePairwiseCorrelation(detected.shortCorr);
@@ -70,7 +79,7 @@ export default function Breakdown() {
       trend30,
       trend60,
     };
-  }, [data.seriesBySymbol]);
+  }, [data.seriesBySymbol, lookbackDays]);
 
   const trendDates = useMemo(
     () => (analysis ? analysis.trend30.map((p) => p.date) : []),
@@ -114,7 +123,7 @@ export default function Breakdown() {
         })),
       },
       {
-        label: "252D Baseline",
+        label: `${lookbackDays}D Baseline`,
         tone: "muted",
         dashed: true,
         points: [
@@ -136,7 +145,7 @@ export default function Breakdown() {
       });
     }
     return out;
-  }, [analysis]);
+  }, [analysis, lookbackDays]);
 
   const columns: Column<CorrelationBreakRow>[] = useMemo(
     () => [
@@ -259,6 +268,17 @@ export default function Breakdown() {
         </div>
       </div>
 
+      <div className="rs-controls">
+        <div className="rs-group" role="group" aria-label="Correlation lookback period">
+          <span className="rs-group__label">Period</span>
+          {LOOKBACK_OPTIONS.map((o) => (
+            <Button key={o.key} className={lookbackKey === o.key ? "rs-on" : ""} onClick={() => setLookbackKey(o.key)}>
+              {o.key}
+            </Button>
+          ))}
+        </div>
+      </div>
+
       <div className="rs-strip">
         <div className="rs-cell">
           <span className="rs-cell__label">Total Pairs</span>
@@ -290,7 +310,7 @@ export default function Breakdown() {
           <span className="rs-cell__value">{fmtCorr(analysis.avg30)}</span>
         </div>
         <div className="rs-cell">
-          <span className="rs-cell__label">252D Avg r</span>
+          <span className="rs-cell__label">{lookbackDays}D Avg r</span>
           <span className="rs-cell__value">{fmtCorr(analysis.avg252)}</span>
         </div>
         <div className="rs-cell">
@@ -304,7 +324,7 @@ export default function Breakdown() {
       <div className="rs-card">
         <div className="corr-chart-meta">
           <strong>Average Pairwise Correlation Trend</strong>
-          <span>30D / 60D rolling vs 252D baseline · Source: Yahoo Finance</span>
+          <span>30D / 60D rolling vs {lookbackDays}D baseline · Source: Yahoo Finance</span>
         </div>
         <XyChart
           series={chartSeries}
