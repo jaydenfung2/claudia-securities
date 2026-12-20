@@ -134,3 +134,92 @@ export interface FilingsResponse {
   stale: boolean;
   reason: "no_filer" | "not_us" | "sec_error" | null;
 }
+
+/** Classification of an EDGAR FilingSummary.xml <Report> entry. */
+export type StatementKind = "IS" | "BS" | "CF" | "EQ" | "CI" | "OTHER";
+
+/** One <Report> entry parsed from FilingSummary.xml. */
+export interface FilingTableEntry {
+  shortName: string;
+  longName: string;
+  htmlFile: string;
+  menuCategory: string;
+  role: string;
+  statementKind: StatementKind;
+  isParenthetical: boolean;
+}
+
+/** One period column in a parsed as-reported statement or filing table. */
+export interface ReportedPeriodColumn {
+  /** Compact display label, e.g. "Jan 26, 2025" or "3M Oct 27, 2024". */
+  label: string;
+  /** Period end date ISO YYYY-MM-DD when parsed, or null. */
+  endDate: string | null;
+  /** Period duration marker, e.g. "12M", "3M", "6M", "9M", "As of", or "". */
+  span: string;
+  /** Source filing metadata when stitched. */
+  form?: string;
+  accession?: string;
+  filed?: string;
+}
+
+/** One row in a parsed as-reported statement or filing table. */
+export interface ReportedRow {
+  /** Stable unique row key within the statement (defref tag or tag#n or normalised label). */
+  key: string;
+  label: string;
+  /** Exact XBRL tag from defref_* (e.g. "us-gaap_Revenues" or "nvda_ComputeAndNetworkingRevenue"). Null if untagged. */
+  tag: string | null;
+  /** True when the row uses a company-specific extension tag (class="pl custom" or non-standard prefix). */
+  isCustom: boolean;
+  /** True for bold section headers / abstract rows. */
+  isAbstract: boolean;
+  /** True for underlined subtotal/total rows (class="reu" / "rou"). */
+  isTotal: boolean;
+  /** Indentation depth (0+). */
+  level: number;
+  /** Parsed numeric values aligned with statement.columns (null for empty/text/abstract). */
+  values: (number | null)[];
+  /** Display strings aligned with statement.columns. */
+  display: string[];
+}
+
+/** Parsed as-reported financial statement or filing footnote table. */
+export interface ReportedStatement {
+  kind: StatementKind;
+  title: string;
+  /** Native scale/currency note from report header, e.g. "$ in Millions", "NT$ in Millions". */
+  unitNote: string;
+  columns: ReportedPeriodColumn[];
+  rows: ReportedRow[];
+  htmlFile?: string;
+  shortName?: string;
+  isIfrs?: boolean;
+}
+
+/** GET /api/fundamentals/:listingId/statements?period=A|Q&years=5|10 */
+export interface ReportedStatementsResponse {
+  listingId: string;
+  cik: string | null;
+  entityName: string | null;
+  mode: "A" | "Q";
+  statements: Partial<Record<Exclude<StatementKind, "OTHER">, ReportedStatement>>;
+  /** Report catalog from the latest filing's FilingSummary.xml (for NOTES picker). */
+  catalog: FilingTableEntry[];
+  /** Filings stitched into these statements, newest first. */
+  filings: { form: string; filed: string; reportDate: string | null; accession: string }[];
+  stale: boolean;
+  reason: "no_filer" | "not_us" | "sec_error" | null;
+}
+
+/** GET /api/fundamentals/:listingId/filing-table?accession=...&report=R*.htm */
+export interface FilingTableResponse {
+  listingId: string;
+  cik: string | null;
+  accession: string;
+  report: string;
+  entry: FilingTableEntry | null;
+  statement: ReportedStatement | null;
+  stale: boolean;
+  reason: "no_filer" | "not_us" | "sec_error" | "not_found" | null;
+}

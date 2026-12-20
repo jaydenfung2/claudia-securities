@@ -31,9 +31,11 @@ const cellsOf = (name: string) => within(rowOf(name)).getAllByRole("cell").map((
 
 describe("SEC FA", () => {
   it("reads options with defaults", () => {
-    expect(readFaOptions({})).toEqual({ view: "SUM", period: "A", years: 5 });
-    expect(readFaOptions({ view: "ratio", period: "q", years: "10" })).toEqual({ view: "RATIO", period: "Q", years: 10 });
-    expect(readFaOptions({ view: "zzz", years: "7" })).toEqual({ view: "SUM", period: "A", years: 5 });
+    expect(readFaOptions({})).toEqual({ view: "SUM", period: "A", years: 5, mode: "reported" });
+    expect(readFaOptions({ view: "ratio", period: "q", years: "10", mode: "std" })).toEqual({ view: "RATIO", period: "Q", years: 10, mode: "std" });
+    expect(readFaOptions({ view: "eq" })).toEqual({ view: "EQ", period: "A", years: 5, mode: "reported" });
+    expect(readFaOptions({ view: "notes" })).toEqual({ view: "NOTES", period: "A", years: 5, mode: "reported" });
+    expect(readFaOptions({ view: "zzz", years: "7", mode: "bogus" })).toEqual({ view: "SUM", period: "A", years: 5, mode: "reported" });
   });
 
   it("shows the annual summary with periods, values and a TTM column", async () => {
@@ -75,7 +77,7 @@ describe("SEC FA", () => {
 
   it("marks derived values with a title", async () => {
     mockFetch(routes());
-    render(<Fa {...props({ period: "Q", view: "IS" })} />);
+    render(<Fa {...props({ period: "Q", view: "IS", mode: "std" })} />);
     await screen.findByText("Gross profit");
     const marks = screen.getAllByLabelText("Derived");
     expect(marks).toHaveLength(2);
@@ -87,7 +89,7 @@ describe("SEC FA", () => {
 
   it("shows only the lines of the statement", async () => {
     mockFetch(routes());
-    render(<Fa {...props({ view: "BS" })} />);
+    render(<Fa {...props({ view: "BS", mode: "std" })} />);
     await screen.findByText("Total assets");
     expect(screen.getByText("Shareholders' equity")).toBeTruthy();
     expect(screen.queryByText("Revenue")).toBeNull();
@@ -150,6 +152,152 @@ describe("SEC FA", () => {
     mockFetch([["GET /api/listings/resolve/NVDA", [nvda]], q40]);
     render(<Fa {...props()} />);
     await screen.findByText("Could not load the financials.");
+  });
+
+  it("renders as-reported IS by default with unit note, custom badge, tag tooltip, filter, and mode toggle", async () => {
+    const reported = {
+      listingId: "XNAS:NVDA",
+      cik: "0001045810",
+      entityName: "NVIDIA Corp",
+      mode: "A",
+      statements: {
+        IS: {
+          kind: "IS",
+          title: "Consolidated Statements of Income",
+          unitNote: "$ in Millions",
+          columns: [
+            { label: "Jan 2024", endDate: "2024-01-28", span: "12M" },
+            { label: "Jan 2025", endDate: "2025-01-26", span: "12M" },
+          ],
+          rows: [
+            {
+              key: "us-gaap_Revenues",
+              label: "Revenue",
+              tag: "us-gaap_Revenues",
+              isCustom: false,
+              isAbstract: false,
+              isTotal: false,
+              level: 0,
+              values: [60922, 130497],
+              display: ["60,922", "130,497"],
+            },
+            {
+              key: "nvda_ComputeAndNetworkingRevenue",
+              label: "Compute & Networking",
+              tag: "nvda_ComputeAndNetworkingRevenue",
+              isCustom: true,
+              isAbstract: false,
+              isTotal: false,
+              level: 1,
+              values: [47405, 116193],
+              display: ["47,405", "116,193"],
+            },
+            {
+              key: "us-gaap_NetIncomeLoss",
+              label: "Net income",
+              tag: "us-gaap_NetIncomeLoss",
+              isCustom: false,
+              isAbstract: false,
+              isTotal: true,
+              level: 0,
+              values: [29760, 72880],
+              display: ["29,760", "72,880"],
+            },
+          ],
+        },
+      },
+      catalog: [
+        { shortName: "Consolidated Statements of Income", longName: "Statement - Income", htmlFile: "R2.htm", menuCategory: "Statements", role: "", statementKind: "IS", isParenthetical: false },
+        { shortName: "Segment Information (Details)", longName: "Details - Segments", htmlFile: "R15.htm", menuCategory: "Details", role: "", statementKind: "OTHER", isParenthetical: false },
+      ],
+      filings: [{ form: "10-K", filed: "2025-02-26", reportDate: "2025-01-26", accession: "0001-25-1" }],
+      stale: false,
+      reason: null,
+    };
+
+    const setOptions = vi.fn();
+    mockFetch([
+      ["GET /api/fundamentals/XNAS%3ANVDA/statements", reported],
+      ...routes(),
+    ]);
+    render(
+      <OptionsContext.Provider value={setOptions}>
+        <Fa {...props({ view: "IS" })} />
+      </OptionsContext.Provider>,
+    );
+
+    await screen.findByText("Compute & Networking");
+    expect(screen.getByText(/\$ in Millions/)).toBeTruthy();
+    expect(screen.getByText("custom")).toBeTruthy();
+    expect(screen.getByText("Compute & Networking").closest("span")?.getAttribute("title")).toBe("nvda_ComputeAndNetworkingRevenue");
+
+    const netRow = screen.getByText("Net income").closest("span");
+    expect(netRow?.className).toContain("sec-row-total");
+
+    await userEvent.type(screen.getByLabelText("Filter line items"), "compute");
+    expect(screen.getByText("Compute & Networking")).toBeTruthy();
+    expect(screen.queryByText("Revenue")).toBeNull();
+
+    await userEvent.click(within(screen.getByRole("group", { name: "Mode" })).getByRole("button", { name: "Standard" }));
+    expect(setOptions).toHaveBeenCalledWith({ mode: "std" });
+  });
+
+  it("renders NOTES searchable picker and loads a selected filing table", async () => {
+    const reported = {
+      listingId: "XNAS:NVDA",
+      cik: "0001045810",
+      entityName: "NVIDIA Corp",
+      mode: "A",
+      statements: {},
+      catalog: [
+        { shortName: "Income Statement", longName: "Statement - Income", htmlFile: "R2.htm", menuCategory: "Statements", role: "", statementKind: "IS", isParenthetical: false },
+        { shortName: "Segment Information", longName: "Details - Segment Information", htmlFile: "R15.htm", menuCategory: "Details", role: "", statementKind: "OTHER", isParenthetical: false },
+      ],
+      filings: [{ form: "10-K", filed: "2025-02-26", reportDate: "2025-01-26", accession: "0001-25-1" }],
+      stale: false,
+      reason: null,
+    };
+    const r15Table = {
+      listingId: "XNAS:NVDA",
+      cik: "0001045810",
+      accession: "0001-25-1",
+      report: "R15.htm",
+      entry: reported.catalog[1],
+      statement: {
+        kind: "OTHER",
+        title: "Segment Information",
+        unitNote: "$ in Millions",
+        columns: [{ label: "Jan 2025", endDate: "2025-01-26", span: "12M" }],
+        rows: [
+          {
+            key: "nvda_DataCenterRevenue",
+            label: "Data Center",
+            tag: "nvda_DataCenterRevenue",
+            isCustom: true,
+            isAbstract: false,
+            isTotal: false,
+            level: 0,
+            values: [115186],
+            display: ["115,186"],
+          },
+        ],
+      },
+      stale: false,
+      reason: null,
+    };
+
+    mockFetch([
+      ["GET /api/fundamentals/XNAS%3ANVDA/filing-table", r15Table],
+      ["GET /api/fundamentals/XNAS%3ANVDA/statements", reported],
+      ...routes(),
+    ]);
+    render(<Fa {...props({ view: "NOTES" })} />);
+
+    const search = await screen.findByLabelText("Search filing reports");
+    await userEvent.type(search, "segment");
+    await userEvent.click(screen.getByRole("button", { name: /Segment Information/ }));
+    await screen.findByText("Data Center");
+    expect(screen.getByText("115,186")).toBeTruthy();
   });
 });
 

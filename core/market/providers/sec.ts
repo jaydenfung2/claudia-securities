@@ -1,7 +1,9 @@
 import { ProviderError } from "./types";
 
 const BASE = "https://data.sec.gov";
+const WWW_BASE = "https://www.sec.gov";
 const MAX_IN_FLIGHT = 5;
+const REPORT_FILE_RE = /^R\d+\.htm$/i;
 
 export interface SecEdgarOptions {
   fetch: typeof fetch;
@@ -70,6 +72,56 @@ export class SecEdgar {
   /** companyconcept for one tag; null when the company never reported it (404). */
   concept(cik: string, taxonomy: string, tag: string): Promise<SecConcept | null> {
     return this.get<SecConcept>(`/api/xbrl/companyconcept/CIK${cik}/${taxonomy}/${tag}.json`);
+  }
+
+  /** Fetches raw text (XML/HTML) from www.sec.gov, sharing the MAX_IN_FLIGHT queue; null on 404. */
+  async wwwGetText(path: string): Promise<string | null> {
+    await this.slot();
+    try {
+      let res: Response;
+      try {
+        res = await this.fetchFn(WWW_BASE + path, {
+          headers: {
+            "User-Agent": this.userAgent,
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          },
+        });
+      } catch {
+        throw new ProviderError("failed", "SEC request failed.");
+      }
+      if (res.status === 404) return null;
+      if (!res.ok) throw new ProviderError("failed", `SEC request failed (HTTP ${res.status}).`);
+      try {
+        return await res.text();
+      } catch {
+        throw new ProviderError("failed", "SEC returned an unreadable answer.");
+      }
+    } finally {
+      this.release();
+    }
+  }
+
+  /** https://www.sec.gov/Archives/edgar/data/{cikNum}/{accNoDash}/FilingSummary.xml */
+  filingSummary(cik: string, accession: string): Promise<string | null> {
+    const cikNum = Number(cik);
+    const accNoDash = accession.replaceAll("-", "");
+    if (!Number.isFinite(cikNum) || cikNum <= 0 || !/^\d+$/.test(accNoDash)) {
+      return Promise.reject(new ProviderError("failed", "Invalid SEC filing identifier."));
+    }
+    return this.wwwGetText(`/Archives/edgar/data/${cikNum}/${accNoDash}/FilingSummary.xml`);
+  }
+
+  /** https://www.sec.gov/Archives/edgar/data/{cikNum}/{accNoDash}/{htmlFile} (validates R*.htm). */
+  filingReport(cik: string, accession: string, htmlFile: string): Promise<string | null> {
+    const cikNum = Number(cik);
+    const accNoDash = accession.replaceAll("-", "");
+    if (!Number.isFinite(cikNum) || cikNum <= 0 || !/^\d+$/.test(accNoDash)) {
+      return Promise.reject(new ProviderError("failed", "Invalid SEC filing identifier."));
+    }
+    if (!REPORT_FILE_RE.test(htmlFile)) {
+      return Promise.reject(new ProviderError("failed", "Invalid SEC report filename."));
+    }
+    return this.wwwGetText(`/Archives/edgar/data/${cikNum}/${accNoDash}/${htmlFile}`);
   }
 
   private async slot(): Promise<void> {

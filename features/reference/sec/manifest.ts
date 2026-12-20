@@ -19,7 +19,7 @@ export default defineFeature({
     ADD: { title: "Add by hand", page: () => import("./pages/Add") },
     EDIT: { title: "Edit", page: () => import("./pages/Edit") },
   },
-  options: { range: "string", bar: "string", ccy: "string", vs: "string", ma: "string", ind: "string", scale: "string", target: "string", days: "string", period: "string", view: "string", years: "string" },
+  options: { range: "string", bar: "string", ccy: "string", vs: "string", ma: "string", ind: "string", scale: "string", target: "string", days: "string", period: "string", view: "string", years: "string", mode: "string" },
   examples: [
     "SEC",
     "SEC NVDA",
@@ -33,6 +33,9 @@ export default defineFeature({
     "SEC NVDA PRICE period=M",
     "SEC NVDA FA",
     "SEC NVDA FA view=IS period=Q",
+    "SEC NVDA FA view=IS mode=std",
+    "SEC NVDA FA view=EQ",
+    "SEC NVDA FA view=NOTES",
     "SEC NVDA FA view=RATIO",
     "SEC NVDA FIL",
     "SEC ADD",
