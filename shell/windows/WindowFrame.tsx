@@ -11,6 +11,7 @@ import {
 } from "@shared/ui";
 import { useRegistry } from "@shell/registryContext";
 import { FeaturePage } from "@shell/pages/FeaturePage";
+import { GoPage } from "@shell/pages/GoPage";
 import { HelpPage } from "@shell/pages/HelpPage";
 import { LayoutsPage } from "@shell/pages/LayoutsPage";
 import { MenuPage } from "@shell/pages/MenuPage";
@@ -202,10 +203,10 @@ function FrameInner({ win }: { win: WindowState }) {
       body = <FeaturePage command={c.command} subpage={c.subpage} options={c.options} ticker={win.ticker} />;
       break;
     case "menu":
-      body = <MenuPage windowId={win.id} command={c.command} />;
+      body = <MenuPage windowId={win.id} command={c.command} group={c.group} />;
       break;
     case "go":
-      body = <div className="page" data-testid="go-page">GO</div>;
+      body = <GoPage />;
       break;
     case "help":
       body = <HelpPage command={c.command} windowId={win.id} />;
