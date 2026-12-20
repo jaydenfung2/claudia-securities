@@ -1,43 +1,43 @@
 # PM Terminal
 
-A command-driven portfolio management terminal on Cloudflare Workers (static assets + Hono API, D1, Cloudflare Access). Design docs are in `docs/`.
+A command-driven, Bloomberg-style portfolio management terminal built as a Tauri 2 desktop app with bundled React screens, a synced IndexedDB cache, and a Cloudflare Worker + D1 backend for shared fund data and writes.
 
 ## Run locally
 
-1. `npm install`
-2. `cp .dev.vars.example .dev.vars` (local sign-in as the seeded admin, Access switched off on localhost only)
-3. `npm run db:migrate:local && npm run db:seed:local`
-4. `npm run dev` and open the URL Vite prints. Type `HELP`.
+1. Run `npm install`.
+2. Run `cp .dev.vars.example .dev.vars` (enables local dev sign-in on localhost only).
+3. Run `npm run db:migrate:local && npm run db:seed:local`.
+4. Run `npm run dev`, open the URL Vite prints, and type `HELP`.
 
-### Prices (Twelve Data)
+## Optional dev keys
 
-Optional. Without a key the terminal runs on typed-in closes only. With one:
+Add these to `.dev.vars` for local browser development (never commit `.dev.vars`). In the desktop app, each user saves keys in Settings (stored in the OS keychain).
 
-1. Sign up at twelvedata.com (free Basic plan), then copy the key from the account's API keys page.
-2. For `npm run dev` in a browser, add `TWELVE_DATA_API_KEY=<key>` to `.dev.vars` (used only by the Vite dev proxy) and restart. Never commit it. In the desktop app each person saves their own key in Settings. The server does not use a key.
+- `TWELVE_DATA_API_KEY` enables US equity and FX quotes, history, and logos (free Basic plan allows 8 credits a minute and 800 a day). Without it, the terminal uses manual closes only. London (`XLON`) holdings are stored in pence (`GBX`) and priced manually with `SEC <SYMBOL> PRICE`.
+- `FRED_API_KEY` enables optional FRED inflation and credit series in `MACRO`.
+- `DEV_USER_EMAIL` sets the local seeded user and the SEC EDGAR contact email.
 
-The free plan prices US listings and FX only (8 credits a minute, 800 a day). London listings are stored in pence (currency `GBX`) and priced from closes typed in with `SEC <SYMBOL> PRICE`. See `docs/05-market-data-and-request-budget.md`.
+## Verification and desktop builds
 
-## Desktop app
-
-A Mac and Windows app (Tauri) that opens this terminal in its own window and updates itself. See `desktop/README.md` and `docs/10-desktop-app.md`.
-
-## Checks
-
-`npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
+- Full pre-push check (static, parity, unit, Rust, live sources, and Playwright E2E): `npm run verify:prepush -- --e2e`
+- Desktop dev mode (with `npm run dev` running): `npm run app:dev`
+- Local desktop installer build: `npm run app:build`
 
 ## Layout
 
-| Folder | Holds |
-|---|---|
-| `shell/` | Command bar, parser and registry (`shell/commands`), windows, built-in pages |
-| `shared/` | Theme config (`shared/theme/themes.ts`, the only place colours live), UI kit, API client, formatters, manifest types |
-| `features/<group>/<command>/` | One folder per feature (`PORT`, `SEC`, `TRADE`, `USERS`, `POLY`, `HEDGE`, `COMP`, `OPTS`, `NEWS`, `MACRO`). See `docs/06-feature-contract.md` |
-| `worker/` | Cloudflare Worker: Access login, roles, audit helpers, API routes |
-| `core/` | Core migrations and local seed data |
-| `scripts/` | Build helpers (migration gathering, desktop app build, keys and local publish) |
-| `desktop/` | Tauri desktop app and its bundled connect page |
+| Path | Holds |
+| --- | --- |
+| `shell/` | Command bar, parser, manifest registry, Dockview window manager, built-in pages |
+| `shared/` | Theme tokens (`shared/theme/themes.ts`), UI kit, API client, IndexedDB sync, device-side data handlers, platform bridge |
+| `features/<group>/<cmd>/` | 23 isolated features across `analytics`, `operations`, and `reference` |
+| `core/` | Core D1 migrations, seed SQL, shared Worker API routes, position rebuild logic, provider parsers |
+| `worker/` | Hono Worker, Cloudflare Access auth, 5-tier role middleware, audit helpers, updater routes |
+| `desktop/` | Tauri 2 Rust native layer, keychain secrets, capabilities, Settings UI |
+| `scripts/` | Migration gatherer, 4-layer verification scripts, desktop build and release tools |
 
-## Deploying
+## Documentation
 
-Needs the Cloudflare account, Access app and D1 databases from `docs/04-login-and-audit.md`. Then fill the placeholders in `wrangler.jsonc`, run `npm run db:migrate:prod` and `npm run deploy`.
+- [AGENTS.md](AGENTS.md) is the agent entry point, invariants, and pre-push policy.
+- [docs/architecture.md](docs/architecture.md) covers data flow, local sync, external sources, auth, roles, and the D1 schema.
+- [docs/features-and-ui.md](docs/features-and-ui.md) covers commands, the feature contract, the 23-feature catalog, themes, and windows.
+- [docs/desktop-and-ops.md](docs/desktop-and-ops.md) covers Tauri, the updater, local dev, Cloudflare deployment, and release workflows.

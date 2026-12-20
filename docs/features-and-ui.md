@@ -1,0 +1,113 @@
+# Features, commands, and UI rules
+
+## Command system
+
+Every page opens from the command bar using `COMMAND [TICKER] [SUBPAGE] [key=value ...]`. Input is case-insensitive and normalized to upper case (`shell/commands/parse.ts`).
+
+1. If the first word matches a registered command or alias, parsing continues with the remaining words.
+2. Otherwise, the first word is looked up as a ticker. A match updates the active ticker for the focused window's link group; a miss opens search results.
+3. The next word is a ticker if the manifest accepts one and a security matches, else it is checked as a sub-page.
+4. Words containing `=` parse as options. Unknown options are ignored with a one-line notice.
+5. An unknown sub-page opens the feature's sub-page menu.
+
+Reserved shell words (`shell/commands/reserved.ts`) are `HELP`, `GO`, `MENU`, `LAYOUT`, `LOGOUT`, and `SET`. Features also cannot claim `KEYS` (the `HELP KEYS` topic). `LAYOUT` reserves subcommands `SAVE`, `DELETE`, and `RESET`.
+
+Window state maps to URLs as `/<cmd>/<TICKER>/<subpage>?k=v`. Windows may belong to one of four link groups (`link1` to `link4`) or none. Setting a ticker updates every linked window whose manifest accepts a ticker.
+
+## Feature contract
+
+Every feature lives in `features/<group>/<cmd-lowercase>/`, where `<group>` is `analytics`, `operations`, or `reference`.
+
+- `manifest.ts` exports `defineFeature(...)` with command, aliases, title, description, group, owner, ticker rule (`"none" | "optional" | "required"`), subpages, options, examples, reads, writes, and `minRole`.
+- `pages/` holds one React component per sub-page receiving `FeaturePageProps` (`ticker`, `subpage`, `options`).
+- `api.ts` (optional) exports a Hono sub-app mounted under `/api/<cmd>/*` in `worker/index.ts`.
+- `migrations/` (optional) holds numbered SQL files creating `<cmd>_*` tables.
+- `tests/` (optional) holds unit and API tests.
+
+`shell/commands/registry.ts` loads every manifest at build time via `import.meta.glob`, and `shell/commands/manifests.check.test.ts` fails if commands or aliases collide, use reserved words, miss default sub-page `""`, mismatch folder group, or fail to export a default component. `HELP <COMMAND>` is generated from the manifest.
+
+Rules for feature code:
+
+- Use `@shared/ui` components and `@shared/api/client`. Do not call external `fetch` from screen code.
+- Route external links through `openExternalUrl()` from `@shared/platform`, never raw `target="_blank"`.
+- Use theme tokens only; never write colour literals outside `shared/theme/`.
+- Read shared data through core API routes rather than raw SQL on core tables inside feature `api.ts`.
+- Attach listeners to the window element's `ownerDocument` instead of global `window` or `document` so pages stay ready for OS pop-out windows.
+- Support window sizes down to 240 by 160 px with scrolling tables and resizing charts.
+
+Checklist for adding a feature:
+
+1. Create `features/<group>/<cmd>/manifest.ts` and `pages/`.
+2. If the feature has `api.ts`, import and mount it in `featureMounts` in `worker/index.ts`.
+3. If the feature has `migrations/*.sql`, append its key to `LOCKED_KEYS` in `scripts/gather-migrations.mjs`.
+4. Add `/features/<group>/<cmd>/` to `CODEOWNERS`.
+5. If adding a new external source, wire 4-way parity (`native.rs`, `vite.config.ts`, `shared/platform/index.ts`, `shared/devicedata/platformFetch.ts`) and add a probe in `scripts/verify-live-sources.mjs`.
+6. Add a Command Bar smoke check (and a D1 write and delete round-trip if stateful) in `scripts/verify-e2e.mjs`.
+
+## Feature catalog
+
+Read each feature's `manifest.ts` for exact sub-pages, options, and examples.
+
+| Command | Alias | Group | Ticker | Min role | API/DB | Purpose |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ATTR` | `PERF` | `analytics` | `none` | `view` | yes | TWR/XIRR returns, drawdowns, monthly matrices, Brinson attribution, benchmarks, exposure. |
+| `BTST` | `BACK` | `analytics` | `none` | `view` | yes | Client-side strategy backtester with allocation modes, rebalance drag, IS/OOS splits, saved presets. |
+| `CAL` | `SCHED` | `analytics` | `optional` | `view` | yes | Event calendar merging macro releases, earnings, dividends, corp actions, catalysts, Polymarket, team events. |
+| `COMP` | `PEERS` | `analytics` | `optional` | `view` | yes | Peer comparable multiples, margins, growth, benchmarks, and shared peer groups. |
+| `DCF` | `VAL` | `analytics` | `optional` | `view` | yes | 5Y/10Y DCF models, WACC build-up, reverse DCF, sensitivity matrices, football field, saved models. |
+| `EQS` | `SCAN` | `analytics` | `none` | `view` | yes | Multi-factor equity screener and cross-sectional ranker with CSV export and saved screens. |
+| `ERN` | `EARN` | `analytics` | `optional` | `view` | yes | Earnings surprises, post-earnings drift, earnings calendar, Piotroski/Altman/Beneish scores, notes. |
+| `HEDGE` | `HDG` | `analytics` | `optional` | `view` | yes | Beta, R-squared, hedge ratios, correlation matrices, stress tests, Black-Scholes option payoffs. |
+| `MACRO` | `MCR` | `analytics` | `none` | `view` | yes | US Treasury yield curve, spreads, Fiscal Data, optional FRED series, FX monitor, regime notes. |
+| `MON` | `WATCH` | `analytics` | `optional` | `view` | yes | Multi-horizon watchlists with sparklines, 52W range distance, treemap heatmaps, movers. |
+| `NEWS` | `FEED` | `analytics` | `optional` | `view` | yes | Equity and market headlines, SEC Form 4, 13D/13G, 8-K events, and team pinned notes. |
+| `OPTS` | `OPT` | `analytics` | `optional` | `view` | yes | 15m delayed US options chains (IV, Greeks, expected move, max pain), skew, payoff builder. |
+| `OWN` | `HOLD` | `analytics` | `optional` | `view` | yes | Institutional holder concentration, activist filings, watch lists, short interest, capital allocation. |
+| `POLY` | `PRED` | `analytics` | `optional` | `view` | yes | Polymarket search, probability history charts, and ticker/book catalyst links. |
+| `REBAL` | `ALLOC` | `analytics` | `none` | `view` | yes | Drift tracking, MVO/risk-parity/Black-Litterman optimization, FIFO/LIFO/HIFO tax lots, wash sales. |
+| `RISK` | `VAR` | `analytics` | `none` | `view` | yes | Historical, Parametric, and Monte Carlo VaR/CVaR, stress tests, liquidity days, risk limits. |
+| `THESIS` | `MEMO` | `analytics` | `optional` | `view` | yes | Structured investment memos, bull/base/bear cases, variant perception, kill criteria, IC log. |
+| `ALERT` | `ALRT` | `operations` | `optional` | `view` | yes | Price, valuation, filing, and risk alert rules with cooldowns and acknowledged log. |
+| `CORP` | `CA` | `operations` | `optional` | `view` | core | Corporate actions (splits, dividends, ticker changes), dividend projection, daily NAV ledger. |
+| `TRADE` | `BOOK` | `operations` | `optional` | `view` | core | Paper execution ticket with FX autofill, sizing modes, pre-trade checks, approvals, blotter. |
+| `USERS` | none | `operations` | `none` | `admin` | core | User directory, role changes, deactivation, and optional Cloudflare Access allow list sync. |
+| `PORT` | none | `reference` | `optional` | `view` | core | Portfolio NAV, cash, short proceeds, exposure, allocations, benchmark chart, holdings, settings. |
+| `SEC` | none | `reference` | `optional` | `view` | core | Ticker search, `DES`, `GP` price chart, `PRICE` daily closes, `FA` EDGAR financials, `FIL` filings, `ADD`/`EDIT`. |
+
+## Design philosophy, theme tokens, and UI rules
+
+The terminal looks like one dense, minimal black, white, and blue workspace. Avoid drop shadows, border radii over 2 px, gradients, and animations longer than a 100 ms fade. Blue (`accent`) marks focus, selection, links, and key totals. Green (`up`) and red (`down`) mean positive and negative changes only, always paired with `+` or `-` signs.
+
+`shared/theme/themes.ts` defines `light` (default) and `dark` themes across all 18 tokens (`bg`, `surface`, `border`, `text`, `textMuted`, `accent`, `accentSoft`, `up`, `down`, `stale`, `link1` to `link4`, `chart1` to `chart4`), exposed as `--color-*` CSS variables. `shared/theme/themes.test.ts` checks at least 4.5 to 1 text contrast. ESLint blocks colour literals outside `shared/theme/`. Charts read colours with `useThemeColours()`.
+
+- Typography uses Arial throughout. Numbers use `font-variant-numeric: tabular-nums` and right alignment. Sizes are 12 px cells, 13 px body, 15 px window titles, and 18 px page headings.
+- Formatting uses `1,250,300.00 GBP` (`1.25m GBP` short), `+1.27%`, `10 Dec 2026`, and `14:05 UK`. Never display UTC on screen.
+- Required states from `shared/ui/` are `LoadingRows` (never a bare spinner), `EmptyState` (why empty and what to type next), `ErrorState` (what failed and a Retry button), stale grey text with age in the status bar, 409 conflicts keeping unsaved input, and permission messages naming the required role.
+- Tables use sticky bold `surface` headers, 22 px rows, no zebra stripes, 1 px `border` group dividers, and bold totals rows with the key total in `accent`.
+- Charts use `chart1` to `chart4` in order and include a title, units, and a source line.
+
+## Window system, layouts, and shortcuts
+
+Zustand (`shell/windows/windowsStore.ts`) owns window ids, commands, sub-pages, options, tickers, link groups, and focus. Dockview (`shell/windows/Dock.tsx`) owns geometry (splits, sizes, tab stacks, floating groups, and maximise).
+
+- Each window title bar doubles as the drag handle and shows command, ticker, sub-page, link dot, update time, and close. Sub-page tabs sit inside the window under the title bar. The status bar shows source, age, and row count.
+- Dividers are 1 px `border` (`accent` on hover or drag) with a 6 px grab zone. Minimum window size is 240 by 160 px. Floating windows carry a 1 px `accent` border and no shadow. OS pop-out windows are deferred.
+- `Enter` splits the focused window along its longer side. `Shift+Enter` replaces it. `Alt+Enter` opens a tab in its group.
+- The current layout autosaves locally and to D1 `user_layouts` as `_current` (un-audited). Named commands (`LAYOUT`, `LAYOUT SAVE <name>`, `LAYOUT <name>`, `LAYOUT DELETE <name>`, `LAYOUT RESET`) are audited. Built-in presets in `shell/windows/presets.ts` are `BOOK`, `REF`, `RESEARCH`, `PMDESK`, `RISKHEDGE`, `OPTIONS`, `MACROPOLY`, and `CALENDAR`. Personal layouts override presets with the same name.
+
+| Key | Action |
+| --- | --- |
+| Any letter | Focus command bar |
+| `Tab` | Accept autocomplete suggestion |
+| `Up` / `Down` | Command history when bar is empty |
+| `Esc` | Close focused window or clear command bar |
+| `Ctrl+1` to `9` | Focus window 1 to 9 |
+| `Ctrl+Left` / `Ctrl+Right` | Previous and next sub-page tab |
+| `F1` | Help for current page |
+| `Alt+Arrow` / `Alt+Shift+Arrow` | Focus or move window in that direction |
+| `Alt+=` / `Alt+-` | Grow or shrink focused window |
+| `Alt+M` | Maximise or restore focused window |
+| `Alt+F` | Float or dock focused window |
+| `Alt+[` / `Alt+]` | Previous and next tab in group |
+
+Shortcuts match physical keys. On macOS, `Alt` is Option and `Ctrl` is Control (`HELP KEYS` renders platform-specific names).

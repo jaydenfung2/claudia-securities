@@ -1,29 +1,46 @@
-# Agent & Contributor Verification Rules
+# Claudia Securities terminal
 
-Before pushing any feature, bug fix, or native desktop change to `experimental` or `main`, **every agent and contributor must run the local verification stack**:
+A command-driven, Bloomberg-style portfolio management terminal for a small team. It runs as an app-first Tauri 2 desktop application with bundled React screens, a synced IndexedDB cache, and a Rust native network layer, backed by one Cloudflare Worker and D1 database for shared fund data and writes. Every feature lives in an isolated folder, the UI uses minimal black, white, and blue with zero decoration, and offline mode is read-only.
 
-## Required Pre-Push Checklist
+## Repository map
 
-1. **Layer 1 — Static, Parity, Unit & Rust (`npm run verify:static`)**
-   - Runs TypeScript typecheck (browser + worker), ESLint (including theme-token color rules), `db:gather`, `scripts/verify-parity.mjs` (Tauri Rust ↔ Vite proxy ↔ TypeScript platform ↔ Worker feature mounts ↔ `CODEOWNERS` ↔ no raw `target="_blank"` external links), Vitest, and `cargo test`.
-2. **Layer 2 — Live External Source Contracts (`npm run verify:live`)**
-   - Calls every external data source (`polymarket-gamma`, `polymarket-clob`, `nasdaq-api`, `google-news`, `treasury`, `fiscaldata`, `sec-data`, `sec-www`, optional `fred`) using `native.rs`'s **exact same-host HTTPS redirect policy and headers**, asserting live payloads and data-quality invariants (e.g., no closed/decided Polymarket events, real Nasdaq options chains).
-3. **Layer 3 — Full-Stack Local D1 + Live UI E2E (`npm run verify:e2e`)**
-   - Migrates & seeds local D1, starts `vite` on a dedicated port, drives the real Command Bar in headless Chromium via Playwright across all features, tests external link interception (`openExternalUrl`), tests real D1 write/delete round-trips, and asserts zero console/page errors or `ErrorState` banners.
-4. **Umbrella Command**
-   ```bash
-   npm run verify:prepush -- --e2e
-   ```
-5. **Layer 4 — Local Desktop Build (`npm run app:build`)**
-   - Run locally whenever `desktop/` changes or before cutting a release. Avoid using GitHub Actions for building (do **not** burn GitHub Actions credits/minutes, especially macOS runners at 10× quota; automatic desktop builds on `experimental` are disabled).
+| Path | Responsibility |
+| --- | --- |
+| `shell/` | Command bar, parser, `import.meta.glob` manifest registry (`shell/commands/`), Dockview window manager and presets (`shell/windows/`), auth gate, version watcher, and built-in pages (`HELP`, `MENU`, `LAYOUT`). |
+| `shared/` | Theme tokens (`shared/theme/themes.ts`), UI kit (`shared/ui/`), API client (`shared/api/client.ts`), IndexedDB local data and sync (`shared/local/`), device-side market and SEC handlers (`shared/devicedata/`), platform bridge (`shared/platform/`), decimal and formatting helpers. |
+| `features/<group>/<cmd>/` | 23 isolated features across `analytics`, `operations`, and `reference`. Each holds `manifest.ts` and `pages/`, plus optional `api.ts`, `migrations/`, and `tests/`. |
+| `core/` | Core D1 migrations (`core/migrations/`), seed SQL (`core/seed/`), shared Worker API routes (`core/api/` for portfolio, trades, securities, corp, prices, layouts, users, sync, and Cloudflare Access sync), position rebuild logic, and market provider parsers reused on-device. |
+| `worker/` | Hono Worker entrypoint (`worker/index.ts`), Cloudflare Access JWT auth and 5-tier role middleware (`worker/auth/`), D1 audit helpers (`worker/db/audit.ts`), and desktop updater routes (`worker/desktop.ts`). |
+| `desktop/` | Tauri 2 Rust native layer (`desktop/src-tauri/src/`), keychain secrets, capabilities and permissions, bundled Settings UI (`desktop/ui/`), and updater public key (`desktop/updater-pubkey.txt`). |
+| `scripts/` | Migration gatherer (`gather-migrations.mjs`), 4-layer verification suite (`verify-parity.mjs`, `verify-static.mjs`, `verify-live-sources.mjs`, `verify-e2e.mjs`, `verify-prepush.mjs`), and desktop build, upload, and release scripts (`scripts/desktop/`). |
 
-## GitHub Actions & Experimental Build Policy
-- Avoid using GitHub Actions for building. Do **not** manually trigger `.github/workflows/desktop-release.yml` (`workflow_dispatch`) on `experimental`.
-- For all `experimental` builds, build locally and push/upload directly to GitHub:
-  - Desktop: run `npm run app:build` locally (unsigned builds are fine for `experimental`), then run `npm run app:upload` to upload the installer to a draft GitHub Release alongside your normal `git push`.
-  - Web/Worker: run `npm run build` locally (or deploy locally if needed) rather than relying on CI builds.
+TypeScript path aliases defined in `tsconfig.json` are `@shared/*`, `@shell/*`, and `@features/*`.
 
-## Adding a New Feature or External Source
-- Update `scripts/verify-live-sources.mjs` with a live contract probe for any new external source.
-- Add a screen smoke check (and D1 write/delete round-trip if the feature writes to D1) in `scripts/verify-e2e.mjs`.
-- Never use raw `target="_blank"` on external URLs in React components; always route external links through `openExternalUrl()` from `@shared/platform`.
+## Non-negotiable invariants
+
+- External network calls go through `shared/api/client.ts` or `getPlatform().external(source, path)`. Screens do not call `fetch` on outside hosts directly. Adding an external source requires 4-way parity across `desktop/src-tauri/src/native.rs`, `vite.config.ts`, `shared/platform/index.ts`, and `shared/devicedata/platformFetch.ts`, plus a contract probe in `scripts/verify-live-sources.mjs`.
+- External links in React components use `openExternalUrl()` from `@shared/platform`. Do not use raw `target="_blank"` on external URLs.
+- Colours come from `shared/theme/themes.ts` only. ESLint rejects colour literals outside `shared/theme/`. Charts read colours through `useThemeColours()`.
+- Roles follow `view < research < trade < pm < admin`. The server derives `created_by` from the verified login, checks optimistic locking `version` (returning 409 on conflict), writes an `audit_log` row in the same D1 batch, and never deletes records (cancel, supersede, or deactivate instead). Offline writes are disabled and never queued.
+- Features register through `manifest.ts` using `defineFeature`. Mount any feature `api.ts` in `worker/index.ts`, add the folder to `CODEOWNERS`, append new SQL migration keys to `LOCKED_KEYS` in `scripts/gather-migrations.mjs` without reordering existing keys, and add smoke checks (plus D1 write and delete round-trips when stateful) in `scripts/verify-e2e.mjs`. Schema migrations only add columns.
+- Timestamps are stored as UTC ISO 8601 strings and displayed in UK time (`Europe/London`). Booked amounts use decimal strings or minor-unit integers rather than floats. London securities use `GBX` (pence, equal to 0.01 GBP).
+
+## Reference docs
+
+Read only the doc that matches the task.
+
+- [docs/architecture.md](docs/architecture.md) covers data flow, IndexedDB local sync, Worker and D1 schema, external market and SEC sources, auth, roles, and audit rules. Read it before changing API routing, sync, database tables, auth, or external data providers.
+- [docs/features-and-ui.md](docs/features-and-ui.md) covers command grammar, the feature contract, the 23-feature catalog, theme tokens, UI states, and the Dockview window and layout system. Read it before adding or editing features, commands, themes, shared UI, or window behavior.
+- [docs/desktop-and-ops.md](docs/desktop-and-ops.md) covers the Tauri 2 native layer, keychain secrets, updater, local dev, Cloudflare Access and deployment, and release workflows. Read it before changing `desktop/`, deploy config, or release scripts.
+
+## Pre-push verification and build policy
+
+Run the local verification stack before pushing any feature, bug fix, or native desktop change to `experimental` or `main`.
+
+1. Layer 1 (`npm run verify:static`) runs browser and worker TypeScript typechecks, ESLint (including theme-token rules), `db:gather`, `scripts/verify-parity.mjs`, Vitest, and `cargo test` when Rust is installed.
+2. Layer 2 (`npm run verify:live`) calls every external source (`polymarket-gamma`, `polymarket-clob`, `nasdaq-api`, `google-news`, `treasury`, `fiscaldata`, `sec-data`, `sec-www`, and optional `fred`) using the same-host HTTPS redirect policy and headers from `native.rs`, then checks live payload invariants.
+3. Layer 3 (`npm run verify:e2e`) migrates and seeds local D1, starts `vite` on a dedicated port, drives the Command Bar in headless Chromium via Playwright across features, tests `openExternalUrl` link interception, runs D1 write and delete round-trips, and asserts zero console errors, page errors, or `ErrorState` banners.
+4. Run Layers 1 through 3 together with `npm run verify:prepush -- --e2e`.
+5. Layer 4 (`npm run app:build`) builds the desktop app locally. Run it whenever `desktop/` changes or before cutting a release.
+
+GitHub Actions build policy keeps CI minutes low. Do not manually trigger `.github/workflows/desktop-release.yml` (`workflow_dispatch`) on `experimental`. Automatic desktop builds on `experimental` are disabled because macOS runners consume 10x quota. For `experimental`, build the desktop app locally with `npm run app:build` (unsigned is fine), upload it to a draft GitHub Release with `npm run app:upload`, and run `npm run build` locally for web and Worker verification.
