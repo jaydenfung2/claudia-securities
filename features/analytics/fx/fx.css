@@ -1,0 +1,117 @@
+/* FX Analytics styles. Colours come exclusively from var(--color-*) theme tokens. */
+.fx-matrix-wrap {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.fx-matrix-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  text-align: right;
+}
+
+.fx-matrix-btn:hover {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
+.fx-matrix-row--active td:first-child {
+  color: var(--color-accent);
+}
+
+.fx-badge {
+  display: inline-block;
+  font-size: 10px;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  color: var(--color-text-muted);
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.fx-badge--stale {
+  color: var(--color-stale);
+  border-color: var(--color-stale);
+}
+
+.fx-badge--accent {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.fx-badge--err {
+  color: var(--color-down);
+  border-color: var(--color-down);
+}
+
+.fx-chart-box {
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  background: var(--color-bg);
+}
+
+.fx-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.fx-chart-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.fx-chart-source {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.fx-pair-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.fx-exp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 100px;
+}
+
+.fx-exp-bar__track {
+  position: relative;
+  flex: 1;
+  height: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.fx-exp-bar__fill {
+  height: 100%;
+  background: var(--color-chart1);
+}
+
+.fx-exp-bar__fill--neg {
+  background: var(--color-down);
+}
+
+.fx-exp-bar__fill--pos {
+  background: var(--color-up);
+}
