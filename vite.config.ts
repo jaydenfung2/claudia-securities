@@ -54,6 +54,10 @@ const EXTERNAL_BASES = {
   fiscaldata: "https://api.fiscaldata.treasury.gov",
   fred: "https://api.stlouisfed.org",
   yahoo: "https://query2.finance.yahoo.com",
+  ecb: "https://data-api.ecb.europa.eu",
+  boe: "https://www.bankofengland.co.uk",
+  "mof-jp": "https://www.mof.go.jp",
+  boc: "https://www.bankofcanada.ca",
 } as const;
 
 function externalProxy(): Record<string, ProxyOptions> {
@@ -91,6 +95,11 @@ function externalProxy(): Record<string, ProxyOptions> {
             proxyReq.setHeader("Referer", "https://www.cboe.com/");
             proxyReq.setHeader("Accept", "application/json");
             proxyReq.removeHeader("origin");
+          } else if (source === "ecb" || source === "boe" || source === "mof-jp" || source === "boc") {
+            proxyReq.setHeader("User-Agent", "Claudia Securities");
+            proxyReq.setHeader("Accept", "*/*");
+            proxyReq.removeHeader("origin");
+            proxyReq.removeHeader("referer");
           } else if (source === "nasdaq-api") {
             proxyReq.setHeader(
               "User-Agent",

@@ -38,7 +38,16 @@ export interface YahooOwnershipItem {
   pctChange?: YahooRawField;
 }
 
+export interface YahooAssetProfile {
+  sector?: string;
+  industry?: string;
+  country?: string;
+  website?: string;
+  longBusinessSummary?: string;
+}
+
 export interface YahooQuoteSummaryResult {
+  assetProfile?: YahooAssetProfile;
   earningsHistory?: { history?: YahooEarningsHistoryItem[] };
   earningsTrend?: { trend?: YahooEarningsTrendItem[] };
   institutionOwnership?: { ownershipList?: YahooOwnershipItem[] };
@@ -63,9 +72,11 @@ export interface YahooQuoteSummaryResult {
 }
 
 const TTL_MS = 2 * 60_000;
-const MODULES = "earningsHistory,earningsTrend,institutionOwnership,defaultKeyStatistics,calendarEvents";
+const PROFILE_TTL_MS = 7 * 24 * 60 * 60_000;
+const MODULES = "assetProfile,earningsHistory,earningsTrend,institutionOwnership,defaultKeyStatistics,calendarEvents";
 const cache = new Map<string, { at: number; value: YahooQuoteSummaryResult | null }>();
 const inflight = new Map<string, Promise<YahooQuoteSummaryResult | null>>();
+const profileMemCache = new Map<string, { at: number; value: YahooAssetProfile | null }>();
 
 function normalizeSymbol(raw: string): string | null {
   const s = raw.trim().toUpperCase();
@@ -127,7 +138,43 @@ export async function fetchYahooEarningsCalendar(date: string, end?: string): Pr
   }
 }
 
+export async function fetchAssetProfile(symbol: string): Promise<YahooAssetProfile | null> {
+  const clean = normalizeSymbol(symbol);
+  if (!clean) return null;
+  const mem = profileMemCache.get(clean);
+  if (mem && Date.now() - mem.at <= PROFILE_TTL_MS) return mem.value;
+
+  const blobKey = `sec/profile/${clean}.json`;
+  try {
+    const { dbGet, dbPutMany, hasIndexedDb } = await import("@shared/local/db");
+    if (hasIndexedDb()) {
+      const row = await dbGet<{ key: string; text: string }>("blobs", blobKey);
+      if (row?.text) {
+        const parsed = JSON.parse(row.text) as { at: number; value: YahooAssetProfile | null };
+        if (parsed && typeof parsed.at === "number" && Date.now() - parsed.at <= PROFILE_TTL_MS) {
+          profileMemCache.set(clean, parsed);
+          return parsed.value;
+        }
+      }
+    }
+    const summary = await fetchYahooQuoteSummary(clean);
+    const value = summary?.assetProfile ?? null;
+    const entry = { at: Date.now(), value };
+    profileMemCache.set(clean, entry);
+    if (hasIndexedDb() && value) {
+      await dbPutMany("blobs", [{ key: blobKey, text: JSON.stringify(entry) }]).catch(() => {});
+    }
+    return value;
+  } catch {
+    const summary = await fetchYahooQuoteSummary(clean);
+    const value = summary?.assetProfile ?? null;
+    profileMemCache.set(clean, { at: Date.now(), value });
+    return value;
+  }
+}
+
 export function clearYahooSummaryCache(): void {
   cache.clear();
   inflight.clear();
+  profileMemCache.clear();
 }

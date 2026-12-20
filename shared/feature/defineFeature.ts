@@ -32,6 +32,12 @@ export interface FeatureManifest {
   /** One or two sentences, shown on the HELP page. */
   description: string;
   group: FeatureGroup;
+  /** Optional display category for modular MENU grouping (falls back to group). */
+  menuCategory?: string;
+  /** Optional sort order inside its MENU category. */
+  menuOrder?: number;
+  /** Optional extra search keywords for MENU and Command Bar discovery. */
+  keywords?: string[];
   /** GitHub handle of the owner. */
   owner: string;
   ticker: TickerRule;

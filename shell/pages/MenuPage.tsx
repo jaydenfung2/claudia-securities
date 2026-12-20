@@ -4,9 +4,10 @@ import { useWindowsStore } from "@shell/windows/windowsStore";
 import "./pages.css";
 
 /** Sub-page list for a feature. Choosing one opens it in the same window. */
-export function MenuPage({ windowId, command }: { windowId: string; command: string }) {
-  const manifest = useRegistry().resolve(command);
+export function MenuPage({ windowId, command }: { windowId: string; command: string | null }) {
+  const manifest = useRegistry().resolve(command ?? "");
   const navigate = useWindowsStore((s) => s.navigate);
+  if (!command) return <EmptyState>Terminal menu loading.</EmptyState>;
   if (!manifest) return <EmptyState>{command} is not available.</EmptyState>;
   return (
     <div className="page" data-testid="menu-page">

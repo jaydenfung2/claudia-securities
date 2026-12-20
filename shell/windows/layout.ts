@@ -71,7 +71,9 @@ function isContent(x: unknown): x is WindowContent {
         Object.values(x.options).every((v) => typeof v === "string")
       );
     case "menu":
-      return typeof x.command === "string";
+      return isStringOrNull(x.command) && (x.group === undefined || typeof x.group === "string");
+    case "go":
+      return true;
     case "help":
       return isStringOrNull(x.command);
     case "search":

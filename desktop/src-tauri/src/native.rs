@@ -213,6 +213,10 @@ pub fn external_base(source: &str) -> Option<&'static str> {
         "fiscaldata" => Some("https://api.fiscaldata.treasury.gov"),
         "fred" => Some("https://api.stlouisfed.org"),
         "yahoo" => Some("https://query2.finance.yahoo.com"),
+        "ecb" => Some("https://data-api.ecb.europa.eu"),
+        "boe" => Some("https://www.bankofengland.co.uk"),
+        "mof-jp" => Some("https://www.mof.go.jp"),
+        "boc" => Some("https://www.bankofcanada.ca"),
         _ => None,
     }
 }
@@ -389,6 +393,10 @@ fn apply_external_headers(mut req: reqwest::RequestBuilder, source: &str, contac
         req = req
             .header("Referer", "https://www.cboe.com/")
             .header(ACCEPT, "application/json");
+    } else if matches!(source, "ecb" | "boe" | "mof-jp" | "boc") {
+        req = req
+            .header(USER_AGENT, "Claudia Securities")
+            .header(ACCEPT, "*/*");
     } else if source == "nasdaq-api" {
         // Akamai on api.nasdaq.com tarpits HTTP/1.1 requests missing Accept-Encoding, Sec-Fetch-Mode, or Connection: keep-alive.
         req = req

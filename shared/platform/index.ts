@@ -36,7 +36,15 @@ export type ExternalSource =
   /** https://api.stlouisfed.org (FRED macro series; optional user api_key). */
   | "fred"
   /** https://query2.finance.yahoo.com (Yahoo Finance quoteSummary & earnings calendar; native/dev manages cookie+crumb). */
-  | "yahoo";
+  | "yahoo"
+  /** https://data-api.ecb.europa.eu (ECB Euro Area yield curve and policy rates). */
+  | "ecb"
+  /** https://www.bankofengland.co.uk (Bank of England Bank Rate and UK Gilt yields). */
+  | "boe"
+  /** https://www.mof.go.jp (Japan Ministry of Finance JGB yield curve CSV). */
+  | "mof-jp"
+  /** https://www.bankofcanada.ca (Bank of Canada Valet benchmark yields and policy rate). */
+  | "boc";
 
 export interface RawResponse {
   status: number;

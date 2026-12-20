@@ -36,7 +36,9 @@ function titleParts(w: WindowState): { main: string[]; detail: string[] } {
     case "open":
       return { main: [c.command, w.ticker ?? ""].filter(Boolean), detail: [c.subpage].filter(Boolean) };
     case "menu":
-      return { main: [c.command, w.ticker ?? ""].filter(Boolean), detail: ["MENU"] };
+      return { main: [c.command ?? "MENU", w.ticker ?? ""].filter(Boolean), detail: c.command ? ["MENU"] : c.group ? [c.group] : [] };
+    case "go":
+      return { main: ["GO"], detail: [] };
     case "help":
       return { main: ["HELP", c.command ?? ""].filter(Boolean), detail: [] };
     case "search":
@@ -186,6 +188,9 @@ function FrameInner({ win }: { win: WindowState }) {
       break;
     case "menu":
       body = <MenuPage windowId={win.id} command={c.command} />;
+      break;
+    case "go":
+      body = <div className="page" data-testid="go-page">GO</div>;
       break;
     case "help":
       body = <HelpPage command={c.command} windowId={win.id} />;

@@ -16,6 +16,10 @@ const SOURCES: Readonly<Record<string, ExternalSource>> = {
   "api.fiscaldata.treasury.gov": "fiscaldata",
   "api.stlouisfed.org": "fred",
   "query2.finance.yahoo.com": "yahoo",
+  "data-api.ecb.europa.eu": "ecb",
+  "www.bankofengland.co.uk": "boe",
+  "www.mof.go.jp": "mof-jp",
+  "www.bankofcanada.ca": "boc",
 };
 
 /**
