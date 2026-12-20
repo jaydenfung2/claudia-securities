@@ -3,6 +3,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { OptionsContext } from "@shared/ui";
 import { mockFetch, signIn } from "@shared/testing/mockFetch";
+import type { FundamentalsResponse, ReportedStatementsResponse } from "@shared/api";
+import { buildFaAllSheets, faExportFilename, sliceReportedStatement } from "../fa";
 import Fa, { readFaOptions } from "../pages/Fa";
 import Fil from "../pages/Fil";
 import { emptyFundamentals, filingsResponse, fundamentals, nvda, quote, quotes, resetMarket } from "./fixtures";
@@ -31,11 +33,14 @@ const cellsOf = (name: string) => within(rowOf(name)).getAllByRole("cell").map((
 
 describe("SEC FA", () => {
   it("reads options with defaults", () => {
-    expect(readFaOptions({})).toEqual({ view: "SUM", period: "A", years: 5, mode: "reported" });
-    expect(readFaOptions({ view: "ratio", period: "q", years: "10", mode: "std" })).toEqual({ view: "RATIO", period: "Q", years: 10, mode: "std" });
-    expect(readFaOptions({ view: "eq" })).toEqual({ view: "EQ", period: "A", years: 5, mode: "reported" });
-    expect(readFaOptions({ view: "notes" })).toEqual({ view: "NOTES", period: "A", years: 5, mode: "reported" });
-    expect(readFaOptions({ view: "zzz", years: "7", mode: "bogus" })).toEqual({ view: "SUM", period: "A", years: 5, mode: "reported" });
+    expect(readFaOptions({})).toEqual({ view: "SUM", period: "A", years: 5, periods: "5", mode: "reported" });
+    expect(readFaOptions({ view: "ratio", period: "q", years: "10", mode: "std" })).toEqual({ view: "RATIO", period: "Q", years: 10, periods: "12", mode: "std" });
+    expect(readFaOptions({ period: "q", periods: "16" })).toEqual({ view: "SUM", period: "Q", years: 5, periods: "16", mode: "reported" });
+    expect(readFaOptions({ period: "a", periods: "all" })).toEqual({ view: "SUM", period: "A", years: 5, periods: "ALL", mode: "reported" });
+    expect(readFaOptions({ period: "a", periods: "3" })).toEqual({ view: "SUM", period: "A", years: 5, periods: "3", mode: "reported" });
+    expect(readFaOptions({ view: "eq" })).toEqual({ view: "EQ", period: "A", years: 5, periods: "5", mode: "reported" });
+    expect(readFaOptions({ view: "notes" })).toEqual({ view: "NOTES", period: "A", years: 5, periods: "5", mode: "reported" });
+    expect(readFaOptions({ view: "zzz", years: "7", mode: "bogus" })).toEqual({ view: "SUM", period: "A", years: 5, periods: "5", mode: "reported" });
   });
 
   it("shows the annual summary with periods, values and a TTM column", async () => {
@@ -115,8 +120,103 @@ describe("SEC FA", () => {
     await screen.findByText("Revenue");
     await userEvent.click(within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: "IS" }));
     await userEvent.click(within(screen.getByRole("group", { name: "Period" })).getByRole("button", { name: "Quarterly" }));
-    await userEvent.click(within(screen.getByRole("group", { name: "Years" })).getByRole("button", { name: "10" }));
-    expect(setOptions.mock.calls).toEqual([[{ view: "IS" }], [{ period: "Q" }], [{ years: "10" }]]);
+    await userEvent.click(within(screen.getByRole("group", { name: "Periods" })).getByRole("button", { name: "10" }));
+    expect(setOptions.mock.calls).toEqual([[{ view: "IS" }], [{ period: "Q" }], [{ periods: "10" }]]);
+  });
+
+  it("shows Periods toggle for both Annual and Quarterly and renders Export buttons", async () => {
+    mockFetch(routes());
+    const setOptions = vi.fn();
+    render(
+      <OptionsContext.Provider value={setOptions}>
+        <Fa {...props({ period: "Q" })} />
+      </OptionsContext.Provider>,
+    );
+    await screen.findByText("Revenue");
+    const periodsGroup = within(screen.getByRole("group", { name: "Periods" }));
+    for (const lbl of ["4", "8", "12", "16", "All"]) {
+      expect(periodsGroup.getByRole("button", { name: lbl })).toBeTruthy();
+    }
+    await userEvent.click(periodsGroup.getByRole("button", { name: "8" }));
+    expect(setOptions).toHaveBeenCalledWith({ periods: "8" });
+    expect(screen.getByRole("button", { name: "Export Excel" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export All (.xlsx)" })).toBeTruthy();
+  });
+
+  it("slices reported statements and builds Excel filenames and multi-sheet exports", () => {
+    const stmt = {
+      kind: "IS" as const,
+      title: "Income Statement",
+      unitNote: "$ in Millions",
+      columns: [
+        { label: "FY2022", endDate: "2022-12-31", span: "12M" },
+        { label: "FY2023", endDate: "2023-12-31", span: "12M" },
+        { label: "FY2024", endDate: "2024-12-31", span: "12M" },
+      ],
+      rows: [
+        {
+          key: "rev",
+          label: "Revenue",
+          tag: "us-gaap_Revenues",
+          isCustom: false,
+          isAbstract: false,
+          isTotal: false,
+          level: 0,
+          values: [10, 20, 30],
+          display: ["10", "20", "30"],
+        },
+      ],
+    };
+    const sliced = sliceReportedStatement(stmt, "4");
+    expect(sliced.columns).toHaveLength(3);
+    const sliced2 = sliceReportedStatement({ ...stmt, columns: [...stmt.columns, { label: "FY2025", endDate: "2025-12-31", span: "12M" }], rows: [{ ...stmt.rows[0]!, values: [10, 20, 30, 40], display: ["10", "20", "30", "40"] }] }, "3");
+    expect(sliced2.columns.map((c) => c.label)).toEqual(["FY2023", "FY2024", "FY2025"]);
+    expect(sliced2.rows[0]?.values).toEqual([20, 30, 40]);
+
+    expect(faExportFilename("nvda", "IS", "Q")).toBe("NVDA_FA_IS_Q.xlsx");
+    expect(faExportFilename("brk/b", "ALL", "A")).toBe("BRK_B_FA_ALL_A.xlsx");
+
+    const stmts: ReportedStatementsResponse = {
+      listingId: "XNAS:NVDA",
+      cik: "0001045810",
+      entityName: "NVIDIA Corp",
+      mode: "A",
+      statements: { IS: stmt, EQ: { ...stmt, kind: "EQ", title: "Stockholders' Equity" } },
+      catalog: [],
+      filings: [],
+      stale: false,
+      reason: null,
+    };
+    const sheets = buildFaAllSheets({
+      r: fundamentals() as unknown as FundamentalsResponse,
+      stmts,
+      period: "A",
+      periods: "5",
+    });
+    expect(sheets.map((s) => s.name)).toEqual([
+      "Summary",
+      "Income Statement",
+      "Balance Sheet",
+      "Cash Flow",
+      "Equity",
+      "Ratios",
+    ]);
+  });
+
+  it("triggers xlsx download on Export Excel click", async () => {
+    mockFetch(routes());
+    const createUrl = vi.fn(() => "blob:mock-xlsx");
+    const revokeUrl = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL: createUrl, revokeObjectURL: revokeUrl });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    render(<Fa {...props()} />);
+    await screen.findByText("Revenue");
+    await userEvent.click(screen.getByRole("button", { name: "Export Excel" }));
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeUrl).toHaveBeenCalledWith("blob:mock-xlsx");
+    clickSpy.mockRestore();
   });
 
   it("limits annual columns to the years option", async () => {

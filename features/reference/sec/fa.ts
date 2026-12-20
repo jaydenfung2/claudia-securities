@@ -1,4 +1,16 @@
-import { FA_KIND, FA_LINES, FA_STATEMENT, type FaLine, type FaPeriod, type FilingTableEntry, type FundamentalsResponse, type ReportedRow } from "@shared/api";
+import {
+  FA_KIND,
+  FA_LINES,
+  FA_STATEMENT,
+  type FaLine,
+  type FaPeriod,
+  type FilingTableEntry,
+  type FundamentalsResponse,
+  type ReportedRow,
+  type ReportedStatement,
+  type ReportedStatementsResponse,
+} from "@shared/api";
+import type { XlsxCell, XlsxRow, XlsxSheet } from "@shared/export/xlsx";
 
 const MINUS = "−";
 
@@ -6,6 +18,35 @@ export type Vals = Partial<Record<FaLine, number | null>>;
 export type FaView = "SUM" | "IS" | "BS" | "CF" | "EQ" | "NOTES" | "RATIO";
 export const VIEWS: FaView[] = ["SUM", "IS", "BS", "CF", "EQ", "NOTES", "RATIO"];
 export type FaMode = "reported" | "std";
+export const ANNUAL_PERIOD_OPTIONS = ["3", "5", "10", "ALL"] as const;
+export const QUARTERLY_PERIOD_OPTIONS = ["4", "8", "12", "16", "ALL"] as const;
+export type AnnualPeriodCount = (typeof ANNUAL_PERIOD_OPTIONS)[number];
+export type QuarterlyPeriodCount = (typeof QUARTERLY_PERIOD_OPTIONS)[number];
+export type PeriodCount = AnnualPeriodCount | QuarterlyPeriodCount;
+
+/** Keeps the most recent `periods` items (or all items when `ALL`). */
+export function sliceByPeriod<T>(items: T[], periods: PeriodCount): T[] {
+  if (periods === "ALL") return items;
+  const n = Number(periods);
+  return Number.isFinite(n) && n > 0 ? items.slice(-n) : items;
+}
+
+/** Slices an as-reported statement's columns and row arrays to the most recent `periods`. */
+export function sliceReportedStatement(statement: ReportedStatement, periods: PeriodCount): ReportedStatement {
+  if (periods === "ALL") return statement;
+  const n = Number(periods);
+  if (!Number.isFinite(n) || n <= 0 || statement.columns.length <= n) return statement;
+  const start = statement.columns.length - n;
+  return {
+    ...statement,
+    columns: statement.columns.slice(start),
+    rows: statement.rows.map((row) => ({
+      ...row,
+      values: row.values.slice(start),
+      display: row.display.slice(start),
+    })),
+  };
+}
 
 /** Filters as-reported statement rows by label or XBRL defref tag (case-insensitive). */
 export function filterReportedRows(rows: ReportedRow[], query: string): ReportedRow[] {
@@ -266,3 +307,141 @@ export function fiscalYearEndText(mmdd: string | null | undefined): string | nul
 }
 
 export const INSIDER_FORMS = ["3", "4", "5", "3/A", "4/A", "5/A"];
+
+/** Builds `<SYMBOL>_FA_<VIEW>_<PERIOD>.xlsx` filename with unsafe characters stripped. */
+export function faExportFilename(symbol: string, view: FaView | "ALL", period: "A" | "Q"): string {
+  const cleanSym = symbol.toUpperCase().replace(/[^A-Z0-9._-]+/g, "_") || "SEC";
+  return `${cleanSym}_FA_${view}_${period}.xlsx`;
+}
+
+function xlsxNumeric(v: number | null | undefined, fmt: Fmt): XlsxCell {
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  if (fmt === "money") return Number((v / 1e6).toFixed(4));
+  if (fmt === "perShare") return Number(v.toFixed(4));
+  return Number((v * 100).toFixed(2));
+}
+
+/** Converts an as-reported statement (or NOTES filing table) into an Excel worksheet. */
+export function buildReportedXlsxSheet(name: string, statement: ReportedStatement, subtitle?: string): XlsxSheet {
+  const rows: XlsxRow[] = [
+    { cells: [statement.title || name], bold: true },
+  ];
+  const meta = [statement.unitNote, statement.isIfrs ? "IFRS" : "", subtitle ?? ""].filter(Boolean).join(" · ");
+  if (meta) rows.push({ cells: [meta] });
+  rows.push({
+    cells: ["Line item", ...statement.columns.map((c) => c.label)],
+    header: true,
+  });
+
+  for (const row of statement.rows) {
+    const indent = row.level > 0 ? "  ".repeat(Math.min(5, row.level)) : "";
+    const cells: XlsxCell[] = [
+      `${indent}${row.label}`,
+      ...statement.columns.map((_, i): XlsxCell => {
+        const val = row.values[i];
+        if (typeof val === "number" && Number.isFinite(val)) return val;
+        return row.display[i] ?? "";
+      }),
+    ];
+    rows.push({
+      cells,
+      bold: row.isAbstract,
+      total: row.isTotal,
+    });
+  }
+
+  return { name, rows };
+}
+
+/** Converts a standardised FA statement/summary view into an Excel worksheet. */
+export function buildStandardXlsxSheet(
+  name: string,
+  view: "SUM" | "IS" | "BS" | "CF",
+  r: FundamentalsResponse,
+  shown: FaPeriod[],
+  period: "A" | "Q",
+): XlsxSheet {
+  const cols: { label: string; values: Vals }[] = shown.map((p) => ({ label: p.label, values: p.values }));
+  if (view === "SUM" && period === "A") {
+    const ttm = ttmOf(r.quarterly);
+    if (ttm) cols.push({ label: "TTM", values: ttm });
+  }
+  const currency = r.currency ?? "USD";
+  const rowsDef = view === "SUM" ? SUM_ROWS : statementRows(view);
+  const rows: XlsxRow[] = [
+    { cells: [`${r.entityName ?? r.listingId} — ${name}`], bold: true },
+    { cells: [`${currency} in millions; per share in ${currency}; margins in %${view === "SUM" && period === "A" ? " (TTM = last 4 quarters)" : ""}`] },
+    { cells: ["Line item", ...cols.map((c) => c.label)], header: true },
+    ...rowsDef.map((row): XlsxRow => ({
+      cells: [
+        row.fmt === "pct" ? `${row.label} (%)` : row.label,
+        ...cols.map((c) => xlsxNumeric(row.get(c.values), row.fmt)),
+      ],
+    })),
+  ];
+  return { name, rows };
+}
+
+/** Converts the ratios table into an Excel worksheet. */
+export function buildRatioXlsxSheet(
+  name: string,
+  r: FundamentalsResponse,
+  series: FaPeriod[],
+  shown: FaPeriod[],
+  period: "A" | "Q",
+): XlsxSheet {
+  const lag = period === "Q" ? 4 : 1;
+  const cols = ratiosFor(series, lag).slice(-shown.length);
+  const rows: XlsxRow[] = [
+    { cells: [`${r.entityName ?? r.listingId} — Ratios`], bold: true },
+    { cells: ["Values in %"] },
+    { cells: ["Ratio", ...shown.map((p) => p.label)], header: true },
+    ...RATIO_ROWS.map((label, i): XlsxRow => ({
+      cells: [label, ...cols.map((c) => xlsxNumeric(c.values[i] ?? null, "pct"))],
+    })),
+  ];
+  return { name, rows };
+}
+
+/** Builds the multi-sheet Export All workbook using loaded reported statements + standardised summary/ratios. */
+export function buildFaAllSheets({
+  r,
+  stmts,
+  period,
+  periods,
+}: {
+  r: FundamentalsResponse | null;
+  stmts: ReportedStatementsResponse | null;
+  period: "A" | "Q";
+  periods: PeriodCount;
+}): XlsxSheet[] {
+  const series = r ? (period === "Q" ? r.quarterly : r.annual) : [];
+  const shown = sliceByPeriod(series, periods);
+  const sheets: XlsxSheet[] = [];
+
+  if (r && shown.length > 0) {
+    sheets.push(buildStandardXlsxSheet("Summary", "SUM", r, shown, period));
+  }
+
+  const stmtDefs: { kind: "IS" | "BS" | "CF" | "EQ"; name: string }[] = [
+    { kind: "IS", name: "Income Statement" },
+    { kind: "BS", name: "Balance Sheet" },
+    { kind: "CF", name: "Cash Flow" },
+    { kind: "EQ", name: "Equity" },
+  ];
+
+  for (const { kind, name } of stmtDefs) {
+    const reported = stmts?.statements[kind];
+    if (reported) {
+      sheets.push(buildReportedXlsxSheet(name, sliceReportedStatement(reported, periods)));
+    } else if (kind !== "EQ" && r && shown.length > 0) {
+      sheets.push(buildStandardXlsxSheet(name, kind, r, shown, period));
+    }
+  }
+
+  if (r && shown.length > 0) {
+    sheets.push(buildRatioXlsxSheet("Ratios", r, series, shown, period));
+  }
+
+  return sheets;
+}

@@ -74,8 +74,8 @@ export function latestReportFiling(dei: SecConcept | null): { form: string; file
   return best;
 }
 const DAY_MS = 86_400_000;
-const MAX_ANNUAL = 10;
-const MAX_QUARTERLY = 12;
+const MAX_ANNUAL = 15;
+const MAX_QUARTERLY = 24;
 
 type UnitKind = "money" | "perShare" | "shares";
 const UNIT_KIND: Readonly<Record<FaLine, UnitKind>> = {

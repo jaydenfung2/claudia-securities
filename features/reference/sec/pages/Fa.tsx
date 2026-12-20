@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   priceKeyOf,
   useApi,
@@ -11,21 +11,31 @@ import {
   type ReportedStatement,
   type ReportedStatementsResponse,
 } from "@shared/api";
+import { downloadXlsx, type XlsxSheet } from "@shared/export/xlsx";
 import { formatDay } from "@shared/format";
 import { usePrices } from "@shared/market";
 import { Button, DataTable, EmptyState, ErrorState, LoadingRows, useSetOptions, useWindowStatus, type Column } from "@shared/ui";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { dec } from "../calc";
 import {
+  ANNUAL_PERIOD_OPTIONS,
+  buildFaAllSheets,
+  buildRatioXlsxSheet,
+  buildReportedXlsxSheet,
+  buildStandardXlsxSheet,
   currenciesMatch,
+  faExportFilename,
   filterCatalogEntries,
   filterReportedRows,
   fmtCap,
   fmtMultiple,
   fmtPct,
   fmtValue,
+  QUARTERLY_PERIOD_OPTIONS,
   ratiosFor,
   RATIO_ROWS,
+  sliceByPeriod,
+  sliceReportedStatement,
   statementRows,
   SUM_ROWS,
   ttmOf,
@@ -33,6 +43,7 @@ import {
   VIEWS,
   type FaMode,
   type FaView,
+  type PeriodCount,
   type Row,
   type Vals,
 } from "../fa";
@@ -46,10 +57,24 @@ const REPORTED_STMT_VIEWS: ReadonlySet<FaView> = new Set(["IS", "BS", "CF", "EQ"
 export function readFaOptions(o: Record<string, string>) {
   const view = VIEWS.find((v) => v === (o["view"] ?? "").toUpperCase()) ?? "SUM";
   const period = (o["period"] ?? "").toUpperCase() === "Q" ? "Q" : "A";
-  const years = o["years"] === "10" ? 10 : 5;
+  const rawYears = (o["years"] ?? "").trim().toUpperCase();
+  const years = rawYears === "10" ? 10 : 5;
+  const rawPeriods = (o["periods"] ?? "").trim().toUpperCase();
+  const allowed: readonly PeriodCount[] = period === "Q" ? QUARTERLY_PERIOD_OPTIONS : ANNUAL_PERIOD_OPTIONS;
+  let periods: PeriodCount;
+  const matched = allowed.find((p) => p === rawPeriods);
+  if (matched) {
+    periods = matched;
+  } else if (period === "Q") {
+    periods = "12";
+  } else if (rawYears === "3" || rawYears === "10" || rawYears === "ALL") {
+    periods = rawYears;
+  } else {
+    periods = "5";
+  }
   const rawMode = (o["mode"] ?? "").toLowerCase();
   const mode: FaMode = rawMode === "std" ? "std" : "reported";
-  return { view, period, years, mode } as const;
+  return { view, period, years, periods, mode } as const;
 }
 
 /** The message for a response that has no usable data, or null when there is data to show. */
@@ -222,9 +247,11 @@ function ReportedStatementTable({
 function NotesBrowser({
   listing,
   stmts,
+  onActiveTable,
 }: {
   listing: Listing;
   stmts: ReportedStatementsResponse;
+  onActiveTable?: (state: { statement: ReportedStatement; entry: FilingTableEntry } | null) => void;
 }) {
   const [search, setSearch] = useState("");
   const [lineFilter, setLineFilter] = useState("");
@@ -249,6 +276,15 @@ function NotesBrowser({
       ? `/api/fundamentals/${encodeURIComponent(listing.listingId)}/filing-table?accession=${encodeURIComponent(latestAcc)}&report=${encodeURIComponent(activeEntry.htmlFile)}`
       : null;
   const tableApi = useApi<FilingTableResponse>(tableUrl);
+
+  useEffect(() => {
+    if (!onActiveTable) return;
+    if (tableApi.data?.statement && activeEntry) {
+      onActiveTable({ statement: tableApi.data.statement, entry: activeEntry });
+    } else {
+      onActiveTable(null);
+    }
+  }, [onActiveTable, tableApi.data, activeEntry]);
 
   if (!latestAcc || stmts.catalog.length === 0) {
     return <EmptyState>No filing report catalog available for this security.</EmptyState>;
@@ -327,6 +363,7 @@ function FaBody({ listing, options }: { listing: Listing; options: Record<string
   const opt = readFaOptions(options);
   const setOptions = useSetOptions();
   const [lineFilter, setLineFilter] = useState("");
+  const [activeNote, setActiveNote] = useState<{ statement: ReportedStatement; entry: FilingTableEntry } | null>(null);
 
   const isNotes = opt.view === "NOTES";
   const effectiveMode: FaMode = opt.view === "EQ" ? "reported" : STD_CAPABLE_VIEWS.has(opt.view) ? opt.mode : "std";
@@ -334,7 +371,7 @@ function FaBody({ listing, options }: { listing: Listing; options: Record<string
 
   const fa = useApi<FundamentalsResponse>(`/api/fundamentals/${encodeURIComponent(listing.listingId)}`);
   const stmtsUrl = wantReported
-    ? `/api/fundamentals/${encodeURIComponent(listing.listingId)}/statements?period=${opt.period}&years=${opt.years}`
+    ? `/api/fundamentals/${encodeURIComponent(listing.listingId)}/statements?period=${opt.period}&periods=${opt.periods}`
     : null;
   const stmtsApi = useApi<ReportedStatementsResponse>(stmtsUrl);
 
@@ -350,7 +387,40 @@ function FaBody({ listing, options }: { listing: Listing; options: Record<string
   });
 
   const series: FaPeriod[] = useMemo(() => (r ? (opt.period === "Q" ? r.quarterly : r.annual) : []), [r, opt.period]);
-  const shown = useMemo(() => series.slice(opt.period === "Q" ? -12 : -opt.years), [series, opt.period, opt.years]);
+  const shown = useMemo(() => sliceByPeriod(series, opt.periods), [series, opt.periods]);
+
+  const rawReportedStmt = wantReported && !isNotes ? (stmts?.statements[opt.view as "IS" | "BS" | "CF" | "EQ"] ?? null) : null;
+  const slicedReportedStmt = useMemo(
+    () => (rawReportedStmt ? sliceReportedStatement(rawReportedStmt, opt.periods) : null),
+    [rawReportedStmt, opt.periods],
+  );
+
+  const activeSheet: XlsxSheet | null = useMemo(() => {
+    if (isNotes) {
+      if (!activeNote) return null;
+      return buildReportedXlsxSheet(
+        activeNote.entry.shortName || "Notes",
+        activeNote.statement,
+        `${stmts?.filings[0]?.form ?? "Filing"} ${activeNote.entry.htmlFile}`,
+      );
+    }
+    if (wantReported) {
+      return slicedReportedStmt ? buildReportedXlsxSheet(opt.view, slicedReportedStmt) : null;
+    }
+    if (!r || shown.length === 0) return null;
+    if (opt.view === "RATIO") return buildRatioXlsxSheet("Ratios", r, series, shown, opt.period);
+    return buildStandardXlsxSheet(opt.view, opt.view as "SUM" | "IS" | "BS" | "CF", r, shown, opt.period);
+  }, [isNotes, activeNote, stmts, wantReported, slicedReportedStmt, opt.view, opt.period, r, series, shown]);
+
+  const allSheets = useMemo(
+    () => buildFaAllSheets({ r: r ?? null, stmts: stmts ?? null, period: opt.period, periods: opt.periods }),
+    [r, stmts, opt.period, opt.periods],
+  );
+
+  const periodItems = (opt.period === "Q" ? QUARTERLY_PERIOD_OPTIONS : ANNUAL_PERIOD_OPTIONS).map((v) => ({
+    v,
+    text: v === "ALL" ? "All" : v,
+  }));
 
   const controls = (
     <div className="sec-controls">
@@ -366,9 +436,29 @@ function FaBody({ listing, options }: { listing: Listing; options: Record<string
       {!isNotes && (
         <Toggle label="Period" value={opt.period} items={[{ v: "A", text: "Annual" }, { v: "Q", text: "Quarterly" }]} onPick={(v) => setOptions({ period: v })} />
       )}
-      {!isNotes && opt.period === "A" && (
-        <Toggle label="Years" value={String(opt.years)} items={[{ v: "5", text: "5" }, { v: "10", text: "10" }]} onPick={(v) => setOptions({ years: v })} />
+      {!isNotes && (
+        <Toggle<PeriodCount> label="Periods" value={opt.periods} items={periodItems} onPick={(v) => setOptions({ periods: v })} />
       )}
+      <div className="sec-group" role="group" aria-label="Export">
+        <Button
+          disabled={!activeSheet}
+          onClick={() => {
+            if (!activeSheet) return;
+            downloadXlsx(faExportFilename(listing.symbol, opt.view, opt.period), [activeSheet]);
+          }}
+        >
+          Export Excel
+        </Button>
+        <Button
+          disabled={allSheets.length === 0}
+          onClick={() => {
+            if (allSheets.length === 0) return;
+            downloadXlsx(faExportFilename(listing.symbol, "ALL", opt.period), allSheets);
+          }}
+        >
+          Export All (.xlsx)
+        </Button>
+      </div>
     </div>
   );
 
@@ -383,11 +473,10 @@ function FaBody({ listing, options }: { listing: Listing; options: Record<string
     } else if (!stmts) body = <LoadingRows rows={8} />;
     else if (rptMsg) body = <EmptyState>{rptMsg}</EmptyState>;
     else if (isNotes) {
-      body = <NotesBrowser listing={listing} stmts={stmts} />;
+      body = <NotesBrowser listing={listing} stmts={stmts} onActiveTable={setActiveNote} />;
     } else {
       const kind = opt.view as "IS" | "BS" | "CF" | "EQ";
-      const statement = stmts.statements[kind];
-      if (!statement) {
+      if (!slicedReportedStmt) {
         body = (
           <EmptyState>
             No as-reported {kind} statement found in the latest {opt.period === "Q" ? "quarterly" : "annual"} filings.
@@ -399,7 +488,7 @@ function FaBody({ listing, options }: { listing: Listing; options: Record<string
         body = (
           <ReportedStatementTable
             listing={listing}
-            statement={statement}
+            statement={slicedReportedStmt}
             filter={lineFilter}
             onFilter={setLineFilter}
             sourceNote={sourceNote}

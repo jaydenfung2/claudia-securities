@@ -7,6 +7,8 @@ export default defineFeature({
   description:
     "Finds any ticker and shows its page. SEC <ticker> opens DES (description, quote, our position), GP draws the price graph with our trades, PRICE lists daily closes, FA shows US company financials from SEC filings and FIL lists the filings. Admins add anything not in the directory (for example London stocks) with SEC ADD. Traders type in closing prices for London stocks on PRICE.",
   group: "reference",
+  menuCategory: "Research",
+  menuOrder: 1,
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {
@@ -19,7 +21,7 @@ export default defineFeature({
     ADD: { title: "Add by hand", page: () => import("./pages/Add") },
     EDIT: { title: "Edit", page: () => import("./pages/Edit") },
   },
-  options: { range: "string", bar: "string", ccy: "string", vs: "string", ma: "string", ind: "string", scale: "string", target: "string", days: "string", period: "string", view: "string", years: "string", mode: "string" },
+  options: { range: "string", bar: "string", ccy: "string", vs: "string", ma: "string", ind: "string", scale: "string", target: "string", days: "string", period: "string", view: "string", years: "string", periods: "string", mode: "string" },
   examples: [
     "SEC",
     "SEC NVDA",
