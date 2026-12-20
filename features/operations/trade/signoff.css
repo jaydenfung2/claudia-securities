@@ -1,0 +1,303 @@
+/* Trade Sign-Off Queue layout. Colours strictly via var(--color-*) tokens. */
+.tso-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tso-toolbar__left,
+.tso-toolbar__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tso-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.tso-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.05fr) minmax(360px, 1.15fr);
+  gap: 10px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .tso-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tso-pane {
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  min-width: 0;
+}
+
+.tso-pane__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tso-table-wrap {
+  overflow-x: auto;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+.tso-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tso-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  padding: 4px 6px;
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.tso-table th.num,
+.tso-table td.num {
+  text-align: right;
+}
+
+.tso-sort-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tso-sort-btn:hover {
+  color: var(--color-text);
+}
+
+.tso-row {
+  border-bottom: 1px solid var(--color-border);
+  cursor: pointer;
+}
+
+.tso-row:hover {
+  background: var(--color-surface);
+}
+
+.tso-row--selected {
+  background: var(--color-accent-soft);
+}
+
+.tso-row--error {
+  border-left: 3px solid var(--color-down);
+}
+
+.tso-row td {
+  padding: 5px 6px;
+  vertical-align: top;
+}
+
+.tso-note-preview {
+  display: block;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.tso-badge {
+  display: inline-block;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.tso-badge--accent {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.tso-badge--up {
+  border-color: var(--color-up);
+  color: var(--color-up);
+  background: var(--color-bg);
+}
+
+.tso-badge--down {
+  border-color: var(--color-down);
+  color: var(--color-down);
+  background: var(--color-bg);
+}
+
+.tso-badge--stale {
+  border-color: var(--color-stale);
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.tso-row-error {
+  font-size: 11px;
+  color: var(--color-down);
+  margin-top: 2px;
+}
+
+.tso-inspector {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tso-insp-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 6px;
+}
+
+.tso-insp-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tso-section {
+  border: 1px solid var(--color-border);
+  padding: 6px 8px;
+}
+
+.tso-section__title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  margin: 0 0 4px;
+}
+
+.tso-rationale {
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+.tso-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 4px 12px;
+}
+
+.tso-kv__item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tso-kv__label {
+  font-size: 10px;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+}
+
+.tso-kv__val {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tso-banner {
+  border: 1px solid var(--color-down);
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--color-down);
+  font-weight: 600;
+}
+
+.tso-banner--warn {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.tso-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+}
+
+.tso-reject-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--color-down);
+  background: var(--color-surface);
+}
+
+.tso-reject-box__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-down);
+}
+
+.tso-hotkeys {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.tso-up {
+  color: var(--color-up);
+}
+
+.tso-down {
+  color: var(--color-down);
+}
+
+.tso-muted {
+  color: var(--color-text-muted);
+}

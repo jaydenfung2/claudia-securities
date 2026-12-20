@@ -57,6 +57,29 @@ export function TradeGrid({
       ),
       sortValue: (t) => signedOffText(t),
     },
+    {
+      key: "note",
+      header: "Note",
+      render: (t) =>
+        t.note ? (
+          <span
+            title={t.note}
+            style={{
+              display: "inline-block",
+              maxWidth: 160,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              verticalAlign: "bottom",
+            }}
+          >
+            {t.note}
+          </span>
+        ) : (
+          <span className="muted">–</span>
+        ),
+      sortValue: (t) => t.note ?? "",
+    },
     ...(actions ? [{ key: "actions", header: "", render: actions }] : []),
   ];
   return (

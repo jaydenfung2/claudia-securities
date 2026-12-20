@@ -3,7 +3,7 @@ import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { api, errorText, useApi, usePortfolio, type Trade, type TradeResult, type TradeSide } from "@shared/api";
 import { noPermissionText, useHasRole } from "@shared/auth";
 import { formatDay, todayUk } from "@shared/format";
-import { Button, EmptyState, ErrorState, FormMessage, LoadingRows, useWindowStatus } from "@shared/ui";
+import { Button, EmptyState, ErrorState, FormMessage, LoadingRows, TextField, useOpenCommand, useWindowStatus } from "@shared/ui";
 import { confirmationText, TradeForm } from "../TradeForm";
 import { TradeGrid } from "../TradeGrid";
 import { usePresetSecurity } from "../usePresetSecurity";
@@ -14,6 +14,7 @@ const VALID_SIDES = new Set<TradeSide>(["buy", "sell", "short", "cover"]);
 export default function Book({ ticker, options }: FeaturePageProps) {
   const canTrade = useHasRole("trade");
   const canApprove = useHasRole("pm");
+  const openCommand = useOpenCommand();
   const { portfolio, error: pError, retry } = usePortfolio();
   const preset = usePresetSecurity(ticker);
   const asked = options["date"];
@@ -22,6 +23,8 @@ export default function Book({ ticker, options }: FeaturePageProps) {
   const presetSide = rawSide && VALID_SIDES.has(rawSide) ? rawSide : undefined;
   const presetQty = options["qty"] && Number(options["qty"]) > 0 ? options["qty"] : undefined;
   const [busy, setBusy] = useState(false);
+  const [rejecting, setRejecting] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const base = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/trades` : null;
@@ -53,6 +56,42 @@ export default function Book({ ticker, options }: FeaturePageProps) {
     ? (t: Trade) => {
         if (t.status !== "proposed") return null;
         if (canApprove) {
+          if (rejecting === t.tradeId) {
+            return (
+              <span style={{ display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                <TextField
+                  label=""
+                  placeholder="Reason (optional)"
+                  value={rejectReason}
+                  onChange={setRejectReason}
+                  maxLength={500}
+                  autoFocus
+                />
+                <Button
+                  disabled={busy}
+                  onClick={() => {
+                    const body: Record<string, unknown> = { version: t.version };
+                    if (rejectReason.trim()) body["reason"] = rejectReason.trim();
+                    void act(`/${encodeURIComponent(t.tradeId)}/reject`, body, (r) => {
+                      setRejecting(null);
+                      setRejectReason("");
+                      return `Rejected ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`;
+                    });
+                  }}
+                >
+                  Confirm reject
+                </Button>
+                <Button
+                  onClick={() => {
+                    setRejecting(null);
+                    setRejectReason("");
+                  }}
+                >
+                  No
+                </Button>
+              </span>
+            );
+          }
           return (
             <span style={{ display: "inline-flex", gap: 4 }}>
               <Button
@@ -64,7 +103,11 @@ export default function Book({ ticker, options }: FeaturePageProps) {
               </Button>
               <Button
                 disabled={busy}
-                onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/reject`, { version: t.version }, (r) => `Rejected ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`)}
+                onClick={() => {
+                  setRejecting(t.tradeId);
+                  setRejectReason("");
+                  setMsg(null);
+                }}
               >
                 Reject
               </Button>
@@ -89,6 +132,11 @@ export default function Book({ ticker, options }: FeaturePageProps) {
 
   return (
     <div className="page">
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
+        <Button onClick={() => openCommand("TRADE", { subpage: "SIGN" })}>
+          {pending.length > 0 ? `Sign-off queue (${pending.length})` : "Sign-off queue"}
+        </Button>
+      </div>
       {canTrade ? (
         <TradeForm
           portfolioId={portfolio.portfolioId}
@@ -105,7 +153,9 @@ export default function Book({ ticker, options }: FeaturePageProps) {
       <FormMessage kind={msg?.kind ?? "info"}>{msg?.text ?? ""}</FormMessage>
       {pending.length > 0 && (
         <>
-          <h2 className="page__subheading">Pending sign-off ({pending.length})</h2>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <h2 className="page__subheading" style={{ marginBottom: 4 }}>Pending sign-off ({pending.length})</h2>
+          </div>
           <TradeGrid label="Pending trade proposals" trades={pending} actions={actions} />
         </>
       )}

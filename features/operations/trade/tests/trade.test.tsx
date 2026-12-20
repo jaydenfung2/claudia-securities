@@ -46,7 +46,9 @@ describe("TRADE manifest and maths", () => {
     expect(manifest.command).toBe("TRADE");
     expect(manifest.aliases).toEqual(["BOOK"]);
     expect(manifest.group).toBe("operations");
-    expect(Object.keys(manifest.subpages)).toEqual(["", "FX", "BLOTTER"]);
+    expect(manifest.menuCategory).toBe("Portfolio & Execution");
+    expect(Object.keys(manifest.subpages)).toEqual(["", "SIGN", "FX", "BLOTTER"]);
+    expect(manifest.examples).toContain("TRADE SIGN");
     expect(manifest.options).toEqual({ date: "string", side: "string", qty: "string" });
     expect(manifest.writes).toEqual(["trades", "positions", "securities"]);
   });
