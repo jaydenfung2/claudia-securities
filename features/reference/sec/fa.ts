@@ -1,10 +1,34 @@
-import { FA_KIND, FA_LINES, FA_STATEMENT, type FaLine, type FaPeriod, type FundamentalsResponse } from "@shared/api";
+import { FA_KIND, FA_LINES, FA_STATEMENT, type FaLine, type FaPeriod, type FilingTableEntry, type FundamentalsResponse, type ReportedRow } from "@shared/api";
 
 const MINUS = "−";
 
 export type Vals = Partial<Record<FaLine, number | null>>;
-export type FaView = "SUM" | "IS" | "BS" | "CF" | "RATIO";
-export const VIEWS: FaView[] = ["SUM", "IS", "BS", "CF", "RATIO"];
+export type FaView = "SUM" | "IS" | "BS" | "CF" | "EQ" | "NOTES" | "RATIO";
+export const VIEWS: FaView[] = ["SUM", "IS", "BS", "CF", "EQ", "NOTES", "RATIO"];
+export type FaMode = "reported" | "std";
+
+/** Filters as-reported statement rows by label or XBRL defref tag (case-insensitive). */
+export function filterReportedRows(rows: ReportedRow[], query: string): ReportedRow[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter(
+    (r) => r.label.toLowerCase().includes(q) || (r.tag !== null && r.tag.toLowerCase().includes(q)),
+  );
+}
+
+/** Filters FilingSummary.xml catalog entries for the NOTES picker. */
+export function filterCatalogEntries(catalog: FilingTableEntry[], query: string): FilingTableEntry[] {
+  const q = query.trim().toLowerCase();
+  const pickable = catalog.filter((e) => !e.isParenthetical);
+  if (!q) return pickable;
+  return pickable.filter(
+    (e) =>
+      e.shortName.toLowerCase().includes(q) ||
+      e.longName.toLowerCase().includes(q) ||
+      e.menuCategory.toLowerCase().includes(q) ||
+      e.htmlFile.toLowerCase().includes(q),
+  );
+}
 
 export const LINE_LABELS: Record<FaLine, string> = {
   revenue: "Revenue",
