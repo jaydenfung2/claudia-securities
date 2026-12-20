@@ -14,12 +14,6 @@ const fail = (msg) => {
 };
 const git = (...a) => spawnSync("git", a, { cwd: root, encoding: "utf8" }).stdout.trim();
 
-try {
-  await main();
-} catch (e) {
-  fail(e.message);
-}
-
 /** Every release/bundle folder under target, newest layout first. */
 function bundleDirs() {
   const target = join(srcTauri, "target");
@@ -105,4 +99,10 @@ async function main() {
   }
   console.log(`\nUploaded ${label} build ${version} to the draft release ${tag} in ${slug}.`);
   console.log("The owner can now run: npm run app:release -- --version " + version + " --channel beta");
+}
+
+try {
+  await main();
+} catch (e) {
+  fail(e.message);
 }
