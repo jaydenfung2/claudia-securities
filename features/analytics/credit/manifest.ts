@@ -1,0 +1,43 @@
+import { defineFeature } from "@shared/feature/defineFeature";
+
+export default defineFeature({
+  command: "CREDIT",
+  aliases: ["FI"],
+  title: "Credit & Rates",
+  description:
+    "Credit and rates ETF spread monitor with ratio charts and optional FRED IG/HY OAS, central bank rate path combining live Polymarket decision markets with US Treasury front-end yields, and an interactive bond pricing calculator.",
+  group: "analytics",
+  menuCategory: "Macro & FX",
+  menuOrder: 30,
+  keywords: [
+    "bond",
+    "fixed income",
+    "yield",
+    "ytm",
+    "duration",
+    "convexity",
+    "dv01",
+    "credit",
+    "spread",
+    "oas",
+    "hyg",
+    "lqd",
+    "tlt",
+    "fed",
+    "ecb",
+    "boe",
+    "treasury",
+  ],
+  owner: "@jaydenfung2",
+  ticker: "none",
+  subpages: {
+    "": { title: "Spreads", page: () => import("./pages/Spreads") },
+    PATH: { title: "Rate Path", page: () => import("./pages/RatePath") },
+    CALC: { title: "Bond Calc", page: () => import("./pages/BondCalc") },
+  },
+  options: {},
+  examples: ["CREDIT", "FI", "CREDIT PATH", "CREDIT CALC"],
+  reads: ["market"],
+  writes: [],
+  minRole: "view",
+});

@@ -1,0 +1,88 @@
+/* Credit & Rates styles. Colours come exclusively from var(--color-*) theme tokens. */
+.cr-prob-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 96px;
+}
+
+.cr-prob-bar__track {
+  flex: 1;
+  height: 7px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.cr-prob-bar__fill {
+  height: 100%;
+  background: var(--color-accent);
+}
+
+.cr-calc-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .cr-calc-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cr-panel {
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 10px;
+  background: var(--color-bg);
+}
+
+.cr-panel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  margin: 0 0 8px;
+}
+
+.cr-chart-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cr-chart-meta strong {
+  color: var(--color-text);
+}
+
+.cr-bank-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  color: var(--color-text);
+}
+
+.cr-bank-badge--fed {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.cr-bank-badge--ecb {
+  border-color: var(--color-text-muted);
+  color: var(--color-text);
+}
+
+.cr-bank-badge--boe {
+  border-color: var(--color-up);
+  color: var(--color-up);
+}
