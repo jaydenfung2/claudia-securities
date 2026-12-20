@@ -139,11 +139,39 @@ async function loadParsedFilingStatements(
   return stored;
 }
 
+export interface StatementPeriodSpec {
+  count: number;
+  all: boolean;
+}
+
+const ANNUAL_COUNTS: ReadonlySet<number> = new Set([3, 5, 10]);
+const QUARTERLY_COUNTS: ReadonlySet<number> = new Set([4, 8, 12, 16]);
+
+/** Parses `periods` (or legacy `years`) query parameter for statements fetch sizing. */
+export function parseStatementPeriods(
+  mode: "A" | "Q",
+  rawPeriods: string | null,
+  rawYears: string | null,
+): StatementPeriodSpec {
+  const allowed = mode === "Q" ? QUARTERLY_COUNTS : ANNUAL_COUNTS;
+  const p = (rawPeriods ?? "").trim().toUpperCase();
+  if (p === "ALL") return { count: mode === "Q" ? 16 : 15, all: true };
+  if (p) {
+    const n = Number(p);
+    if (Number.isInteger(n) && allowed.has(n)) return { count: n, all: false };
+  }
+  const y = (rawYears ?? "").trim().toUpperCase();
+  if (y === "ALL") return { count: mode === "Q" ? 16 : 15, all: true };
+  if (mode === "Q") return { count: y === "10" ? 8 : 4, all: false };
+  if (y === "3") return { count: 3, all: false };
+  return { count: y === "10" ? 10 : 5, all: false };
+}
+
 async function handleStatements(
   listingId: string,
   cik: string,
   mode: "A" | "Q",
-  years: 5 | 10,
+  spec: StatementPeriodSpec,
 ): Promise<ReportedStatementsResponse> {
   const sec = makeSec();
   const blobs = getLocalData().blobs;
@@ -153,7 +181,7 @@ async function handleStatements(
   }
 
   const wantedForms = mode === "Q" ? QUARTERLY_REPORT_FORMS : ANNUAL_REPORT_FORMS;
-  const limit = mode === "Q" ? (years === 10 ? 8 : 4) : years === 10 ? 4 : 2;
+  const limit = mode === "Q" ? (spec.all ? 16 : Math.min(16, spec.count)) : spec.all ? 6 : Math.min(6, Math.ceil(spec.count / 2) + 1);
   const selected = filingsRes.body.filings.filter((f) => wantedForms.has(f.form)).slice(0, limit);
 
   if (selected.length === 0) {
@@ -269,9 +297,9 @@ export const fundamentalsRoutes: LocalRoute[] = [
     handler: async (req) => {
       const t = await resolveTarget(req.params["listingId"] ?? "");
       const mode = (req.query.get("period") ?? "").toUpperCase() === "Q" ? "Q" : "A";
-      const years = req.query.get("years") === "10" ? 10 : 5;
+      const spec = parseStatementPeriods(mode, req.query.get("periods"), req.query.get("years"));
       if (t.reason || !t.cik) return emptyStatements(t.listingId, t.cik, mode, t.reason);
-      return handleStatements(t.listingId, t.cik, mode, years);
+      return handleStatements(t.listingId, t.cik, mode, spec);
     },
   },
   {

@@ -46,20 +46,20 @@ describe("reduceFundamentals", () => {
     expect(eur.currency).toBe("EUR");
   });
 
-  it("keeps the last 10 years and 12 quarters, newest last, and ignores durations outside the windows", () => {
+  it("keeps the last 15 years and 24 quarters, newest last, and ignores durations outside the windows", () => {
     const facts: SecFact[] = [];
-    for (let y = 2010; y <= 2024; y++) facts.push(f(`${y}-01-01`, `${y}-12-31`, y, y, "FY", "10-K", `${y + 1}-02-01`));
-    for (let y = 2020; y <= 2024; y++) {
+    for (let y = 2005; y <= 2024; y++) facts.push(f(`${y}-01-01`, `${y}-12-31`, y, y, "FY", "10-K", `${y + 1}-02-01`));
+    for (let y = 2017; y <= 2024; y++) {
       for (const [i, [s, e]] of ([["01-01", "03-31"], ["04-01", "06-30"], ["07-01", "09-30"]] as const).entries()) {
         facts.push(f(`${y}-${s}`, `${y}-${e}`, y * 10 + i, y, `Q${i + 1}`, "10-Q", `${y}-12-01`));
       }
     }
     facts.push(f("2024-01-01", "2024-06-30", 1, 2024, "Q2", "10-Q", "2024-08-01")); // 6-month, ignored
     const r = reduceFundamentals({ candidates: { revenue: [cand("Revenues", { USD: facts })] } });
-    expect(r.annual).toHaveLength(10);
-    expect(r.annual[0]?.label).toBe("FY2015");
-    expect(r.annual[9]?.label).toBe("FY2024");
-    expect(r.quarterly).toHaveLength(12);
+    expect(r.annual).toHaveLength(15);
+    expect(r.annual[0]?.label).toBe("FY2010");
+    expect(r.annual[14]?.label).toBe("FY2024");
+    expect(r.quarterly).toHaveLength(24);
     expect(r.quarterly.at(-1)?.end).toBe("2024-12-31"); // Q4 derived from FY minus Q1-Q3
   });
 
