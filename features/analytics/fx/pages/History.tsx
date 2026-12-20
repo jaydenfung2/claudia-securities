@@ -46,6 +46,9 @@ export default function History({ options }: FeaturePageProps) {
   const range: RangeKey = RANGES.includes(rangeOpt) ? rangeOpt : "1Y";
 
   const [overlays, setOverlays] = useState<string[]>([]);
+  const [chartMode, setChartMode] = useState<"actual" | "rebased">("actual");
+  const displayPair = pair === "DX-Y.NYB" ? "DXY" : pair;
+  const effectiveMode: "actual" | "rebased" = overlays.length === 0 ? "actual" : chartMode;
 
   const toggleOverlay = (sym: string) => {
     if (sym === pair) return;
@@ -64,44 +67,53 @@ export default function History({ options }: FeaturePageProps) {
   const dec = pairDecimals(pair);
   const today = todayUk();
 
-  const rebasedChart = useMemo(() => {
-    const active = [pair, ...overlays].filter((s) => (hist.barsByKey[s]?.length ?? 0) > 1);
-    if (active.length === 0) return null;
-
-    const slicedMap = new Map<string, { date: string; close: number }[]>();
-    for (const sym of active) {
-      const sBars = sliceRange(hist.barsByKey[sym] ?? [], range, today);
-      if (sBars.length > 0) slicedMap.set(sym, sBars);
-    }
-
-    const primarySlice = slicedMap.get(pair);
-    if (!primarySlice || primarySlice.length < 2) return null;
+  const priceChart = useMemo(() => {
+    const primarySlice = sliceRange(hist.barsByKey[pair] ?? [], range, today);
+    if (primarySlice.length < 2) return null;
 
     const dateIndex = new Map<string, number>();
     primarySlice.forEach((b, i) => dateIndex.set(b.date, i));
 
     const series: XySeries[] = [];
-    let idx = 0;
-    for (const [sym, bars] of slicedMap.entries()) {
-      const baseClose = bars[0]!.close;
-      if (!(baseClose > 0)) continue;
-      const points = bars
-        .filter((b) => dateIndex.has(b.date))
-        .map((b) => ({
-          x: dateIndex.get(b.date)!,
-          y: (b.close / baseClose) * 100,
-          label: `${sym} ${formatDay(b.date)}`,
-        }));
-      if (points.length >= 2) {
-        series.push({
-          label: sym === "DX-Y.NYB" ? "DXY" : sym,
-          tone: SERIES_TONES[idx % SERIES_TONES.length]!,
-          points,
-          dashed: idx > 0,
-        });
-        idx++;
+    if (effectiveMode === "actual") {
+      series.push({
+        label: displayPair,
+        tone: "primary",
+        points: primarySlice.map((b, i) => ({
+          x: i,
+          y: b.close,
+          label: `${displayPair} ${formatDay(b.date)}`,
+        })),
+      });
+    } else {
+      const active = [pair, ...overlays].filter((s) => (hist.barsByKey[s]?.length ?? 0) > 1);
+      let idx = 0;
+      for (const sym of active) {
+        const bars = sym === pair ? primarySlice : sliceRange(hist.barsByKey[sym] ?? [], range, today);
+        if (bars.length < 2) continue;
+        const baseClose = bars[0]!.close;
+        if (!(baseClose > 0)) continue;
+        const symLabel = sym === "DX-Y.NYB" ? "DXY" : sym;
+        const points = bars
+          .filter((b) => dateIndex.has(b.date))
+          .map((b) => ({
+            x: dateIndex.get(b.date)!,
+            y: (b.close / baseClose) * 100,
+            label: `${symLabel} ${formatDay(b.date)}`,
+          }));
+        if (points.length >= 2) {
+          series.push({
+            label: symLabel,
+            tone: SERIES_TONES[idx % SERIES_TONES.length]!,
+            points,
+            dashed: idx > 0,
+          });
+          idx++;
+        }
       }
     }
+
+    if (series.length === 0) return null;
 
     const n = primarySlice.length;
     const step = Math.max(1, Math.floor((n - 1) / 5));
@@ -114,7 +126,7 @@ export default function History({ options }: FeaturePageProps) {
     }
 
     return { series, xTicks, lastDate: primarySlice[n - 1]!.date, count: n };
-  }, [pair, overlays, hist.barsByKey, range, today]);
+  }, [pair, displayPair, overlays, effectiveMode, hist.barsByKey, range, today]);
 
   const volChart = useMemo(() => {
     if (primaryBars.length < 25) return null;
@@ -173,8 +185,8 @@ export default function History({ options }: FeaturePageProps) {
     <div className="page">
       <div className="rs-head">
         <div>
-          <h2 className="rs-head__title">FX History &amp; Analytics — {pair === "DX-Y.NYB" ? "DXY" : pair}</h2>
-          <span className="rs-head__sub">Rebased multi-pair overlay, rolling realised volatility, technical stats &amp; macro correlations</span>
+          <h2 className="rs-head__title">FX History &amp; Analytics — {displayPair}</h2>
+          <span className="rs-head__sub">Actual spot price history, optional rebased multi-pair overlay, rolling realised volatility &amp; macro correlations</span>
         </div>
         <div className="rs-actions">
           <Button onClick={hist.reload} disabled={hist.loading}>Refresh</Button>
@@ -275,18 +287,46 @@ export default function History({ options }: FeaturePageProps) {
             </div>
           </div>
 
-          {rebasedChart && (
+          {priceChart && (
             <div className="fx-chart-box">
               <div className="fx-chart-head">
-                <h3 className="fx-chart-title">Rebased Price Performance (Start = 100, {range})</h3>
-                <span className="fx-chart-source">Source: FX daily closes via Twelve Data / Yahoo · Last {formatDay(rebasedChart.lastDate)}</span>
+                <h3 className="fx-chart-title">
+                  {effectiveMode === "actual"
+                    ? `${displayPair} Spot Price (${range})`
+                    : `Rebased Price Performance (Start = 100, ${range})`}
+                </h3>
+                <div className="fx-pair-pills">
+                  {overlays.length > 0 && (
+                    <div className="rs-group" role="group" aria-label="Chart scale mode">
+                      <Button
+                        className={effectiveMode === "actual" ? "rs-on" : ""}
+                        aria-pressed={effectiveMode === "actual"}
+                        onClick={() => setChartMode("actual")}
+                      >
+                        Actual
+                      </Button>
+                      <Button
+                        className={effectiveMode === "rebased" ? "rs-on" : ""}
+                        aria-pressed={effectiveMode === "rebased"}
+                        onClick={() => setChartMode("rebased")}
+                      >
+                        Rebased (100)
+                      </Button>
+                    </div>
+                  )}
+                  <span className="fx-chart-source">Source: FX daily closes via Twelve Data / Yahoo · Last {formatDay(priceChart.lastDate)}</span>
+                </div>
               </div>
               <XyChart
-                series={rebasedChart.series}
-                xTicks={rebasedChart.xTicks}
-                yFormat={(y) => y.toFixed(1)}
+                series={priceChart.series}
+                xTicks={priceChart.xTicks}
+                yFormat={(y) => (effectiveMode === "actual" ? y.toFixed(dec) : y.toFixed(1))}
                 height={240}
-                ariaLabel={`${pair} rebased overlay chart`}
+                ariaLabel={
+                  effectiveMode === "actual"
+                    ? `${displayPair} spot price chart`
+                    : `${displayPair} rebased overlay chart`
+                }
               />
             </div>
           )}

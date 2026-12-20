@@ -20,6 +20,7 @@ import {
   COMMODITY_UNIVERSE,
   computeCommodityStats,
   fetchCommoditySeries,
+  rangeToDays,
   rebaseSeriesTo100,
   type CommodityDef,
   type CommodityStats,
@@ -33,6 +34,10 @@ interface CommRow extends CommodityDef {
 const RANGES = ["3M", "6M", "1Y", "2Y"] as const;
 const TONES: readonly XyTone[] = ["primary", "secondary", "muted", "up"];
 const DEFAULT_SELECTED = ["CL=F", "GC=F", "HG=F", "NG=F"];
+
+function shortUnit(unit: string): string {
+  return unit.replace(/^USD\//, "$/").replace(/^USc\//, "¢/");
+}
 
 function fmtPctCell(v: number | null | undefined) {
   if (v === null || v === undefined || !Number.isFinite(v)) return <span className="rs-muted">—</span>;
@@ -48,6 +53,8 @@ export default function Board({ options }: FeaturePageProps) {
   const [barsBySymbol, setBarsBySymbol] = useState<Record<string, Bar[]>>({});
   const [loading, setLoading] = useState(true);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [chartMode, setChartMode] = useState<"actual" | "compare">("actual");
+  const [focusedSymbol, setFocusedSymbol] = useState<string>("CL=F");
   const [selected, setSelected] = useState<string[]>(DEFAULT_SELECTED);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -80,9 +87,29 @@ export default function Board({ options }: FeaturePageProps) {
     [barsBySymbol],
   );
 
+  const focusedDef = useMemo(
+    () => COMMODITY_UNIVERSE.find((c) => c.symbol === focusedSymbol) ?? COMMODITY_UNIVERSE[0]!,
+    [focusedSymbol],
+  );
+
+  const actualChart = useMemo(() => {
+    const maxDays = rangeToDays(range);
+    const bars = (barsBySymbol[focusedDef.symbol] ?? []).filter((b) => b.close > 0).slice(-maxDays);
+    if (bars.length < 2) return { dates: [] as string[], series: [] as XySeries[] };
+    const dates = bars.map((b) => b.date);
+    const series: XySeries[] = [
+      {
+        label: `${focusedDef.label} (${focusedDef.symbol})`,
+        points: bars.map((b, i) => ({ x: i, y: b.close, label: formatDay(b.date) })),
+        tone: "primary",
+      },
+    ];
+    return { dates, series };
+  }, [barsBySymbol, focusedDef, range]);
+
   const rebased = useMemo(() => rebaseSeriesTo100(barsBySymbol, selected, range), [barsBySymbol, selected, range]);
 
-  const chartSeries: XySeries[] = useMemo(() => {
+  const rebasedSeries: XySeries[] = useMemo(() => {
     const out: XySeries[] = [];
     selected.forEach((sym, idx) => {
       const pts = rebased.series[sym];
@@ -97,8 +124,11 @@ export default function Board({ options }: FeaturePageProps) {
     return out;
   }, [rebased, selected]);
 
+  const activeDates = chartMode === "actual" ? actualChart.dates : rebased.dates;
+  const chartSeries = chartMode === "actual" ? actualChart.series : rebasedSeries;
+
   const xTicks = useMemo(() => {
-    const d = rebased.dates;
+    const d = activeDates;
     if (d.length < 2) return [];
     const step = Math.max(1, Math.floor((d.length - 1) / 5));
     const ticks: { x: number; label: string }[] = [];
@@ -106,7 +136,7 @@ export default function Board({ options }: FeaturePageProps) {
       ticks.push({ x: i, label: d[i]!.slice(2, 7) });
     }
     return ticks;
-  }, [rebased.dates]);
+  }, [activeDates]);
 
   const toggleSymbol = (sym: string) => {
     setSelected((prev) => {
@@ -115,6 +145,20 @@ export default function Board({ options }: FeaturePageProps) {
       return [...prev, sym];
     });
   };
+
+  const handleRowSelect = (sym: string) => {
+    if (chartMode === "actual") {
+      setFocusedSymbol(sym);
+    } else {
+      toggleSymbol(sym);
+    }
+  };
+
+  const focusedStats = useMemo(
+    () => (barsBySymbol[focusedDef.symbol] ? computeCommodityStats(barsBySymbol[focusedDef.symbol]!) : null),
+    [barsBySymbol, focusedDef.symbol],
+  );
+  const focusedUnit = shortUnit(focusedDef.unit);
 
   const loadedCount = rows.filter((r) => r.stats !== null).length;
 
@@ -130,7 +174,7 @@ export default function Board({ options }: FeaturePageProps) {
       header: "Contract",
       sortValue: (r) => r.label,
       render: (r) => (
-        <button type="button" className="rs-link" onClick={() => toggleSymbol(r.symbol)}>
+        <button type="button" className="rs-link" onClick={() => handleRowSelect(r.symbol)}>
           <strong>{r.label}</strong> <span className="rs-muted">({r.symbol})</span>
         </button>
       ),
@@ -190,7 +234,7 @@ export default function Board({ options }: FeaturePageProps) {
       <div className="rs-head">
         <div>
           <h2 className="rs-head__title">Commodities Board</h2>
-          <span className="rs-head__sub">Energy, Metals &amp; Agriculture futures via Yahoo Finance with 52W ranges &amp; rebased comparison</span>
+          <span className="rs-head__sub">Energy, Metals &amp; Agriculture futures via Yahoo Finance — actual spot prices, 52W ranges &amp; optional rebased comparison</span>
         </div>
         <div className="rs-actions">
           <Button onClick={() => setReloadTick((n) => n + 1)}>Refresh</Button>
@@ -205,8 +249,28 @@ export default function Board({ options }: FeaturePageProps) {
         <>
           <div className="rs-card">
             <div className="rs-head" style={{ marginBottom: 4 }}>
-              <h3 className="rs-card__title" style={{ margin: 0 }}>Rebased Performance (Base = 100)</h3>
+              <h3 className="rs-card__title" style={{ margin: 0 }}>
+                {chartMode === "actual"
+                  ? `${focusedDef.label} (${focusedDef.symbol}) Price (${focusedUnit}, ${range})`
+                  : `Rebased Performance (Base = 100, ${range})`}
+              </h3>
               <div className="rs-group">
+                <div className="rs-group" role="group" aria-label="Chart mode">
+                  <Button
+                    className={chartMode === "actual" ? "rs-on" : ""}
+                    aria-pressed={chartMode === "actual"}
+                    onClick={() => setChartMode("actual")}
+                  >
+                    Actual Price
+                  </Button>
+                  <Button
+                    className={chartMode === "compare" ? "rs-on" : ""}
+                    aria-pressed={chartMode === "compare"}
+                    onClick={() => setChartMode("compare")}
+                  >
+                    Compare (Rebased 100)
+                  </Button>
+                </div>
                 <span className="rs-group__label">Range:</span>
                 {RANGES.map((r) => (
                   <Button key={r} className={range === r ? "rs-on" : ""} onClick={() => setOptions({ range: r })}>
@@ -215,11 +279,36 @@ export default function Board({ options }: FeaturePageProps) {
                 ))}
               </div>
             </div>
+            {chartMode === "actual" && focusedStats && (
+              <div className="cm-chart-meta">
+                <span>
+                  Last: <strong>{focusedStats.last.toFixed(focusedDef.decimals)} {focusedUnit}</strong>
+                </span>
+                <span>1D: {fmtPctCell(focusedStats.ret1d)}</span>
+                <span>1M: {fmtPctCell(focusedStats.ret1m)}</span>
+                <span>1Y: {fmtPctCell(focusedStats.ret1y)}</span>
+                <span>
+                  52W: {focusedStats.week52Low.toFixed(focusedDef.decimals)}–{focusedStats.week52High.toFixed(focusedDef.decimals)} {focusedUnit}
+                </span>
+              </div>
+            )}
             <div className="rs-controls" style={{ marginTop: 4 }}>
               <div className="rs-group">
-                <span className="rs-group__label">Overlay (max 4):</span>
+                <span className="rs-group__label">{chartMode === "actual" ? "Contract:" : "Overlay (max 4):"}</span>
                 {COMMODITY_UNIVERSE.map((c) => (
-                  <Button key={c.symbol} className={selected.includes(c.symbol) ? "rs-on" : ""} onClick={() => toggleSymbol(c.symbol)}>
+                  <Button
+                    key={c.symbol}
+                    className={
+                      chartMode === "actual"
+                        ? focusedDef.symbol === c.symbol
+                          ? "rs-on"
+                          : ""
+                        : selected.includes(c.symbol)
+                          ? "rs-on"
+                          : ""
+                    }
+                    onClick={() => (chartMode === "actual" ? setFocusedSymbol(c.symbol) : toggleSymbol(c.symbol))}
+                  >
                     {c.label}
                   </Button>
                 ))}
@@ -231,13 +320,19 @@ export default function Board({ options }: FeaturePageProps) {
               <XyChart
                 series={chartSeries}
                 xTicks={xTicks}
-                yFormat={(v) => v.toFixed(1)}
+                yFormat={(v) =>
+                  chartMode === "actual" ? v.toFixed(focusedDef.decimals) : v.toFixed(1)
+                }
                 xFormat={(i) => {
-                  const d = rebased.dates[Math.round(i)];
+                  const d = activeDates[Math.round(i)];
                   return d ? formatDay(d) : "";
                 }}
                 height={230}
-                ariaLabel="Rebased multi-commodity performance chart"
+                ariaLabel={
+                  chartMode === "actual"
+                    ? `${focusedDef.label} actual price chart in ${focusedUnit}`
+                    : "Rebased multi-commodity performance chart"
+                }
               />
             )}
           </div>
@@ -251,6 +346,7 @@ export default function Board({ options }: FeaturePageProps) {
                 rowKey={(r) => r.symbol}
                 label={`${group} futures`}
                 exportCsv={`comm-${group.toLowerCase()}`}
+                rowClassName={(r) => (chartMode === "actual" && r.symbol === focusedDef.symbol ? "cm-row--highlight" : undefined)}
               />
             </div>
           ))}

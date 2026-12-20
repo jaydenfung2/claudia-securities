@@ -58,16 +58,28 @@ describe("pnlMath", () => {
     expect(res.residualGbp).toBeCloseTo(0, 10);
   });
 
-  it("computes window start dates accurately for 1D/WTD/MTD/QTD/YTD", () => {
+  it("computes window start dates accurately for 1D/1W/WTD/1M/MTD/QTD/YTD/1Y", () => {
     expect(parsePnlWindow("mtd")).toBe("MTD");
+    expect(parsePnlWindow("1w")).toBe("1W");
+    expect(parsePnlWindow("1m")).toBe("1M");
+    expect(parsePnlWindow("1y")).toBe("1Y");
     expect(parsePnlWindow("invalid")).toBe("1D");
 
     // 2026-12-20 is Sunday.
     expect(windowStartDate("1D", "2026-12-20")).toBe("2026-12-18");
+    expect(windowStartDate("1W", "2026-12-20")).toBe("2026-12-13");
     expect(windowStartDate("WTD", "2026-12-20")).toBe("2026-12-14");
+    expect(windowStartDate("1M", "2026-12-20")).toBe("2026-11-20");
     expect(windowStartDate("MTD", "2026-12-20")).toBe("2026-12-01");
     expect(windowStartDate("QTD", "2026-12-20")).toBe("2026-10-01");
     expect(windowStartDate("YTD", "2026-12-20")).toBe("2026-01-01");
+    expect(windowStartDate("1Y", "2026-12-20")).toBe("2025-12-20");
+
+    // Calendar month-end and leap-year clamping.
+    expect(windowStartDate("1M", "2026-03-31")).toBe("2026-02-28");
+    expect(windowStartDate("1M", "2024-03-31")).toBe("2024-02-29");
+    expect(windowStartDate("1M", "2026-01-15")).toBe("2025-12-15");
+    expect(windowStartDate("1Y", "2024-02-29")).toBe("2023-02-28");
 
     // Monday 1D goes back to Friday.
     expect(windowStartDate("1D", "2026-12-21")).toBe("2026-12-18");
@@ -77,8 +89,11 @@ describe("pnlMath", () => {
 
   it("resolves baseline bars for 1D and multi-day windows", () => {
     const bars: Bar[] = [
+      { date: "2025-12-18", open: 10, high: 10, low: 10, close: 90, volume: null },
+      { date: "2026-11-18", open: 10, high: 10, low: 10, close: 98, volume: null },
       { date: "2026-11-30", open: 10, high: 10, low: 10, close: 100, volume: null },
       { date: "2026-12-01", open: 10, high: 10, low: 10, close: 102, volume: null },
+      { date: "2026-12-11", open: 10, high: 10, low: 10, close: 105, volume: null },
       { date: "2026-12-18", open: 10, high: 10, low: 10, close: 108, volume: null },
       { date: "2026-12-19", open: 10, high: 10, low: 10, close: 110, volume: null },
     ];
@@ -86,14 +101,27 @@ describe("pnlMath", () => {
     expect(d1.startBar?.date).toBe("2026-12-18");
     expect(d1.endBar?.date).toBe("2026-12-19");
 
+    const w1 = resolveBaselineBar(bars, "1W", "2026-12-20");
+    expect(w1.startBar?.date).toBe("2026-12-11");
+    expect(w1.endBar?.date).toBe("2026-12-19");
+    expect(w1.truncated).toBe(false);
+
+    const m1 = resolveBaselineBar(bars, "1M", "2026-12-20");
+    expect(m1.startBar?.date).toBe("2026-11-18");
+    expect(m1.truncated).toBe(false);
+
     const mtd = resolveBaselineBar(bars, "MTD", "2026-12-20");
     expect(mtd.startBar?.date).toBe("2026-11-30");
     expect(mtd.endBar?.date).toBe("2026-12-19");
     expect(mtd.truncated).toBe(false);
 
+    const y1 = resolveBaselineBar(bars, "1Y", "2026-12-20");
+    expect(y1.startBar?.date).toBe("2025-12-18");
+    expect(y1.truncated).toBe(false);
+
     const ytd = resolveBaselineBar(bars, "YTD", "2026-12-20");
-    expect(ytd.startBar?.date).toBe("2026-11-30");
-    expect(ytd.truncated).toBe(true);
+    expect(ytd.startBar?.date).toBe("2025-12-18");
+    expect(ytd.truncated).toBe(false);
   });
 
   it("aggregates Long/Short, Currency, Sector (with fallbacks), and Realised/Unrealised", () => {

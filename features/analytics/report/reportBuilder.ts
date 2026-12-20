@@ -1,19 +1,38 @@
+import type { Bar } from "@shared/api";
 import { formatPct, formatTimestamp } from "@shared/format";
 import type { PortfolioValuation, ValuatedPosition } from "@shared/portfolio/valuation";
 import { themes } from "@shared/theme/themes";
+import {
+  decomposeHoldingPnl,
+  fixedFxToGbp,
+  gbpPerUnitFromPair,
+  resolveBaselineBar,
+} from "@features/analytics/pnl/pnlMath";
+import {
+  computeFactorModel,
+  MARKET_PROXIES,
+  type MarketProxy,
+} from "@features/analytics/risk/factorMath";
+import type { DailyClosePoint, RiskPositionInput } from "@features/analytics/risk/types";
 import {
   REPORT_PERIODS,
   type CommentaryNote,
   type CurvePoint,
   type ExposureBucket,
+  type HoldingPeriodMove,
   type HoldingSummary,
   type MonthlyReturnYear,
   type ReportPeriod,
   type TearsheetData,
+  type TearsheetFactors,
+  type TearsheetIndustryBeta,
   type TearsheetMetrics,
 } from "./types";
 
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const Z_95 = 1.6448536269514722;
+const Z_99 = 2.3263478740408408;
+const SQRT_10 = Math.sqrt(10);
 
 export function parseReportPeriod(raw: string | undefined): ReportPeriod {
   const upper = (raw ?? "YTD").trim().toUpperCase();
@@ -36,6 +55,13 @@ function escapeMdCell(value: string): string {
 
 function periodStartDate(period: ReportPeriod, anchorDate: string): string | null {
   if (period === "ALL") return null;
+  if (period === "1W") {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchorDate);
+    if (!m) return null;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    d.setUTCDate(d.getUTCDate() - 7);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  }
   const year = anchorDate.slice(0, 4);
   const month = Number(anchorDate.slice(5, 7));
   if (!/^\d{4}$/.test(year) || !Number.isFinite(month) || month < 1 || month > 12) return null;
@@ -135,6 +161,44 @@ export function buildMonthlyReturnMatrix(rawCurve: readonly CurvePoint[]): Month
     });
 }
 
+/**
+ * Computes 10-day VaR as positive loss percentages (e.g. 4.25 = 4.25% 10D VaR).
+ * Uses historical 1D percentile loss scaled by sqrt(10) when >= 20 observations,
+ * and parametric z * sigma * sqrt(10) fallback when 2..19 observations.
+ */
+export function computeVar10d(dailyReturns: readonly number[]): {
+  var10d95Pct: number | null;
+  var10d99Pct: number | null;
+} {
+  const clean = dailyReturns.filter((r) => Number.isFinite(r));
+  if (clean.length < 2) {
+    return { var10d95Pct: null, var10d99Pct: null };
+  }
+  if (clean.length >= 20) {
+    const sorted = [...clean].sort((a, b) => a - b);
+    const quantile = (p: number) => {
+      const idx = p * (sorted.length - 1);
+      const lo = Math.floor(idx);
+      const hi = Math.ceil(idx);
+      const w = idx - lo;
+      return sorted[lo]! * (1 - w) + sorted[hi]! * w;
+    };
+    const v1d95 = Math.max(0, -quantile(0.05));
+    const v1d99 = Math.max(0, -quantile(0.01));
+    return {
+      var10d95Pct: v1d95 * SQRT_10 * 100,
+      var10d99Pct: v1d99 * SQRT_10 * 100,
+    };
+  }
+  const mean = clean.reduce((a, b) => a + b, 0) / clean.length;
+  const variance = clean.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / (clean.length - 1);
+  const std = Math.sqrt(Math.max(0, variance));
+  return {
+    var10d95Pct: Z_95 * std * SQRT_10 * 100,
+    var10d99Pct: Z_99 * std * SQRT_10 * 100,
+  };
+}
+
 export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
   periodReturnPct: number | null;
   benchmarkReturnPct: number | null;
@@ -142,6 +206,8 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
   annualisedVolPct: number | null;
   sharpe: number | null;
   maxDrawdownPct: number | null;
+  var10d95Pct: number | null;
+  var10d99Pct: number | null;
 } {
   const valid = curve.filter((p) => Number.isFinite(p.nav) && p.nav > 0);
   if (valid.length < 2) {
@@ -152,6 +218,8 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
       annualisedVolPct: null,
       sharpe: null,
       maxDrawdownPct: null,
+      var10d95Pct: null,
+      var10d99Pct: null,
     };
   }
 
@@ -194,6 +262,8 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
     sharpe = std > 1e-12 ? (mean / std) * Math.sqrt(252) : null;
   }
 
+  const { var10d95Pct, var10d99Pct } = computeVar10d(dailyReturns);
+
   return {
     periodReturnPct,
     benchmarkReturnPct,
@@ -201,6 +271,206 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
     annualisedVolPct,
     sharpe,
     maxDrawdownPct: maxDd,
+    var10d95Pct,
+    var10d99Pct,
+  };
+}
+
+/**
+ * Computes condensed per-holding period moves & GBP P&L decomposition over the tearsheet period,
+ * reusing resolveBaselineBar and decomposeHoldingPnl from features/analytics/pnl/pnlMath.
+ */
+export function computeHoldingPeriodMoves(params: {
+  positions: readonly ValuatedPosition[];
+  navGbp: number;
+  period: ReportPeriod;
+  refDateIso: string;
+  posBarsBySecId: Readonly<Record<string, readonly Bar[]>>;
+  fxBarsByCcy?: Readonly<Record<string, { pair: string; bars: readonly Bar[] }>>;
+}): HoldingPeriodMove[] {
+  const { positions, navGbp, period, refDateIso, posBarsBySecId, fxBarsByCcy = {} } = params;
+  const rows: HoldingPeriodMove[] = [];
+
+  for (const p of positions) {
+    if (p.isCash || p.side === "FLAT" || !Number.isFinite(p.quantity) || p.quantity === 0) continue;
+    const bars = posBarsBySecId[p.securityId] ?? [];
+    const cleanBars = bars
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    let startPrice: number | null = null;
+    let endPrice: number | null =
+      p.livePriceLocal !== null && Number.isFinite(p.livePriceLocal) && p.livePriceLocal > 0
+        ? p.livePriceLocal
+        : null;
+
+    if (cleanBars.length > 0) {
+      if (period === "ALL") {
+        startPrice = cleanBars[0]!.close;
+        if (endPrice === null) endPrice = cleanBars[cleanBars.length - 1]!.close;
+      } else {
+        const res = resolveBaselineBar(cleanBars, period, refDateIso);
+        startPrice = res.startBar?.close ?? cleanBars[0]!.close;
+        if (endPrice === null) endPrice = res.endBar?.close ?? cleanBars[cleanBars.length - 1]!.close;
+      }
+    }
+
+    if (startPrice === null || endPrice === null || !(startPrice > 0) || !(endPrice > 0)) continue;
+
+    const ccy = p.currency.trim().toUpperCase();
+    const fixedFx = fixedFxToGbp(ccy);
+    let fx0 = fixedFx ?? p.liveFxToGbp ?? 1;
+    let fx1 = fixedFx ?? p.liveFxToGbp ?? 1;
+
+    if (fixedFx === null) {
+      const fxEntry = fxBarsByCcy[ccy];
+      if (fxEntry && fxEntry.bars.length > 0) {
+        const cleanFx = fxEntry.bars
+          .filter((b) => Number.isFinite(b.close) && b.close > 0)
+          .sort((a, b) => a.date.localeCompare(b.date));
+        if (period === "ALL") {
+          const r0 = gbpPerUnitFromPair(fxEntry.pair, cleanFx[0]!.close);
+          const r1 = gbpPerUnitFromPair(fxEntry.pair, cleanFx[cleanFx.length - 1]!.close);
+          if (r0 !== null) fx0 = r0;
+          if (r1 !== null && !(p.liveFxToGbp && p.liveFxToGbp > 0)) fx1 = r1;
+        } else {
+          const fxBase = resolveBaselineBar(cleanFx, period, refDateIso);
+          if (fxBase.startBar) {
+            const r0 = gbpPerUnitFromPair(fxEntry.pair, fxBase.startBar.close);
+            if (r0 !== null) fx0 = r0;
+          }
+          if (fxBase.endBar && !(p.liveFxToGbp && p.liveFxToGbp > 0)) {
+            const r1 = gbpPerUnitFromPair(fxEntry.pair, fxBase.endBar.close);
+            if (r1 !== null) fx1 = r1;
+          }
+        }
+      }
+    }
+
+    if (!(fx0 > 0) || !(fx1 > 0)) continue;
+    const d = decomposeHoldingPnl(p.quantity, startPrice, endPrice, fx0, fx1);
+    const contribBps = Math.abs(navGbp) > 1e-9 ? (d.totalPnlGbp / navGbp) * 10_000 : null;
+
+    rows.push({
+      symbol: p.symbol,
+      name: p.name,
+      currency: ccy,
+      side: p.side === "SHORT" ? "SHORT" : "LONG",
+      weightNavPct: p.weightNavPct,
+      startPrice,
+      endPrice,
+      periodMovePct: d.localReturnPct,
+      localPnlGbp: d.localPnlGbp,
+      fxPnlGbp: d.fxPnlGbp,
+      periodPnlGbp: d.totalPnlGbp,
+      contribBps,
+    });
+  }
+
+  return rows.sort((a, b) => Math.abs(b.periodPnlGbp) - Math.abs(a.periodPnlGbp) || a.symbol.localeCompare(b.symbol));
+}
+
+/**
+ * Computes portfolio multi-factor exposures using the read-only orthogonalised factor model
+ * from features/analytics/risk/factorMath.ts.
+ */
+export function buildTearsheetFactors(params: {
+  positions: readonly ValuatedPosition[];
+  sectorBySymbol: Readonly<Record<string, string | undefined>>;
+  posBarsBySecId: Readonly<Record<string, readonly Bar[]>>;
+  factorBarsBySymbol: Readonly<Record<string, readonly Bar[]>>;
+  navGbp: number;
+  benchmarkSymbol: string;
+  lookbackDays?: number;
+}): TearsheetFactors | null {
+  const {
+    positions,
+    sectorBySymbol,
+    posBarsBySecId,
+    factorBarsBySymbol,
+    navGbp,
+    benchmarkSymbol,
+    lookbackDays = 252,
+  } = params;
+
+  const openEquities = positions.filter((p) => !p.isCash && p.side !== "FLAT");
+  if (openEquities.length === 0) return null;
+
+  const benchUpper = benchmarkSymbol.trim().toUpperCase();
+  const marketProxy: MarketProxy = (MARKET_PROXIES as readonly string[]).includes(benchUpper)
+    ? (benchUpper as MarketProxy)
+    : "SPY";
+
+  const riskPositions: RiskPositionInput[] = openEquities.map((p) => ({
+    symbol: p.symbol.toUpperCase(),
+    name: p.name,
+    exchange: p.exchange,
+    sector: sectorBySymbol[p.symbol.toUpperCase()] ?? null,
+    currency: p.currency,
+    quantity: p.quantity,
+    priceLocal: p.livePriceLocal,
+    marketValueGbp: p.marketValueGbp,
+  }));
+
+  const toClosePoints = (bars: readonly Bar[] | undefined): DailyClosePoint[] =>
+    (bars ?? [])
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .map((b) => ({ date: b.date, close: b.close }));
+
+  const positionSeries: Record<string, DailyClosePoint[]> = {};
+  for (const p of openEquities) {
+    positionSeries[p.symbol.toUpperCase()] = toClosePoints(posBarsBySecId[p.securityId]);
+  }
+
+  const factorSeries: Record<string, DailyClosePoint[]> = {};
+  for (const [sym, bars] of Object.entries(factorBarsBySymbol)) {
+    factorSeries[sym.toUpperCase()] = toClosePoints(bars);
+  }
+
+  const model = computeFactorModel({
+    positions: riskPositions,
+    positionSeries,
+    factorSeries,
+    navGbp,
+    marketProxy,
+    enabledMacros: ["rates"],
+    lookbackDays,
+  });
+
+  if (!model.portfolio) return null;
+
+  const marketIdx = model.factors.findIndex((f) => f.key === "market");
+  const ratesIdx = model.factors.findIndex((f) => f.key === "rates");
+  const marketBeta = marketIdx >= 0 ? (model.portfolio.betas[marketIdx] ?? 0) : 0;
+  const ratesBeta = ratesIdx >= 0 ? (model.portfolio.betas[ratesIdx] ?? null) : null;
+
+  // Portfolio-weighted industry beta exposure grouped by sector ETF.
+  const etfMap = new Map<string, { etf: string; sector: string; beta: number }>();
+  for (const h of model.holdings) {
+    const indBeta = h.betaByKey["industry"];
+    if (indBeta === null || indBeta === undefined || !Number.isFinite(indBeta)) continue;
+    const w = h.weightPct / 100;
+    const contrib = w * indBeta;
+    const sector = h.sector || "Unclassified";
+    const existing = etfMap.get(h.sectorEtf);
+    if (existing) {
+      existing.beta += contrib;
+    } else {
+      etfMap.set(h.sectorEtf, { etf: h.sectorEtf, sector, beta: contrib });
+    }
+  }
+  const industryBetas: TearsheetIndustryBeta[] = [...etfMap.values()].sort(
+    (a, b) => Math.abs(b.beta) - Math.abs(a.beta) || a.etf.localeCompare(b.etf),
+  );
+
+  return {
+    marketProxy: model.marketProxy,
+    marketBeta,
+    industryBetas,
+    ratesBeta,
+    r2: model.portfolio.r2,
+    systematicPct: model.portfolio.decomp.factorTotalVarPct,
+    idioPct: model.portfolio.decomp.idioVarPct,
   };
 }
 
@@ -213,6 +483,8 @@ export function buildTearsheetData(params: {
   valuation: PortfolioValuation;
   rawCurve: readonly CurvePoint[];
   sectorBySymbol?: Record<string, string | undefined>;
+  holdingMoves?: HoldingPeriodMove[];
+  factors?: TearsheetFactors | null;
   commentary?: CommentaryNote | null;
   generatedAtIso?: string;
   topN?: number;
@@ -286,6 +558,8 @@ export function buildTearsheetData(params: {
     annualisedVolPct: curveStats.annualisedVolPct,
     sharpe: curveStats.sharpe,
     maxDrawdownPct: curveStats.maxDrawdownPct,
+    var10d95Pct: curveStats.var10d95Pct,
+    var10d99Pct: curveStats.var10d99Pct,
     positiveMonthsPct: totalMonths > 0 ? (posMonths / totalMonths) * 100 : null,
     longExposureGbp: valuation.longMarketValueGbp,
     longExposurePct: pctOfNav(valuation.longMarketValueGbp),
@@ -313,6 +587,8 @@ export function buildTearsheetData(params: {
     monthlyReturns,
     topLongs,
     topShorts,
+    holdingMoves: params.holdingMoves ?? [],
+    factors: params.factors ?? null,
     currencyExposure,
     sectorExposure,
     commentary: params.commentary ?? null,
@@ -354,6 +630,8 @@ export function buildMarkdownTearsheet(data: TearsheetData): string {
   lines.push(`| Annualised Vol | ${fmtOptPct(m.annualisedVolPct, false)} |`);
   lines.push(`| Sharpe | ${fmtOptNum(m.sharpe)} |`);
   lines.push(`| Max Drawdown | ${fmtOptPct(m.maxDrawdownPct)} |`);
+  lines.push(`| 10D VaR (95%) | ${fmtOptPct(m.var10d95Pct, false)} |`);
+  lines.push(`| 10D VaR (99%) | ${fmtOptPct(m.var10d99Pct, false)} |`);
   lines.push(`| Gross Exposure | ${fmtOptPct(m.grossExposurePct, false)} (${fmtMoneyVal(m.grossExposureGbp, ccy)}) |`);
   lines.push(`| Net Exposure | ${fmtOptPct(m.netExposurePct, true)} (${fmtMoneyVal(m.netExposureGbp, ccy)}) |`);
   lines.push(`| Cash | ${fmtOptPct(m.cashPct, false)} (${fmtMoneyVal(m.cashGbp, ccy)}) |`);
@@ -417,6 +695,34 @@ export function buildMarkdownTearsheet(data: TearsheetData): string {
     for (const s of data.sectorExposure) {
       lines.push(`| ${escapeMdCell(s.label)} | ${fmtMoneyVal(s.valueGbp, ccy)} | ${fmtOptPct(s.weightNavPct, false)} |`);
     }
+    lines.push("");
+  }
+
+  if (data.holdingMoves.length > 0) {
+    lines.push(`## Period P&L & Holding Moves (${data.period})`);
+    lines.push(`| Symbol | Side | Weight | Start | End | Move % | Local P&L (${ccy}) | FX P&L (${ccy}) | Period P&L (${ccy}) | Contrib (bps) |`);
+    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    for (const r of data.holdingMoves) {
+      const bps = r.contribBps !== null && Number.isFinite(r.contribBps) ? `${r.contribBps >= 0 ? "+" : ""}${r.contribBps.toFixed(1)}` : "—";
+      lines.push(
+        `| ${escapeMdCell(r.symbol)} | ${r.side} | ${fmtOptPct(r.weightNavPct, false)} | ${r.startPrice.toFixed(2)} | ${r.endPrice.toFixed(2)} | ${fmtOptPct(r.periodMovePct)} | ${fmtMoneyVal(r.localPnlGbp, ccy)} | ${fmtMoneyVal(r.fxPnlGbp, ccy)} | ${fmtMoneyVal(r.periodPnlGbp, ccy)} | ${bps} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  if (data.factors) {
+    const f = data.factors;
+    lines.push("## Multi-Factor Exposures");
+    lines.push("| Factor | Exposure / Value |");
+    lines.push("| --- | ---: |");
+    lines.push(`| Market Beta (${escapeMdCell(f.marketProxy)}) | ${fmtOptNum(f.marketBeta)} |`);
+    for (const ib of f.industryBetas) {
+      lines.push(`| Industry ${escapeMdCell(ib.etf)} (${escapeMdCell(ib.sector)}) | ${fmtOptNum(ib.beta)} |`);
+    }
+    lines.push(`| Rates Beta (TLT ⊥ M,I) | ${fmtOptNum(f.ratesBeta)} |`);
+    lines.push(`| R² | ${fmtOptPct(f.r2 * 100, false)} |`);
+    lines.push(`| Systematic / Idiosyncratic | ${fmtOptPct(f.systematicPct, false)} / ${fmtOptPct(f.idioPct, false)} |`);
     lines.push("");
   }
 
@@ -511,6 +817,74 @@ export function buildHtmlTearsheet(data: TearsheetData): string {
               .join("\n")}
           </tbody>
         </table>`;
+
+  const movesSection =
+    data.holdingMoves.length === 0
+      ? ""
+      : `<section>
+          <h2>Period P&amp;L &amp; Holding Moves (${escapeHtml(data.period)})</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Side</th>
+                <th class="num">Weight</th>
+                <th class="num">Start</th>
+                <th class="num">End</th>
+                <th class="num">Period Move %</th>
+                <th class="num">Local P&amp;L (${escapeHtml(ccy)})</th>
+                <th class="num">FX P&amp;L (${escapeHtml(ccy)})</th>
+                <th class="num">Period P&amp;L (${escapeHtml(ccy)})</th>
+                <th class="num">Contrib (bps)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${data.holdingMoves
+                .map((r) => {
+                  const bps =
+                    r.contribBps !== null && Number.isFinite(r.contribBps)
+                      ? `${r.contribBps >= 0 ? "+" : ""}${r.contribBps.toFixed(1)}`
+                      : "—";
+                  const moveCls = r.periodMovePct === null ? "muted" : r.periodMovePct >= 0 ? "up" : "down";
+                  const pnlCls = r.periodPnlGbp >= 0 ? "up" : "down";
+                  return `<tr>
+                    <td><strong>${escapeHtml(r.symbol)}</strong></td>
+                    <td>${escapeHtml(r.side)}</td>
+                    <td class="num">${escapeHtml(fmtOptPct(r.weightNavPct, false))}</td>
+                    <td class="num">${escapeHtml(r.startPrice.toFixed(2))}</td>
+                    <td class="num">${escapeHtml(r.endPrice.toFixed(2))}</td>
+                    <td class="num ${moveCls}">${escapeHtml(fmtOptPct(r.periodMovePct))}</td>
+                    <td class="num ${r.localPnlGbp >= 0 ? "up" : "down"}">${escapeHtml(fmtMoneyVal(r.localPnlGbp, ccy))}</td>
+                    <td class="num ${r.fxPnlGbp >= 0 ? "up" : "down"}">${escapeHtml(fmtMoneyVal(r.fxPnlGbp, ccy))}</td>
+                    <td class="num ${pnlCls}"><strong>${escapeHtml(fmtMoneyVal(r.periodPnlGbp, ccy))}</strong></td>
+                    <td class="num ${pnlCls}">${escapeHtml(bps)}</td>
+                  </tr>`;
+                })
+                .join("\n")}
+            </tbody>
+          </table>
+        </section>`;
+
+  const factorsSection = !data.factors
+    ? ""
+    : `<section>
+        <h2>Multi-Factor Exposures</h2>
+        <table>
+          <thead><tr><th>Factor</th><th class="num">Exposure / Value</th></tr></thead>
+          <tbody>
+            <tr><td>Market Beta (${escapeHtml(data.factors.marketProxy)})</td><td class="num">${escapeHtml(fmtOptNum(data.factors.marketBeta))}</td></tr>
+            ${data.factors.industryBetas
+              .map(
+                (ib) =>
+                  `<tr><td>Industry ${escapeHtml(ib.etf)} (${escapeHtml(ib.sector)})</td><td class="num">${escapeHtml(fmtOptNum(ib.beta))}</td></tr>`,
+              )
+              .join("\n")}
+            <tr><td>Rates Beta (TLT ⊥ M,I)</td><td class="num">${escapeHtml(fmtOptNum(data.factors.ratesBeta))}</td></tr>
+            <tr><td>R²</td><td class="num">${escapeHtml(fmtOptPct(data.factors.r2 * 100, false))}</td></tr>
+            <tr><td>Systematic / Idiosyncratic</td><td class="num">${escapeHtml(fmtOptPct(data.factors.systematicPct, false))} / ${escapeHtml(fmtOptPct(data.factors.idioPct, false))}</td></tr>
+          </tbody>
+        </table>
+      </section>`;
 
   const commentarySection = data.commentary
     ? `<section>
@@ -636,6 +1010,7 @@ export function buildHtmlTearsheet(data: TearsheetData): string {
     <div class="kpi"><div class="kpi-label">Annualised Vol</div><div class="kpi-value">${escapeHtml(fmtOptPct(m.annualisedVolPct, false))}</div></div>
     <div class="kpi"><div class="kpi-label">Sharpe</div><div class="kpi-value">${escapeHtml(fmtOptNum(m.sharpe))}</div></div>
     <div class="kpi"><div class="kpi-label">Max Drawdown</div><div class="kpi-value down">${escapeHtml(fmtOptPct(m.maxDrawdownPct))}</div></div>
+    <div class="kpi"><div class="kpi-label">10D VaR (95 / 99)</div><div class="kpi-value down">${escapeHtml(fmtOptPct(m.var10d95Pct, false))} / ${escapeHtml(fmtOptPct(m.var10d99Pct, false))}</div></div>
     <div class="kpi"><div class="kpi-label">Gross / Net</div><div class="kpi-value">${escapeHtml(fmtOptPct(m.grossExposurePct, false))} / ${escapeHtml(fmtOptPct(m.netExposurePct, true))}</div></div>
   </section>
 
@@ -643,6 +1018,10 @@ export function buildHtmlTearsheet(data: TearsheetData): string {
     <h2>Monthly Returns (%)</h2>
     ${monthlySection}
   </section>
+
+  ${movesSection}
+
+  ${factorsSection}
 
   <div class="grid-2">
     <section>

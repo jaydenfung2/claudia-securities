@@ -1,5 +1,13 @@
-export const REPORT_PERIODS = ["MTD", "QTD", "YTD", "ALL"] as const;
+export const REPORT_PERIODS = ["1W", "MTD", "QTD", "YTD", "ALL"] as const;
 export type ReportPeriod = (typeof REPORT_PERIODS)[number];
+
+export const REPORT_PERIOD_LABELS: Record<ReportPeriod, string> = {
+  "1W": "This Week (1W)",
+  MTD: "MTD",
+  QTD: "QTD",
+  YTD: "YTD",
+  ALL: "ALL",
+};
 
 export interface CurvePoint {
   date: string; // YYYY-MM-DD
@@ -40,6 +48,37 @@ export interface CommentaryNote {
   author: string;
 }
 
+export interface TearsheetIndustryBeta {
+  etf: string;
+  sector: string;
+  beta: number;
+}
+
+export interface TearsheetFactors {
+  marketProxy: string;
+  marketBeta: number;
+  industryBetas: TearsheetIndustryBeta[];
+  ratesBeta: number | null;
+  r2: number;
+  systematicPct: number;
+  idioPct: number;
+}
+
+export interface HoldingPeriodMove {
+  symbol: string;
+  name: string;
+  currency: string;
+  side: "LONG" | "SHORT";
+  weightNavPct: number;
+  startPrice: number;
+  endPrice: number;
+  periodMovePct: number | null;
+  localPnlGbp: number;
+  fxPnlGbp: number;
+  periodPnlGbp: number;
+  contribBps: number | null;
+}
+
 export interface TearsheetMetrics {
   navGbp: number;
   startingCapitalGbp: number;
@@ -49,6 +88,8 @@ export interface TearsheetMetrics {
   annualisedVolPct: number | null;
   sharpe: number | null;
   maxDrawdownPct: number | null;
+  var10d95Pct: number | null;
+  var10d99Pct: number | null;
   positiveMonthsPct: number | null;
   longExposureGbp: number;
   longExposurePct: number;
@@ -76,6 +117,8 @@ export interface TearsheetData {
   monthlyReturns: MonthlyReturnYear[];
   topLongs: HoldingSummary[];
   topShorts: HoldingSummary[];
+  holdingMoves: HoldingPeriodMove[];
+  factors: TearsheetFactors | null;
   currencyExposure: ExposureBucket[];
   sectorExposure: ExposureBucket[];
   commentary: CommentaryNote | null;

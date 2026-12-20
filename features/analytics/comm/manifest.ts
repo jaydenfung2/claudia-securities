@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Energy, metals, and agriculture futures monitor with multi-horizon returns, volatility, 52-week ranges, macro ratios (Copper/Gold, Gold/Silver, Oil/Gold) with optional 10Y breakeven inflation, and OLS portfolio commodity betas.",
   group: "analytics",
-  menuCategory: "Macro & FX",
+  menuCategory: "Analytics",
   menuOrder: 35,
   keywords: [
     "commodities",
