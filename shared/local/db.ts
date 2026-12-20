@@ -111,6 +111,11 @@ export async function dbCount(store: StoreName): Promise<number> {
   return promisify(db.transaction(store, "readonly").objectStore(store).count());
 }
 
+const storeVersions = new Map<StoreName, number>();
+
+/** Monotonic write counter for a store, bumped on every committed dbBatch touching that store. */
+export const getStoreVersion = (store: StoreName): number => storeVersions.get(store) ?? 0;
+
 /** Runs every operation in one transaction: all of them happen or none do. */
 export async function dbBatch(ops: readonly DbOp[]): Promise<void> {
   if (ops.length === 0) return;
@@ -128,6 +133,7 @@ export async function dbBatch(ops: readonly DbOp[]): Promise<void> {
       else for (const key of op.delete) s.delete(key);
     }
   });
+  for (const name of names) storeVersions.set(name, (storeVersions.get(name) ?? 0) + 1);
 }
 
 export const dbPutMany = (store: StoreName, rows: readonly unknown[]): Promise<void> => dbBatch([{ store, put: rows }]);

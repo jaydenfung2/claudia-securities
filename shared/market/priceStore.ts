@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { api, ApiError, type FxRate, type NoQuoteReason, type QuotesResponse, type Quote } from "@shared/api";
 
 /** One shared store for prices (doc 06). Windows register ids; this is the only place that fetches them. */
@@ -30,6 +31,8 @@ const refs = new Map<string, number>();
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let pollTimer: ReturnType<typeof setInterval> | undefined;
 let listening = false;
+let inflight: Promise<void> | null = null;
+let rerun = false;
 
 const registeredIds = (): string[] => [...refs.keys()].sort();
 
@@ -37,8 +40,7 @@ function toError(e: unknown): ApiError {
   return e instanceof ApiError ? e : new ApiError(0, "error", "Something went wrong.");
 }
 
-/** One batched request per 100 ids for every registered id. */
-export async function refreshPrices(): Promise<void> {
+async function runRefreshPrices(): Promise<void> {
   const ids = registeredIds();
   if (ids.length === 0) return;
   const chunks: string[][] = [];
@@ -73,6 +75,25 @@ export async function refreshPrices(): Promise<void> {
     });
     return next;
   });
+}
+
+/** One batched request per 100 ids for every registered id. Overlapping calls coalesce into at most one follow-up pass. */
+export function refreshPrices(): Promise<void> {
+  if (inflight) {
+    rerun = true;
+    return inflight;
+  }
+  const p = runRefreshPrices().finally(() => {
+    inflight = null;
+    if (rerun && refs.size > 0) {
+      rerun = false;
+      void refreshPrices();
+    } else {
+      rerun = false;
+    }
+  });
+  inflight = p;
+  return p;
 }
 
 function scheduleSoon(): void {
@@ -141,6 +162,8 @@ export function registerPriceIds(ids: readonly string[]): () => void {
 export function resetPriceStore(): void {
   refs.clear();
   stopAll();
+  inflight = null;
+  rerun = false;
   usePriceStore.setState(empty(), true);
 }
 
@@ -160,33 +183,46 @@ export interface Prices {
 /** Prices for the ids a window shows. Registers them while mounted. */
 export function usePrices(securityIds: readonly string[]): Prices {
   const key = [...new Set(securityIds)].sort().join(",");
-  useEffect(() => {
-    const ids = key === "" ? [] : key.split(",");
-    return registerPriceIds(ids);
-  }, [key]);
-  const state = usePriceStore();
+  const ids = useMemo(() => (key === "" ? [] : key.split(",")), [key]);
+  useEffect(() => registerPriceIds(ids), [ids]);
+  const fx = usePriceStore((s) => s.fx);
+  const budget = usePriceStore((s) => s.budget);
+  const error = usePriceStore((s) => s.error);
+  const scoped = usePriceStore(
+    useShallow((s) => {
+      const out: (Quote | NoQuoteReason | string | undefined)[] = [];
+      for (const id of ids) {
+        out.push(s.quotes[id], s.missing[id], s.fetchedAt[id]);
+      }
+      return out;
+    }),
+  );
   return useMemo(() => {
-    const ids = key === "" ? [] : key.split(",");
     const quotes: Record<string, Quote> = {};
     const missing: Record<string, NoQuoteReason> = {};
     let oldest: string | null = null;
-    for (const id of ids) {
-      const q = state.quotes[id];
-      const m = state.missing[id];
+    let loaded = false;
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i] as string;
+      const q = scoped[i * 3] as Quote | undefined;
+      const m = scoped[i * 3 + 1] as NoQuoteReason | undefined;
+      const at = scoped[i * 3 + 2] as string | undefined;
       if (q) quotes[id] = q;
       if (m) missing[id] = m;
-      const at = state.fetchedAt[id];
-      if (at !== undefined && (oldest === null || at < oldest)) oldest = at;
+      if (at !== undefined) {
+        loaded = true;
+        if (oldest === null || at < oldest) oldest = at;
+      }
     }
     return {
       quotes,
       missing,
-      fx: state.fx,
-      budget: state.budget,
+      fx,
+      budget,
       fetchedAt: oldest,
-      loaded: ids.some((id) => state.fetchedAt[id] !== undefined),
-      error: state.error,
+      loaded,
+      error,
       refresh: () => void refreshPrices(),
     };
-  }, [state, key]);
+  }, [ids, scoped, fx, budget, error]);
 }

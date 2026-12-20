@@ -4,7 +4,7 @@
  */
 import { useConnectivityStore } from "../api/connectivity";
 import { getPlatform } from "../platform";
-import { closeDb, dbBatch, dbGet, dbGetAll, dbGetAllByIndex, hasIndexedDb, kvGet, kvSet, openDb } from "./db";
+import { closeDb, dbBatch, dbGet, dbGetAll, dbGetAllByIndex, getStoreVersion, hasIndexedDb, kvGet, kvSet, openDb } from "./db";
 import { refreshDirectoryIfStale, type DirectoryRow } from "./directory";
 import { exchangeToMic } from "./exchanges";
 import { ME_CACHE_KEY, setLocalMe, type LocalMe } from "./me";
@@ -57,6 +57,26 @@ function fromSecurity(s: SyncSecurity, cik: string | null): LocalListing {
   };
 }
 
+let securitiesByPairCache: { version: number; map: Promise<Map<string, SyncSecurity>> } | null = null;
+
+function getSecuritiesByPair(): Promise<Map<string, SyncSecurity>> {
+  const version = getStoreVersion("securities");
+  if (!securitiesByPairCache || securitiesByPairCache.version !== version) {
+    const map = dbGetAll<SyncSecurity>("securities").then(
+      (all) => new Map(all.map((s) => [`${s.exchange}:${s.symbol}`, s])),
+    );
+    securitiesByPairCache = { version, map };
+    map.catch(() => {
+      if (securitiesByPairCache?.map === map) securitiesByPairCache = null;
+    });
+  }
+  return securitiesByPairCache.map;
+}
+
+function resetSecuritiesCache(): void {
+  securitiesByPairCache = null;
+}
+
 async function resolveListing(id: string): Promise<LocalListing | null> {
   const raw = id.trim();
   const colon = raw.indexOf(":");
@@ -64,8 +84,9 @@ async function resolveListing(id: string): Promise<LocalListing | null> {
     const exchange = exchangeToMic(raw.slice(0, colon).trim());
     const symbol = raw.slice(colon + 1).trim().toUpperCase();
     if (symbol === "") return null;
-    const dir = await dbGet<DirectoryRow>("directory", `${exchange}:${symbol}`);
-    const sec = (await dbGetAll<SyncSecurity>("securities")).find((s) => s.exchange === exchange && s.symbol === symbol);
+    const key = `${exchange}:${symbol}`;
+    const [dir, byPair] = await Promise.all([dbGet<DirectoryRow>("directory", key), getSecuritiesByPair()]);
+    const sec = byPair.get(key);
     if (sec) return fromSecurity(sec, dir?.cik ?? null);
     if (!dir) return null;
     return { listingId: dir.directoryId, symbol: dir.symbol, exchange: dir.exchange, name: dir.name, assetClass: dir.assetClass, currency: dir.currency, securityId: null, active: dir.active, cik: dir.cik };
@@ -156,6 +177,7 @@ export async function wipeFundData(): Promise<void> {
     }
   }
   resetDirectoryCache();
+  resetSecuritiesCache();
   bumpLocalVersion();
 }
 
@@ -169,6 +191,7 @@ export async function stopLocalDataForTests(): Promise<void> {
   setLocalMe(null);
   setLocalData(null);
   resetDirectoryCache();
+  resetSecuritiesCache();
   await closeDb();
 }
 

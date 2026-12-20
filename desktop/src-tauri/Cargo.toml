@@ -1,13 +1,13 @@
 [package]
 name = "claudia-securities"
-version = "0.3.2"
+version = "0.3.3"
 description = "Claudia Securities desktop app"
 edition = "2021"
 rust-version = "1.77"
 
 [lib]
 name = "claudia_securities_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -32,9 +32,15 @@ keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = "z"
 panic = "abort"
 strip = true

@@ -6,13 +6,13 @@ import { signOutNow } from "./auth/logout";
 import { selectActiveTicker, useWindowsStore } from "./windows/windowsStore";
 import "./statusLine.css";
 
-function useNow(): string {
+function Clock() {
   const [now, setNow] = useState(() => new Date().toISOString());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date().toISOString()), 1000);
     return () => clearInterval(t);
   }, []);
-  return now;
+  return <span className="num">{formatTimestamp(now)}</span>;
 }
 
 function OfflineNote() {
@@ -113,7 +113,6 @@ function AlertBadge() {
 export function StatusLine({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
   const ticker = useWindowsStore(selectActiveTicker);
   const clearActiveTicker = useWindowsStore((s) => s.clearActiveTicker);
-  const now = useNow();
   const online = useConnectivityStore((s) => s.online);
   return (
     <footer className="statusline">
@@ -135,7 +134,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
       <AlertBadge />
       {!online && <OfflineNote />}
       <span className="statusline__spacer" />
-      <span className="num">{formatTimestamp(now)}</span>
+      <Clock />
     </footer>
   );
 }

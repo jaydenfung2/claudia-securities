@@ -15,7 +15,13 @@ Before pushing any feature, bug fix, or native desktop change to `experimental` 
    npm run verify:prepush -- --e2e
    ```
 5. **Layer 4 — Local Desktop Build (`npm run app:build`)**
-   - Run locally whenever `desktop/` changes or before cutting a release. Do **not** rely on GitHub Actions to debug desktop builds (macOS runners burn 10× quota; automatic desktop builds on `experimental` are disabled).
+   - Run locally whenever `desktop/` changes or before cutting a release. Avoid using GitHub Actions for building (do **not** burn GitHub Actions credits/minutes, especially macOS runners at 10× quota; automatic desktop builds on `experimental` are disabled).
+
+## GitHub Actions & Experimental Build Policy
+- Avoid using GitHub Actions for building. Do **not** manually trigger `.github/workflows/desktop-release.yml` (`workflow_dispatch`) on `experimental`.
+- For all `experimental` builds, build locally and push/upload directly to GitHub:
+  - Desktop: run `npm run app:build` locally (unsigned builds are fine for `experimental`), then run `npm run app:upload` to upload the installer to a draft GitHub Release alongside your normal `git push`.
+  - Web/Worker: run `npm run build` locally (or deploy locally if needed) rather than relying on CI builds.
 
 ## Adding a New Feature or External Source
 - Update `scripts/verify-live-sources.mjs` with a live contract probe for any new external source.

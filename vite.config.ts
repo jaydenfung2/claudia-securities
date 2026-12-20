@@ -182,10 +182,10 @@ function yahooDevProxy(): Plugin {
   const UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
   let session: { cookie: string; crumb: string; at: number } | null = null;
+  let inflight: Promise<{ cookie: string; crumb: string }> | null = null;
   const TTL_MS = 30 * 60_000;
 
-  async function getSession(force = false): Promise<{ cookie: string; crumb: string }> {
-    if (!force && session && Date.now() - session.at < TTL_MS) return session;
+  async function fetchSession(): Promise<{ cookie: string; crumb: string }> {
     const r1 = await fetch("https://fc.yahoo.com/", { headers: { "User-Agent": UA }, redirect: "manual" });
     const setCookies = typeof r1.headers.getSetCookie === "function" ? r1.headers.getSetCookie() : [];
     const cookie = setCookies.map((c) => c.split(";")[0]?.trim() ?? "").filter(Boolean).join("; ");
@@ -198,6 +198,16 @@ function yahooDevProxy(): Plugin {
     }
     session = { cookie, crumb, at: Date.now() };
     return session;
+  }
+
+  async function getSession(force = false): Promise<{ cookie: string; crumb: string }> {
+    if (!force && session && Date.now() - session.at < TTL_MS) return session;
+    if (!force && inflight) return inflight;
+    const p = fetchSession().finally(() => {
+      if (inflight === p) inflight = null;
+    });
+    inflight = p;
+    return p;
   }
 
   return {
@@ -308,6 +318,23 @@ export default defineConfig({
   },
   server: { proxy: externalProxy() },
   build: { outDir: r("./dist"), emptyOutDir: true },
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              groups: [
+                { name: "vendor-dockview", test: /node_modules[\\/]dockview/ },
+                { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)/ },
+                { name: "vendor-state", test: /node_modules[\\/]zustand/ },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
   test: {
     root: ".",
     globals: true,

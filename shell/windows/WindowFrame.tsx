@@ -127,6 +127,17 @@ function FrameInner({ win }: { win: WindowState }) {
     useUpdatedStore.setState((u) => (u.at[win.id] === at ? u : { at: { ...u.at, [win.id]: at } }));
   }, [win.id, status.updatedAt]);
 
+  useEffect(() => {
+    return () => {
+      useUpdatedStore.setState((u) => {
+        if (!(win.id in u.at)) return u;
+        const next = { ...u.at };
+        delete next[win.id];
+        return { at: next };
+      });
+    };
+  }, [win.id]);
+
   // Pages set the active ticker of this window's link group (a row click in PORT).
   const setTicker = useCallback(
     (symbol: string) => {
@@ -177,7 +188,7 @@ function FrameInner({ win }: { win: WindowState }) {
       body = <MenuPage windowId={win.id} command={c.command} />;
       break;
     case "help":
-      body = <HelpPage command={c.command} />;
+      body = <HelpPage command={c.command} windowId={win.id} />;
       break;
     case "search":
       body = <SearchPage text={c.text} />;

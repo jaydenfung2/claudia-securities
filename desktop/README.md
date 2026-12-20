@@ -54,30 +54,29 @@ Until the public key file exists, builds work but have no update ability, and th
 
 ## Releasing
 
-GitHub Actions builds, signs and publishes the app. The workflow is `.github/workflows/desktop-release.yml` ("Desktop release").
+Avoid using GitHub Actions for building (especially macOS runners, which burn 10× minutes). Automatic desktop builds on `experimental` are disabled in `.github/workflows/desktop-release.yml` ("Desktop release").
 
-1. **Bump the version.** On `experimental`, run `npm run app:version -- 0.2.1`. It must be plain `X.Y.Z`. Commit and push.
-2. **Beta.** Every push to `experimental` that touches app code (screens, `core`, `shared`, `desktop`, the desktop scripts or the package files) publishes a beta called `X.Y.Z-beta.<run number>` to the experimental server (pm-terminal-preview). Betas stop once `X.Y.Z` is stable, because they would never be offered.
-3. **Stable.** Merging to `main` publishes `X.Y.Z` to both servers, but only once. Later pushes to `main` skip with a notice until you bump the version again.
-4. **Manual run.** In the Actions tab, run "Desktop release" on `main` or `experimental`. You can type release notes. Otherwise the notes are the latest commit message.
+### Experimental builds (local-first, no Actions credits)
 
-A push builds a universal Mac app and a Windows installer, signs the update files, uploads them to the `pm-desktop` bucket and records them in `desktop_releases`. The signed files are also kept as workflow artifacts for 14 days.
+For all `experimental` builds, build locally and push/upload directly to GitHub. Unsigned builds are fine for `experimental`.
+
+1. **Bump the version (when cutting a new build).** On `experimental`, run `npm run app:version -- 0.2.1` (plain `X.Y.Z`), commit, and `git push`.
+2. **Build locally.** Run `npm run app:build`. On Mac it builds both Apple Silicon and Intel (pass `-- --native` for current-chip testing); on Windows it builds the NSIS installer. If no update signing key is present locally, it builds unsigned and skips update files, which is fine for `experimental`.
+3. **Upload to GitHub.** Run `npm run app:upload` (needs `gh auth login`). It uploads the local build to a draft GitHub release called `desktop-v0.2.1`. It refuses if you have uncommitted changes.
+4. **Do not** manually trigger `.github/workflows/desktop-release.yml` (`workflow_dispatch`) on `experimental`.
+
+### Stable releases (`main`)
+
+1. **Stable.** Merging to `main` runs `.github/workflows/desktop-release.yml` and publishes `X.Y.Z` to both servers, but only once per version. Later pushes to `main` skip with a notice until you bump the version again.
+2. **Manual fallback.** If Actions is unavailable or you want to avoid Actions credits for stable too, build locally (`npm run app:build`), run `npm run app:upload`, and the owner runs `npm run app:release -- --version 0.2.1 --channel stable` (or `--channel beta`) on his Mac to download the draft, sign with the local key, upload to `pm-desktop`, and record the release in `desktop_releases`. Add `--dry-run` to preview.
 
 Things to know:
 
-- Cost. macOS runner minutes are the expensive part (they count 10 times Linux minutes). A beta on every push adds up, so keep app changes in fewer, larger pushes when you can. Pushes that touch no app code build nothing.
+- Cost. macOS runner minutes count 10 times Linux minutes, so keep builds local on `experimental` and only cut stable builds from `main` when ready.
 - Stable goes to both servers, so beta testers get it too. Beta goes to the experimental server only.
 - Testers on the experimental server need Access bypass rules for `/desktop/update/*` and `/desktop/files/*` there, or their apps cannot fetch updates.
 - Installs are still unsigned by Apple and Microsoft (see Installing above).
 - Beta versions such as `0.2.1-beta.4` are fine for the Windows NSIS installer (Tauri ignores the beta part in the Windows file version). They sort before `0.2.1`, so beta testers move up to the stable build when it ships.
-
-### Manual fallback
-
-If Actions is unavailable, anyone can build and the owner signs, as before.
-
-1. On a Mac, run `npm run app:build`. It makes one app for both Apple Silicon and Intel, so it needs both Rust targets (if they are missing it prints the `rustup target add` command). If the update key is on that Mac, it also signs the update files and asks for the key password. Run it on a Windows PC for the Windows installer.
-2. Run `npm run app:upload`. This needs the GitHub CLI (`gh`) signed in with `gh auth login`. The files go into a draft GitHub release called `desktop-v0.2.1`. It refuses if you have uncommitted changes.
-3. The owner runs `npm run app:release -- --version 0.2.1 --channel beta` on his Mac. It downloads the draft, signs the update files with the local key (it asks for the password), uploads them and records the release. Use `--channel stable` for main. Add `--dry-run` to see what it would do.
 
 Other notes:
 

@@ -1,7 +1,7 @@
 {
   "name": "pm-terminal",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -22,6 +22,7 @@
     "db:seed:demo": "wrangler d1 execute DB --local --file core/seed/demo-seed.sql",
     "app:dev": "cd desktop && tauri dev",
     "app:build": "node scripts/desktop/build.mjs",
+    "desktop:clean": "cargo clean --manifest-path desktop/src-tauri/Cargo.toml",
     "app:keys": "node scripts/desktop/keys.mjs",
     "app:publish:local": "node scripts/desktop/publish-local.mjs",
     "app:upload": "node scripts/desktop/upload.mjs",

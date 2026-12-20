@@ -7,7 +7,7 @@ import type { DirectoryHit } from "../api/directory";
 import { listingIdOf, type Listing } from "../api/listings";
 import type { SyncPortfolio, SyncSecurity, SyncUser } from "../api/sync";
 import type { Position, Trade } from "../api/types";
-import { dbGetAll } from "./db";
+import { dbGet, dbGetAll, dbGetAllByIndex, getStoreVersion } from "./db";
 import { getDirectoryGeneration, type DirectoryRow } from "./directory";
 import { exchangeToMic } from "./exchanges";
 import { getLocalMe } from "./me";
@@ -68,7 +68,7 @@ function withoutPortfolio<T extends { portfolioId: string }>(row: T): Omit<T, "p
 }
 
 async function requirePortfolio(id: string): Promise<SyncPortfolio> {
-  const row = (await dbGetAll<SyncPortfolio>("portfolios")).find((p) => p.portfolioId === id);
+  const row = await dbGet<SyncPortfolio>("portfolios", id);
   if (!row) throw notFound("No such portfolio.");
   return row;
 }
@@ -85,7 +85,7 @@ async function listPositions(req: LocalRequest): Promise<unknown> {
   const id = req.params["id"] as string;
   await requirePortfolio(id);
   const all = req.query.get("all") === "1";
-  const rows = (await dbGetAll<StoredPosition>("positions")).filter((p) => p.portfolioId === id && (all || p.quantity !== "0"));
+  const rows = (await dbGetAllByIndex<StoredPosition>("positions", "byPortfolio", id)).filter((p) => all || p.quantity !== "0");
   rows.sort((a, b) => cmp(a.symbol, b.symbol) || cmp(a.exchange, b.exchange));
   return rows.map(withoutPortfolio);
 }
@@ -104,7 +104,7 @@ async function listTrades(req: LocalRequest): Promise<unknown> {
   if (status !== null && status !== "" && !["booked", "cancelled", "amended"].includes(status)) {
     throw new ApiError(400, "bad_request", "status must be booked, cancelled or amended.");
   }
-  const mine = (await dbGetAll<StoredTrade>("trades")).filter((t) => t.portfolioId === id);
+  const mine = await dbGetAllByIndex<StoredTrade>("trades", "byPortfolio", id);
   let ref: StoredTrade | undefined;
   if (before) {
     ref = mine.find((t) => t.tradeId === before);
@@ -244,11 +244,16 @@ const toListing = (r: { securityId: string | null; symbol: string; exchange: str
 
 /** Matching listings for a symbol (any exchange when `exchange` is null): securities first, directory rows only for pairs not in securities. */
 async function lookupListings(symbol: string, exchange: string | null): Promise<Listing[]> {
-  const [secs, dirs] = await Promise.all([dbGetAll<SyncSecurity>("securities"), dbGetAll<DirectoryRow>("directory")]);
+  const [secs, dirs] = await Promise.all([
+    dbGetAll<SyncSecurity>("securities"),
+    exchange !== null
+      ? dbGet<DirectoryRow>("directory", `${exchange}:${symbol}`).then((d) => (d ? [d] : []))
+      : directoryIndex().then((idx) => idx.allBySymbol.get(symbol) ?? []),
+  ]);
   const match = (r: { symbol: string; exchange: string }) => r.symbol === symbol && (exchange === null || r.exchange === exchange);
   const out = secs.filter(match).map((r) => toListing(r, "securities"));
   const seen = new Set(out.map((l) => l.listingId));
-  for (const r of dirs.filter(match)) {
+  for (const r of dirs) {
     const l = toListing({ ...r, securityId: null }, "directory");
     if (!seen.has(l.listingId)) out.push(l);
   }
@@ -292,18 +297,26 @@ async function getListing(req: LocalRequest): Promise<unknown> {
 interface IndexedDirectory {
   rows: DirectoryRow[];
   words: string[][];
+  allBySymbol: Map<string, DirectoryRow[]>;
 }
 
-let dirCache: { generation: number; data: Promise<IndexedDirectory> } | null = null;
+let dirCache: { generation: number; storeVersion: number; data: Promise<IndexedDirectory> } | null = null;
 
 function directoryIndex(): Promise<IndexedDirectory> {
   const generation = getDirectoryGeneration();
-  if (!dirCache || dirCache.generation !== generation) {
+  const storeVersion = getStoreVersion("directory");
+  if (!dirCache || dirCache.generation !== generation || dirCache.storeVersion !== storeVersion) {
     const data = dbGetAll<DirectoryRow>("directory").then((all) => {
       const rows = all.filter((r) => r.active);
-      return { rows, words: rows.map((r) => [...wordsOf(r.symbol), ...wordsOf(r.name)]) };
+      const allBySymbol = new Map<string, DirectoryRow[]>();
+      for (const r of all) {
+        const list = allBySymbol.get(r.symbol);
+        if (list) list.push(r);
+        else allBySymbol.set(r.symbol, [r]);
+      }
+      return { rows, words: rows.map((r) => [...wordsOf(r.symbol), ...wordsOf(r.name)]), allBySymbol };
     });
-    dirCache = { generation, data };
+    dirCache = { generation, storeVersion, data };
     data.catch(() => {
       if (dirCache?.data === data) dirCache = null;
     });

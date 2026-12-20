@@ -64,12 +64,14 @@ export function buildCsv<T>(columns: Column<T>[], rows: T[]): string {
   return [header, ...lines].join("\r\n");
 }
 
+const COLLATOR = new Intl.Collator("en-GB", { numeric: true, sensitivity: "base" });
+
 function compare(a: SortValue, b: SortValue): number {
   if (a === b) return 0;
   if (a === null) return 1;
   if (b === null) return -1;
   if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b), "en-GB", { numeric: true, sensitivity: "base" });
+  return COLLATOR.compare(String(a), String(b));
 }
 
 /**
@@ -98,8 +100,8 @@ export function DataTable<T>({
     const get = col.sortValue;
     const factor = sort.dir === "asc" ? 1 : -1;
     return rows
-      .map((row, i) => ({ row, i }))
-      .sort((x, y) => factor * compare(get(x.row), get(y.row)) || x.i - y.i)
+      .map((row, i) => ({ row, i, val: get(row) }))
+      .sort((x, y) => factor * compare(x.val, y.val) || x.i - y.i)
       .map((x) => x.row);
   }, [rows, columns, sort]);
 

@@ -150,6 +150,12 @@ try {
     for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT"]) {
       await page.getByText(cmd, { exact: false }).first().waitFor({ timeout: 10_000 });
     }
+    const filter = page.getByRole("searchbox", { name: "Filter commands" });
+    await filter.fill("PORT");
+    await page.getByRole("button", { name: "Help for PORT" }).click();
+    await page.getByTestId("help-one").waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "← All commands" }).click();
+    await page.getByTestId("help-all").waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("POLY Markets", "POLY", async () => {

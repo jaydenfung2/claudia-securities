@@ -88,9 +88,14 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
   const keyed = await hasKey();
   const provider = keyed ? makeProvider() : null;
 
+  const resolved = await Promise.all(
+    ids.map(async (id) => ({
+      id,
+      listing: id.includes(":") ? await findListing(id) : await local.resolveListing(id),
+    })),
+  );
   const secs: SecRow[] = [];
-  for (const id of ids) {
-    const listing = id.includes(":") ? await findListing(id) : await local.resolveListing(id);
+  for (const { id, listing } of resolved) {
     if (listing) secs.push({ security_id: id, price_id: listing.securityId, symbol: listing.symbol, exchange: listing.exchange, currency: listing.currency });
   }
   const byId = new Map(secs.map((s) => [s.security_id, s]));
@@ -124,15 +129,18 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
   const priced = provider ? nonCashSecs.filter((s) => cfg.pricedMics.has(s.exchange)) : [];
   const batchSize = priced.length + (provider ? fxNeeded.length : 0);
   const misses: { sec: SecRow; stale: Stamped<ProviderQuote> | null }[] = [];
+  const tdLookupSecs: SecRow[] = [];
   for (const sec of nonCashSecs) {
     if (!cfg.pricedMics.has(sec.exchange)) fallback.set(sec.security_id, "not_covered");
     else if (!provider) fallback.set(sec.security_id, "no_key");
-    else {
-      const stamped = await getStamped<ProviderQuote>(cache, quoteKey(sec));
-      if (stamped && isFresh(stamped, nowMs)) quotes[sec.security_id] = quoteJson(stamped.value, false, "twelvedata");
-      else misses.push({ sec, stale: stamped });
-    }
+    else tdLookupSecs.push(sec);
   }
+  const tdStamps = await Promise.all(tdLookupSecs.map((sec) => getStamped<ProviderQuote>(cache, quoteKey(sec))));
+  tdLookupSecs.forEach((sec, idx) => {
+    const stamped = tdStamps[idx] ?? null;
+    if (stamped && isFresh(stamped, nowMs)) quotes[sec.security_id] = quoteJson(stamped.value, false, "twelvedata");
+    else misses.push({ sec, stale: stamped });
+  });
 
   const failed = new Map<string, NoQuoteReason>();
   if (provider && misses.length > 0) {
@@ -200,32 +208,36 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
   );
 
   // Latest manual close for everything still without a quote.
-  for (const [id, reason] of fallback) {
-    const sec = byId.get(id);
-    const closes = sec?.price_id ? await local.manualCloses(sec.price_id) : [];
-    const last = closes[closes.length - 1];
-    if (last && sec) {
-      quotes[id] = {
-        price: last.close,
-        previousClose: null,
-        currency: sec.currency,
-        asOf: `${last.date}T00:00:00Z`,
-        source: "manual",
-        marketOpen: null,
-        stale: false,
-      };
-    } else missing[id] = reason;
-  }
+  await Promise.all(
+    [...fallback.entries()].map(async ([id, reason]) => {
+      const sec = byId.get(id);
+      const closes = sec?.price_id ? await local.manualCloses(sec.price_id) : [];
+      const last = closes[closes.length - 1];
+      if (last && sec) {
+        quotes[id] = {
+          price: last.close,
+          previousClose: null,
+          currency: sec.currency,
+          asOf: `${last.date}T00:00:00Z`,
+          source: "manual",
+          marketOpen: null,
+          stale: false,
+        };
+      } else missing[id] = reason;
+    }),
+  );
 
   // FX (Twelve Data first when keyed, then Yahoo Finance fallback).
   const fxKey = (ccy: string) => `fx:${ccy}:${base}`;
   const yahooFxKey = (ccy: string) => `yahoo:fx:${ccy}:${base}`;
   const fxMisses: { ccy: string; stale: Stamped<ProviderFxRate> | null }[] = [];
-  for (const ccy of fxNeeded) {
-    if (!provider) continue;
-    const stamped = await getStamped<ProviderFxRate>(cache, fxKey(ccy));
-    if (stamped && isFresh(stamped, nowMs)) fx[ccy] = { ...stamped.value, source: "twelvedata", stale: false };
-    else fxMisses.push({ ccy, stale: stamped });
+  if (provider && fxNeeded.length > 0) {
+    const fxStamps = await Promise.all(fxNeeded.map((ccy) => getStamped<ProviderFxRate>(cache, fxKey(ccy))));
+    fxNeeded.forEach((ccy, idx) => {
+      const stamped = fxStamps[idx] ?? null;
+      if (stamped && isFresh(stamped, nowMs)) fx[ccy] = { ...stamped.value, source: "twelvedata", stale: false };
+      else fxMisses.push({ ccy, stale: stamped });
+    });
   }
   if (provider && fxMisses.length > 0) {
     const room = await remainingCredits(cfg, now, "quotes");
@@ -341,7 +353,21 @@ function retryAfter(now: Date): number | null {
   return s > 0 ? s : null;
 }
 
-async function history(rawListingId: string): Promise<HistoryResponse> {
+const inflightHistory = new Map<string, Promise<HistoryResponse>>();
+
+/** Coalesces concurrent history requests for the same listing or FX pair. */
+function history(rawListingId: string): Promise<HistoryResponse> {
+  const inflightKey = rawListingId.trim().toUpperCase();
+  const existing = inflightHistory.get(inflightKey);
+  if (existing) return existing;
+  const p = fetchHistory(rawListingId).finally(() => {
+    if (inflightHistory.get(inflightKey) === p) inflightHistory.delete(inflightKey);
+  });
+  inflightHistory.set(inflightKey, p);
+  return p;
+}
+
+async function fetchHistory(rawListingId: string): Promise<HistoryResponse> {
   const rawId = rawListingId.trim();
   const cfg = marketConfig();
   const now = clockNow();

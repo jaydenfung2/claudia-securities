@@ -36,6 +36,7 @@ pub struct NativeState {
     fred_key: Mutex<Option<String>>,
     contact_email: Mutex<Option<String>>,
     yahoo_session: Mutex<Option<(String, String, Instant)>>,
+    yahoo_session_lock: tauri::async_runtime::Mutex<()>,
 }
 
 impl NativeState {
@@ -70,6 +71,7 @@ impl NativeState {
             fred_key: Mutex::new(secrets::get(secrets::FRED_KEY)),
             contact_email: Mutex::new(None),
             yahoo_session: Mutex::new(None),
+            yahoo_session_lock: tauri::async_runtime::Mutex::new(()),
         })
     }
 
@@ -444,6 +446,14 @@ fn next_day_iso(date: &str) -> Option<String> {
 }
 
 async fn get_yahoo_session(native: &NativeState, force_refresh: bool) -> Result<(String, String), String> {
+    if !force_refresh {
+        if let Some((cookie, crumb, at)) = native.yahoo_session.lock().unwrap().clone() {
+            if at.elapsed() < YAHOO_SESSION_TTL {
+                return Ok((cookie, crumb));
+            }
+        }
+    }
+    let _guard = native.yahoo_session_lock.lock().await;
     if !force_refresh {
         if let Some((cookie, crumb, at)) = native.yahoo_session.lock().unwrap().clone() {
             if at.elapsed() < YAHOO_SESSION_TTL {

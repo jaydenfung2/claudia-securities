@@ -56,6 +56,67 @@ describe("HELP page", () => {
     render(wrap(emptyRegistry(), <HelpPage command="LOGOUT" />));
     expect(screen.getByText("Sign out")).toBeTruthy();
   });
+
+  it("filters commands by keyword and alias", async () => {
+    const user = userEvent.setup();
+    render(wrap(fixtureRegistry(), <HelpPage command={null} />));
+    const input = screen.getByRole("searchbox", { name: "Filter commands" });
+    await user.type(input, "HDG");
+    expect(screen.getByRole("button", { name: "HEDGE" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "RISK" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Shell commands" })).toBeNull();
+  });
+
+  it("narrows visible sections with category tabs", async () => {
+    const user = userEvent.setup();
+    render(wrap(fixtureRegistry(), <HelpPage command={null} />));
+    await user.click(screen.getByRole("tab", { name: /Operations/ }));
+    expect(screen.getByRole("heading", { name: "Operations" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Analytics" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Shell commands" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Keys" })).toBeNull();
+  });
+
+  it("opens a command and sub-page when clicked", async () => {
+    useWindowsStore.getState().reset();
+    const user = userEvent.setup();
+    render(wrap(fixtureRegistry(), <HelpPage command={null} />));
+    await user.click(screen.getByRole("button", { name: "HEDGE" }));
+    expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "open", command: "HEDGE", subpage: "" });
+    await user.click(screen.getByRole("button", { name: "PUTS" }));
+    expect(useWindowsStore.getState().windows[1]?.content).toMatchObject({ kind: "open", command: "HEDGE", subpage: "PUTS" });
+  });
+
+  it("navigates to Docs, runs an example, and returns to All commands", async () => {
+    useWindowsStore.getState().reset();
+    const user = userEvent.setup();
+    const registry = buildRegistry([
+      {
+        manifest: fixture({
+          command: "HEDGE",
+          ticker: "optional",
+          examples: ["HEDGE PUTS"],
+          subpages: {
+            "": { title: "Payoff", page: () => Promise.resolve({ default: () => null }) },
+            PUTS: { title: "Puts", page: () => Promise.resolve({ default: () => null }) },
+          },
+        }),
+      },
+    ]).registry;
+    const winId = useWindowsStore.getState().openWindow({ content: { kind: "help", command: null } });
+    const { rerender } = render(wrap(registry, <HelpPage command={null} windowId={winId} />));
+    await user.click(screen.getByRole("button", { name: "Help for HEDGE" }));
+    expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "help", command: "HEDGE" });
+
+    rerender(wrap(registry, <HelpPage command="HEDGE" windowId={winId} />));
+    await user.click(screen.getByRole("button", { name: "HEDGE PUTS" }));
+    await vi.waitFor(() => {
+      expect(useWindowsStore.getState().windows.some((w) => w.content.kind === "open" && w.content.command === "HEDGE" && w.content.subpage === "PUTS")).toBe(true);
+    });
+
+    await user.click(screen.getByRole("button", { name: "← All commands" }));
+    expect(useWindowsStore.getState().windows[0]?.content).toMatchObject({ kind: "help", command: null });
+  });
 });
 
 describe("search page", () => {
