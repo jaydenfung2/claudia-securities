@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
+import type { Bar } from "@shared/api";
 import type { PortfolioValuation } from "@shared/portfolio/valuation";
 import {
   buildHtmlTearsheet,
   buildMarkdownTearsheet,
   buildMonthlyReturnMatrix,
   buildTearsheetData,
+  buildTearsheetFactors,
   computeCurveRiskStats,
+  computeHoldingPeriodMoves,
+  computeVar10d,
   escapeHtml,
   parseReportPeriod,
   sliceCurveByPeriod,
 } from "../reportBuilder";
-import type { CurvePoint } from "../types";
+import type { CurvePoint, TearsheetFactors } from "../types";
 
 function makeValuation(): PortfolioValuation {
   return {
@@ -120,9 +124,20 @@ describe("reportBuilder", () => {
     expect(y2026.ytdPct).toBeCloseTo(((112_000 - 105_060) / 105_060) * 100, 3);
   });
 
-  it("slices curves by MTD, QTD, YTD, and ALL preserving prior anchor close", () => {
+  it("slices curves by 1W, MTD, QTD, YTD, and ALL preserving prior anchor close", () => {
+    expect(parseReportPeriod("1w")).toBe("1W");
     expect(parseReportPeriod("mtd")).toBe("MTD");
     expect(parseReportPeriod("bogus")).toBe("YTD");
+
+    const w1Curve: CurvePoint[] = [
+      { date: "2026-03-02", nav: 100_000, benchmark: 500 },
+      { date: "2026-03-05", nav: 101_000, benchmark: 502 },
+      { date: "2026-03-09", nav: 102_000, benchmark: 504 },
+      { date: "2026-03-10", nav: 103_000, benchmark: 505 },
+    ];
+    // 2026-03-10 - 7 days = 2026-03-03 -> keeps 2026-03-02 as prior anchor close.
+    const w1 = sliceCurveByPeriod(w1Curve, "1W", "2026-03-10");
+    expect(w1.map((p) => p.date)).toEqual(["2026-03-02", "2026-03-05", "2026-03-09", "2026-03-10"]);
 
     const mtd = sliceCurveByPeriod(SAMPLE_CURVE, "MTD", "2026-03-10");
     expect(mtd.map((p) => p.date)).toEqual(["2026-02-28", "2026-03-10"]);
@@ -135,7 +150,7 @@ describe("reportBuilder", () => {
     expect(all).toHaveLength(SAMPLE_CURVE.length);
   });
 
-  it("computes curve return, benchmark active return, vol, sharpe, and max drawdown", () => {
+  it("computes curve return, benchmark active return, vol, sharpe, max drawdown, and 10D VaR %", () => {
     const stats = computeCurveRiskStats(SAMPLE_CURVE);
     expect(stats.periodReturnPct).toBeCloseTo(12, 4);
     expect(stats.benchmarkReturnPct).toBeCloseTo(6, 4);
@@ -143,18 +158,137 @@ describe("reportBuilder", () => {
     expect(stats.maxDrawdownPct).toBeCloseTo(-2.0, 4);
     expect(stats.annualisedVolPct).toBeGreaterThan(0);
     expect(stats.sharpe).toBeGreaterThan(0);
+    // Parametric fallback (< 20 obs): 99% VaR > 95% VaR > 0.
+    expect(stats.var10d95Pct).toBeGreaterThan(0);
+    expect(stats.var10d99Pct).toBeGreaterThan(stats.var10d95Pct!);
+
+    // Historical VaR (>= 20 obs) scales 1D quantile loss by sqrt(10).
+    const obs = Array.from({ length: 100 }, (_, i) => -0.05 + i * 0.001); // -5.0% to +4.9%
+    const hist = computeVar10d(obs);
+    // 5th percentile of linear ramp [-0.05, 0.049] at idx 0.05*99=4.95 -> -0.04505 -> 4.505% * sqrt(10)
+    expect(hist.var10d95Pct).toBeCloseTo(0.04505 * Math.sqrt(10) * 100, 4);
+    // 1st percentile at idx 0.99 -> -0.04901 -> 4.901% * sqrt(10)
+    expect(hist.var10d99Pct).toBeCloseTo(0.04901 * Math.sqrt(10) * 100, 4);
+    expect(computeVar10d([0.01])).toEqual({ var10d95Pct: null, var10d99Pct: null });
   });
 
-  it("generates structured Markdown tearsheet export", () => {
+  it("computes condensed holding period moves with GBX scaling and multi-factor exposures", () => {
+    const val = makeValuation();
+    val.openPositions.push({
+      securityId: "sec_azn",
+      symbol: "AZN",
+      exchange: "XLON",
+      name: "AstraZeneca",
+      currency: "GBX",
+      isCash: false,
+      quantity: 100,
+      side: "LONG",
+      avgCostLocal: 1000,
+      avgCostGbp: 10,
+      totalCostGbp: 1_000,
+      livePriceLocal: 1100,
+      livePriceSource: "yahoo",
+      liveFxToGbp: 0.01,
+      marketValueGbp: 1_100,
+      weightNavPct: 0.98,
+      unrealisedPnlGbp: 100,
+      unrealisedPnlPct: 10,
+      realisedPnlGbp: 0,
+      totalPnlGbp: 100,
+      localReturnPct: 10,
+      fxImpactPct: 0,
+      totalGbpReturnPct: 10,
+    });
+
+    const mkBar = (date: string, close: number): Bar => ({ date, open: close, high: close, low: close, close, volume: null });
+    const moves = computeHoldingPeriodMoves({
+      positions: val.openPositions,
+      navGbp: val.totalNavGbp,
+      period: "1W",
+      refDateIso: "2026-03-10",
+      posBarsBySecId: {
+        sec_nvda: [mkBar("2026-03-02", 100), mkBar("2026-03-09", 120)],
+        sec_acme: [mkBar("2026-03-02", 80), mkBar("2026-03-09", 75)],
+        sec_azn: [mkBar("2026-03-02", 1000), mkBar("2026-03-09", 1100)],
+      },
+      fxBarsByCcy: {
+        USD: { pair: "GBPUSD", bars: [mkBar("2026-03-02", 1.25), mkBar("2026-03-09", 1.25)] },
+      },
+    });
+    expect(moves.map((m) => m.symbol)).toEqual(["NVDA", "ACME", "AZN"]);
+    const azn = moves.find((m) => m.symbol === "AZN")!;
+    expect(azn.periodMovePct).toBeCloseTo(10, 4);
+    expect(azn.periodPnlGbp).toBeCloseTo(100, 4); // 100 * (1100-1000) * 0.01 = £100
+    expect(azn.fxPnlGbp).toBeCloseTo(0, 4);
+    expect(azn.contribBps).toBeCloseTo((100 / 112_000) * 10_000, 4);
+
+    // Deterministic synthetic series for factor model integration check.
+    const dates = Array.from({ length: 40 }, (_, i) => {
+      const d = new Date(Date.UTC(2026, 0, 2 + i));
+      return d.toISOString().slice(0, 10);
+    });
+    const mkSeries = (fn: (i: number) => number): Bar[] => {
+      let px = 100;
+      return dates.map((d, i) => {
+        if (i > 0) px *= 1 + fn(i);
+        return mkBar(d, px);
+      });
+    };
+    const spyBars = mkSeries((i) => 0.01 * Math.sin(i * 0.7));
+    const xlkBars = mkSeries((i) => 0.01 * Math.sin(i * 0.7) + 0.008 * Math.cos(i * 1.3));
+    const tltBars = mkSeries((i) => 0.006 * Math.sin(i * 2.1 + 0.5));
+    const nvdaBars = mkSeries((i) => 0.012 * Math.sin(i * 0.7) + 0.005 * Math.cos(i * 1.3) + 0.002 * Math.sin(i * 2.1 + 0.5));
+
+    const factors = buildTearsheetFactors({
+      positions: [val.openPositions[0]!],
+      sectorBySymbol: { NVDA: "Technology" },
+      posBarsBySecId: { sec_nvda: nvdaBars },
+      factorBarsBySymbol: { SPY: spyBars, XLK: xlkBars, TLT: tltBars },
+      navGbp: val.totalNavGbp,
+      benchmarkSymbol: "SPY",
+    });
+    expect(factors).not.toBeNull();
+    expect(factors!.marketProxy).toBe("SPY");
+    expect(factors!.r2).toBeGreaterThan(0.5);
+    expect(factors!.systematicPct + factors!.idioPct).toBeCloseTo(100, 4);
+  });
+
+  it("generates structured Markdown tearsheet export including VaR, moves, and factors", () => {
+    const factors: TearsheetFactors = {
+      marketProxy: "SPY",
+      marketBeta: 1.15,
+      industryBetas: [{ etf: "XLK", sector: "Technology", beta: 0.42 }],
+      ratesBeta: -0.25,
+      r2: 0.68,
+      systematicPct: 68,
+      idioPct: 32,
+    };
     const data = buildTearsheetData({
       fundName: "Claudia Global Fund",
       strategy: "Long/Short Equity",
       baseCurrency: "GBP",
       benchmarkSymbol: "SPY",
-      period: "YTD",
+      period: "1W",
       valuation: makeValuation(),
       rawCurve: SAMPLE_CURVE,
       sectorBySymbol: { NVDA: "Semiconductors", ACME: "Industrials" },
+      holdingMoves: [
+        {
+          symbol: "NVDA",
+          name: "NVIDIA",
+          currency: "USD",
+          side: "LONG",
+          weightNavPct: 42.86,
+          startPrice: 100,
+          endPrice: 120,
+          periodMovePct: 20,
+          localPnlGbp: 8000,
+          fxPnlGbp: 0,
+          periodPnlGbp: 8000,
+          contribBps: 714.3,
+        },
+      ],
+      factors,
       commentary: {
         noteId: "ntd_1",
         title: "Q1 Review",
@@ -166,8 +300,14 @@ describe("reportBuilder", () => {
     });
 
     const md = buildMarkdownTearsheet(data);
-    expect(md).toContain("# Claudia Global Fund — Tearsheet (YTD)");
+    expect(md).toContain("# Claudia Global Fund — Tearsheet (1W)");
     expect(md).toContain("## Summary Metrics");
+    expect(md).toContain("| 10D VaR (95%) |");
+    expect(md).toContain("| 10D VaR (99%) |");
+    expect(md).toContain("## Period P&L & Holding Moves (1W)");
+    expect(md).toContain("714.3");
+    expect(md).toContain("## Multi-Factor Exposures");
+    expect(md).toContain("Industry XLK (Technology)");
     expect(md).toContain("## Monthly Returns (%)");
     expect(md).toContain("## Top Long Holdings");
     expect(md).toContain("NVDA");
@@ -192,6 +332,31 @@ describe("reportBuilder", () => {
       valuation: makeValuation(),
       rawCurve: SAMPLE_CURVE,
       sectorBySymbol: { NVDA: `<svg onload=alert(1)>` },
+      holdingMoves: [
+        {
+          symbol: `BAD<script>`,
+          name: "Bad",
+          currency: "GBP",
+          side: "LONG",
+          weightNavPct: 1,
+          startPrice: 10,
+          endPrice: 11,
+          periodMovePct: 10,
+          localPnlGbp: 100,
+          fxPnlGbp: 0,
+          periodPnlGbp: 100,
+          contribBps: 8.9,
+        },
+      ],
+      factors: {
+        marketProxy: `SPY<svg>`,
+        marketBeta: 1.0,
+        industryBetas: [{ etf: `XLK<b>`, sector: `Tech<script>`, beta: 0.3 }],
+        ratesBeta: -0.1,
+        r2: 0.5,
+        systematicPct: 50,
+        idioPct: 50,
+      },
       commentary: {
         noteId: "ntd_xss",
         title: `Title ${xssPayload}`,
@@ -206,10 +371,14 @@ describe("reportBuilder", () => {
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<img src=x");
     expect(html).not.toContain("<svg onload=");
+    expect(html).not.toContain("<svg>");
     expect(html).not.toContain("<b onmouseover=");
     expect(html).toContain("&lt;script&gt;window.pwn=1&lt;/script&gt;");
     expect(html).toContain("&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt;");
+    expect(html).toContain("BAD&lt;script&gt;");
+    expect(html).toContain("Industry XLK&lt;b&gt; (Tech&lt;script&gt;)");
     expect(html).toContain("NVIDIA &lt;Corp&gt; &amp; Co");
     expect(html).toContain("ACME &quot;Short&quot; Ltd");
+    expect(html).toContain("10D VaR (95 / 99)");
   });
 });

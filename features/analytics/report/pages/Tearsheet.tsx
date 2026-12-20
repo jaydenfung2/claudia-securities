@@ -11,10 +11,12 @@ import {
   type Trade,
 } from "@shared/api";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { formatMoneyShort, formatPct, formatTimestamp } from "@shared/format";
+import { formatMoneyShort, formatPct, formatTimestamp, todayUk } from "@shared/format";
 import { fetchAssetProfile, usePrices } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 import { buildHistoricalPortfolioCurve, evaluatePortfolio } from "@shared/portfolio/valuation";
+import { fixedFxToGbp } from "@features/analytics/pnl/pnlMath";
+import { MARKET_PROXIES, resolveSectorEtf } from "@features/analytics/risk/factorMath";
 import {
   Button,
   EmptyState,
@@ -30,9 +32,12 @@ import {
   buildHtmlTearsheet,
   buildMarkdownTearsheet,
   buildTearsheetData,
+  buildTearsheetFactors,
+  computeHoldingPeriodMoves,
   parseReportPeriod,
 } from "../reportBuilder";
 import {
+  REPORT_PERIOD_LABELS,
   REPORT_PERIODS,
   type CommentaryNote,
   type CurvePoint,
@@ -112,6 +117,22 @@ async function fetchSymbolBars(symbol: string): Promise<Bar[]> {
   }
 }
 
+async function fetchFxPairBars(ccy: string): Promise<{ pair: string; bars: Bar[] }> {
+  const pair = `GBP${ccy.trim().toUpperCase()}`;
+  try {
+    const res = await getPlatform().external(
+      "yahoo",
+      `/v8/finance/chart/${encodeURIComponent(`${pair}=X`)}?range=2y&interval=1d`,
+    );
+    if (res.status >= 200 && res.status < 300) {
+      return { pair, bars: parseYahooBars(JSON.parse(res.body)) };
+    }
+  } catch {
+    // Fallback to live FX rate in holding move calculation.
+  }
+  return { pair, bars: [] };
+}
+
 export default function Tearsheet({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const [period, setPeriod] = useState<ReportPeriod>(() => parseReportPeriod(options["period"]));
@@ -188,14 +209,25 @@ export default function Tearsheet({ options }: FeaturePageProps) {
   const [posBarsBySecId, setPosBarsBySecId] = useState<Record<string, Bar[]>>({});
   const [benchBars, setBenchBars] = useState<Bar[]>([]);
   const [sectorBySymbol, setSectorBySymbol] = useState<Record<string, string | undefined>>({});
+  const [factorBarsBySymbol, setFactorBarsBySymbol] = useState<Record<string, Bar[]>>({});
+  const [fxBarsByCcy, setFxBarsByCcy] = useState<Record<string, { pair: string; bars: Bar[] }>>({});
 
   useEffect(() => {
     if (!portfolio) return;
     let cancelled = false;
     setBarsLoading(true);
     const openNonCash = valuation.openPositions.filter((p) => !p.isCash);
+    const uniqueCcys = [
+      ...new Set(
+        openNonCash
+          .map((p) => p.currency.trim().toUpperCase())
+          .filter((c) => fixedFxToGbp(c) === null),
+      ),
+    ];
+    const marketProxy = (MARKET_PROXIES as readonly string[]).includes(benchmarkSymbol) ? benchmarkSymbol : "SPY";
+
     void (async () => {
-      const [bBars, secResults, sectorResults] = await Promise.all([
+      const [bBars, secResults, sectorResults, fxResults] = await Promise.all([
         fetchSymbolBars(benchmarkSymbol),
         Promise.all(
           openNonCash.map(async (p) => ({
@@ -207,23 +239,49 @@ export default function Tearsheet({ options }: FeaturePageProps) {
           openNonCash.slice(0, 20).map(async (p) => {
             try {
               const prof = await fetchAssetProfile(p.symbol);
-              return [p.symbol.toUpperCase(), prof?.sector ?? undefined] as const;
+              return [p.symbol.toUpperCase(), prof?.sector ?? undefined, prof?.industry ?? undefined] as const;
             } catch {
-              return [p.symbol.toUpperCase(), undefined] as const;
+              return [p.symbol.toUpperCase(), undefined, undefined] as const;
             }
           }),
         ),
+        Promise.all(
+          uniqueCcys.map(async (ccy) => ({ ccy, ...(await fetchFxPairBars(ccy)) })),
+        ),
       ]);
       if (cancelled) return;
+
       const bySec: Record<string, Bar[]> = {};
       for (const r of secResults) bySec[r.securityId] = r.bars;
       const sectors: Record<string, string | undefined> = {};
-      for (const [sym, sec] of sectorResults) {
+      const neededEtfs = new Set<string>();
+      for (const [sym, sec, ind] of sectorResults) {
         if (sec) sectors[sym] = sec;
+        neededEtfs.add(resolveSectorEtf(sec, ind));
       }
+
+      const fxMap: Record<string, { pair: string; bars: Bar[] }> = {};
+      for (const f of fxResults) fxMap[f.ccy] = { pair: f.pair, bars: f.bars };
+
+      const factorSyms = [...new Set([marketProxy, "TLT", ...neededEtfs])];
+      const factorResults = await Promise.all(
+        factorSyms.map(async (sym) => {
+          if (sym === benchmarkSymbol && bBars.length > 0) return { sym, bars: bBars };
+          return { sym, bars: await fetchSymbolBars(sym) };
+        }),
+      );
+      if (cancelled) return;
+
+      const fMap: Record<string, Bar[]> = {};
+      for (const r of factorResults) {
+        if (r.bars.length > 0) fMap[r.sym] = r.bars;
+      }
+
       setBenchBars(bBars);
       setPosBarsBySecId(bySec);
       setSectorBySymbol(sectors);
+      setFxBarsByCcy(fxMap);
+      setFactorBarsBySymbol(fMap);
       setBarsLoading(false);
     })();
     return () => {
@@ -278,6 +336,34 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     [notes, selectedNoteId],
   );
 
+  const refDate = todayUk();
+
+  const holdingMoves = useMemo(
+    () =>
+      computeHoldingPeriodMoves({
+        positions: valuation.openPositions,
+        navGbp: valuation.totalNavGbp,
+        period,
+        refDateIso: refDate,
+        posBarsBySecId,
+        fxBarsByCcy,
+      }),
+    [valuation.openPositions, valuation.totalNavGbp, period, refDate, posBarsBySecId, fxBarsByCcy],
+  );
+
+  const factors = useMemo(
+    () =>
+      buildTearsheetFactors({
+        positions: valuation.openPositions,
+        sectorBySymbol,
+        posBarsBySecId,
+        factorBarsBySymbol,
+        navGbp: valuation.totalNavGbp,
+        benchmarkSymbol,
+      }),
+    [valuation.openPositions, sectorBySymbol, posBarsBySecId, factorBarsBySymbol, valuation.totalNavGbp, benchmarkSymbol],
+  );
+
   const tearsheet = useMemo(
     () =>
       buildTearsheetData({
@@ -289,9 +375,11 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         valuation,
         rawCurve,
         sectorBySymbol,
+        holdingMoves,
+        factors,
         commentary,
       }),
-    [portfolio, benchmarkSymbol, period, valuation, rawCurve, sectorBySymbol, commentary],
+    [portfolio, benchmarkSymbol, period, valuation, rawCurve, sectorBySymbol, holdingMoves, factors, commentary],
   );
 
   const chartSeries: XySeries[] = useMemo(() => {
@@ -444,7 +532,7 @@ export default function Tearsheet({ options }: FeaturePageProps) {
               primary={period === p}
               onClick={() => changePeriod(p)}
             >
-              {p}
+              {REPORT_PERIOD_LABELS[p]}
             </Button>
           ))}
         </div>
@@ -530,6 +618,12 @@ export default function Tearsheet({ options }: FeaturePageProps) {
           </span>
         </div>
         <div className="rp-kpi">
+          <span className="rp-kpi__label">10D VaR (95 / 99)</span>
+          <span className="rp-kpi__val rp-down">
+            {m.var10d95Pct !== null ? formatPct(m.var10d95Pct) : "—"} / {m.var10d99Pct !== null ? formatPct(m.var10d99Pct) : "—"}
+          </span>
+        </div>
+        <div className="rp-kpi">
           <span className="rp-kpi__label">Gross / Net</span>
           <span className="rp-kpi__val">
             {formatPct(m.grossExposurePct)} / {formatPct(m.netExposurePct, { signed: true })}
@@ -591,6 +685,110 @@ export default function Tearsheet({ options }: FeaturePageProps) {
                     </td>
                   </tr>
                 ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="rp-section">
+        <div className="rp-section__title">
+          Period P&amp;L &amp; Holding Moves ({REPORT_PERIOD_LABELS[period]})
+        </div>
+        {tearsheet.holdingMoves.length === 0 ? (
+          <EmptyState>No historical holding move data for this period.</EmptyState>
+        ) : (
+          <div className="rp-table-wrap">
+            <table className="rp-table">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Side</th>
+                  <th className="rp-num">Weight %</th>
+                  <th className="rp-num">Start</th>
+                  <th className="rp-num">End</th>
+                  <th className="rp-num">Period Move %</th>
+                  <th className="rp-num">Local P&amp;L ({ccy})</th>
+                  <th className="rp-num">FX P&amp;L ({ccy})</th>
+                  <th className="rp-num">Period P&amp;L ({ccy})</th>
+                  <th className="rp-num">Contrib (bps)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tearsheet.holdingMoves.map((r) => (
+                  <tr key={`mv-${r.side}-${r.symbol}`}>
+                    <td><strong>{r.symbol}</strong></td>
+                    <td>{r.side}</td>
+                    <td className="rp-num">{formatPct(r.weightNavPct)}</td>
+                    <td className="rp-num">{r.startPrice.toFixed(2)}</td>
+                    <td className="rp-num">{r.endPrice.toFixed(2)}</td>
+                    <td className={`rp-num ${r.periodMovePct === null ? "rp-muted" : r.periodMovePct >= 0 ? "rp-up" : "rp-down"}`}>
+                      {r.periodMovePct !== null ? formatPct(r.periodMovePct, { signed: true }) : "—"}
+                    </td>
+                    <td className={`rp-num ${r.localPnlGbp >= 0 ? "rp-up" : "rp-down"}`}>
+                      {formatMoneyShort(r.localPnlGbp, ccy)}
+                    </td>
+                    <td className={`rp-num ${r.fxPnlGbp >= 0 ? "rp-up" : "rp-down"}`}>
+                      {formatMoneyShort(r.fxPnlGbp, ccy)}
+                    </td>
+                    <td className={`rp-num ${r.periodPnlGbp >= 0 ? "rp-up" : "rp-down"}`}>
+                      <strong>{formatMoneyShort(r.periodPnlGbp, ccy)}</strong>
+                    </td>
+                    <td className={`rp-num ${r.periodPnlGbp >= 0 ? "rp-up" : "rp-down"}`}>
+                      {r.contribBps !== null && Number.isFinite(r.contribBps)
+                        ? `${r.contribBps >= 0 ? "+" : ""}${r.contribBps.toFixed(1)}`
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="rp-section">
+        <div className="rp-section__title">
+          Multi-Factor Exposures{tearsheet.factors ? ` (vs ${tearsheet.factors.marketProxy} + Sector ETFs + TLT)` : ""}
+        </div>
+        {!tearsheet.factors ? (
+          <EmptyState>Insufficient aligned price history to estimate multi-factor exposures.</EmptyState>
+        ) : (
+          <div className="rp-table-wrap">
+            <table className="rp-table">
+              <thead>
+                <tr>
+                  <th>Factor</th>
+                  <th className="rp-num">Exposure / Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Market Beta ({tearsheet.factors.marketProxy})</td>
+                  <td className="rp-num">{tearsheet.factors.marketBeta.toFixed(2)}</td>
+                </tr>
+                {tearsheet.factors.industryBetas.map((ib) => (
+                  <tr key={ib.etf}>
+                    <td>Industry {ib.etf} ({ib.sector})</td>
+                    <td className="rp-num">{ib.beta.toFixed(2)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td>Rates Beta (TLT ⊥ M,I)</td>
+                  <td className="rp-num">
+                    {tearsheet.factors.ratesBeta !== null ? tearsheet.factors.ratesBeta.toFixed(2) : "—"}
+                  </td>
+                </tr>
+                <tr>
+                  <td>R²</td>
+                  <td className="rp-num">{formatPct(tearsheet.factors.r2 * 100)}</td>
+                </tr>
+                <tr>
+                  <td>Systematic / Idiosyncratic Variance</td>
+                  <td className="rp-num">
+                    {formatPct(tearsheet.factors.systematicPct)} / {formatPct(tearsheet.factors.idioPct)}
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>

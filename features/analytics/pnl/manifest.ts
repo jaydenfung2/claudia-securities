@@ -5,9 +5,9 @@ export default defineFeature({
   aliases: ["PL"],
   title: "P&L Decomposition",
   description:
-    "Windowed portfolio P&L decomposition (1D, WTD, MTD, QTD, YTD) separating local asset return, FX translation, and cross-term interaction in GBP with exact GBX scaling, long/short split, realised vs unrealised summary, and sector attribution.",
+    "Windowed portfolio P&L decomposition (1D, 1W, WTD, 1M, MTD, QTD, YTD, 1Y) separating local asset return, FX translation, and cross-term interaction in GBP with exact GBX scaling, long/short split, realised vs unrealised summary, and sector attribution.",
   group: "analytics",
-  menuCategory: "Portfolio & Execution",
+  menuCategory: "Portfolio",
   menuOrder: 15,
   keywords: ["pnl", "p&l", "profit", "loss", "fx", "sector", "contributors", "detractors", "realised", "unrealised"],
   owner: "@jaydenfung2",

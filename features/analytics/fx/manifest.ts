@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "G10 and EM spot board, interactive cross-rate triangulation matrix, FX history and realised volatility analytics, live keyless G5 sovereign yield curves (USD/EUR/GBP/JPY/CAD) with CIP-implied forwards and carry, and portfolio GBP FX exposure sensitivity.",
   group: "analytics",
-  menuCategory: "Macro & FX",
+  menuCategory: "Analytics",
   menuOrder: 20,
   keywords: ["currency", "forex", "carry", "forward", "cip", "yield curve", "sovereign", "gilt", "bund", "jgb", "ecb", "boe", "mof", "boc"],
   owner: "@jaydenfung2",

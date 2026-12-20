@@ -1,6 +1,6 @@
 import type { Bar } from "@shared/api";
 
-export const PNL_WINDOWS = ["1D", "WTD", "MTD", "QTD", "YTD"] as const;
+export const PNL_WINDOWS = ["1D", "1W", "WTD", "1M", "MTD", "QTD", "YTD", "1Y"] as const;
 export type PnlWindow = (typeof PNL_WINDOWS)[number];
 
 export function parsePnlWindow(raw: string | undefined | null): PnlWindow {
@@ -24,7 +24,7 @@ function toIsoDay(d: Date): string {
 
 /**
  * Returns the inclusive start calendar date (YYYY-MM-DD) for a P&L window.
- * For WTD/MTD/QTD/YTD, baseline close is the last bar strictly before this date.
+ * For 1W/WTD/1M/MTD/QTD/YTD/1Y, baseline close is the last bar strictly before this date.
  * For 1D, returns the prior weekday (business day).
  */
 export function windowStartDate(window: PnlWindow, refDateIso: string): string {
@@ -40,11 +40,21 @@ export function windowStartDate(window: PnlWindow, refDateIso: string): string {
       d.setUTCDate(day - back);
       return toIsoDay(d);
     }
+    case "1W": {
+      d.setUTCDate(day - 7);
+      return toIsoDay(d);
+    }
     case "WTD": {
       // ISO week starts Monday.
       const offset = dow === 0 ? 6 : dow - 1;
       d.setUTCDate(day - offset);
       return toIsoDay(d);
+    }
+    case "1M": {
+      const targetYear = m === 0 ? y - 1 : y;
+      const targetMonth = m === 0 ? 11 : m - 1;
+      const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+      return toIsoDay(new Date(Date.UTC(targetYear, targetMonth, Math.min(day, maxDay))));
     }
     case "MTD":
       return `${y}-${String(m + 1).padStart(2, "0")}-01`;
@@ -54,6 +64,11 @@ export function windowStartDate(window: PnlWindow, refDateIso: string): string {
     }
     case "YTD":
       return `${y}-01-01`;
+    case "1Y": {
+      const targetYear = y - 1;
+      const maxDay = new Date(Date.UTC(targetYear, m + 1, 0)).getUTCDate();
+      return toIsoDay(new Date(Date.UTC(targetYear, m, Math.min(day, maxDay))));
+    }
   }
 }
 

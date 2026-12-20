@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Investor-ready portfolio tearsheet with NAV vs benchmark curve, monthly return matrix, top long/short holdings, gross/net/sector/currency exposure, selectable PM commentary, and Markdown or printable HTML export.",
   group: "analytics",
-  menuCategory: "Research & Workflow",
+  menuCategory: "Portfolio",
   keywords: ["report", "tearsheet", "tear", "investor", "letter", "pdf", "html", "markdown", "export"],
   owner: "@jaydenfung2",
   ticker: "none",
@@ -17,6 +17,7 @@ export default defineFeature({
   options: { period: "string" },
   examples: [
     "REPORT",
+    "REPORT period=1W",
     "REPORT period=YTD",
     "REPORT period=MTD",
     "REPORT period=QTD",
