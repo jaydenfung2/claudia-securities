@@ -27,8 +27,8 @@ function edit(file, re, replacement) {
 
 console.log(`Version ${current} -> ${next}`);
 edit(confPath, /("version"\s*:\s*")[^"]+(")/, `$1${next}$2`);
-edit(join(srcTauri, "Cargo.toml"), /(\[package\][^[]*?\nversion\s*=\s*")[^"]+(")/, `$1${next}$2`);
-edit(join(srcTauri, "Cargo.lock"), /(\[\[package\]\]\nname = "claudia-securities"\nversion = ")[^"]+(")/, `$1${next}$2`);
+edit(join(srcTauri, "Cargo.toml"), /(\[package\][^[]*?\r?\nversion\s*=\s*")[^"]+(")/, `$1${next}$2`);
+edit(join(srcTauri, "Cargo.lock"), /(\[\[package\]\]\r?\nname = "claudia-securities"\r?\nversion = ")[^"]+(")/, `$1${next}$2`);
 edit(join(root, "package.json"), /("version"\s*:\s*")[^"]+(")/, `$1${next}$2`);
 // package-lock.json: the root "version" and packages[""].version (the first two "version" keys).
 let count = 0;
