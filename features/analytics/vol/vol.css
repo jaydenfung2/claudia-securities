@@ -1,0 +1,53 @@
+/* VOL feature styles. Colours use shared/theme CSS variables only. */
+
+.vol-input {
+  width: 72px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.vol-input:focus {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.vol-calc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 14px;
+  align-items: end;
+}
+
+.vol-calc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vol-calc-field label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.vol-mult {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.vol-chart-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-bottom: 4px;
+}
