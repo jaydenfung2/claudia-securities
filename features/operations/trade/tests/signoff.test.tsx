@@ -108,7 +108,7 @@ afterEach(() => {
 describe("TRADE SIGN manifest", () => {
   it("registers SIGN subpage, menuCategory, and example", () => {
     expect(manifest.subpages.SIGN?.title).toBe("Sign-off");
-    expect(manifest.menuCategory).toBe("Portfolio & Execution");
+    expect(manifest.menuCategory).toBe("Operations");
     expect(manifest.examples).toContain("TRADE SIGN");
   });
 });

@@ -365,6 +365,10 @@ try {
     await page.getByText("Local Return vs FX Impact Attribution", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
+  await checkScreen("ATTR Factor Attribution", "ATTR FACTOR", async () => {
+    await page.getByText("Factor Attribution", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
   await checkScreen("REBAL Drift", "REBAL", async () => {
     await page.getByText("Rebalance Drift", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
