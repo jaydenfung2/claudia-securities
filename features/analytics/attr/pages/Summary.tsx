@@ -105,6 +105,7 @@ export default function Summary({ options }: FeaturePageProps) {
           </div>
         </div>
         <div className="rs-actions">
+          <Button onClick={() => setSubpage("FACTOR")}>Factor Attribution</Button>
           <Button onClick={() => setSubpage("BRINS")}>Brinson Attribution</Button>
           <Button onClick={() => setSubpage("EXPOS")}>Exposure</Button>
         </div>

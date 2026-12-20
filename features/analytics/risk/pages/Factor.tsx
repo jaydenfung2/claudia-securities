@@ -18,12 +18,16 @@ import {
 } from "@shared/ui";
 import {
   computeFactorModel,
+  DETAILED_RATE_SYMBOLS,
   MACRO_FACTOR_META,
   MARKET_PROXIES,
   resolveSectorEtf,
+  type FactorGranularity,
   type HoldingFactorRow,
+  type IndustryFactorRow,
   type MacroFactorKey,
   type MarketProxy,
+  type RateFactorRow,
 } from "../factorMath";
 import { fmtPct, useFactorSeries, useRiskData } from "../useRiskData";
 import "./factor.css";
@@ -51,6 +55,7 @@ export default function Factor({ options }: FeaturePageProps) {
     ? (parsedDays as (typeof LOOKBACK_OPTIONS)[number])
     : 252;
 
+  const [granularity, setGranularity] = useState<FactorGranularity>("detailed");
   const [marketProxy, setMarketProxy] = useState<MarketProxy>("SPY");
   const [macroToggles, setMacroToggles] = useState<Record<MacroFactorKey, boolean>>({
     rates: true,
@@ -70,11 +75,14 @@ export default function Factor({ options }: FeaturePageProps) {
     for (const p of data.positions) {
       syms.add(resolveSectorEtf(p.sector, p.industry));
     }
+    if (granularity === "detailed" || macroToggles.rates) {
+      for (const s of DETAILED_RATE_SYMBOLS) syms.add(s);
+    }
     for (const key of enabledMacros) {
       for (const s of MACRO_FACTOR_META[key].symbols) syms.add(s);
     }
     return [...syms];
-  }, [marketProxy, data.positions, enabledMacros]);
+  }, [marketProxy, data.positions, enabledMacros, granularity, macroToggles.rates]);
 
   const factorSeriesState = useFactorSeries(requiredFactorSymbols, lookbackDays);
 
@@ -88,6 +96,7 @@ export default function Factor({ options }: FeaturePageProps) {
         marketProxy,
         enabledMacros,
         lookbackDays,
+        granularity,
       }),
     [
       data.positions,
@@ -97,11 +106,12 @@ export default function Factor({ options }: FeaturePageProps) {
       marketProxy,
       enabledMacros,
       lookbackDays,
+      granularity,
     ],
   );
 
   useWindowStatus({
-    source: `Factor model (${marketProxy} · ${lookbackDays}D · ${model.observations} aligned obs)`,
+    source: `Factor model (${granularity} · ${marketProxy} · ${lookbackDays}D · ${model.observations} aligned obs)`,
     rows: model.holdings.length,
     updatedAt: null,
     stale: false,
@@ -164,7 +174,7 @@ export default function Factor({ options }: FeaturePageProps) {
       },
     ];
 
-    for (const f of model.factors.slice(2)) {
+    for (const f of model.factors.filter((x) => x.kind === "macro")) {
       cols.push({
         key: `macro_${f.key}`,
         header: `${f.shortLabel} β`,
@@ -201,12 +211,127 @@ export default function Factor({ options }: FeaturePageProps) {
     return cols;
   }, [marketProxy, model.factors, setActiveTicker]);
 
+  const industryCols: Column<IndustryFactorRow>[] = useMemo(
+    () => [
+      {
+        key: "sector",
+        header: "Sector / Industry",
+        render: (r) => <strong>{r.sector}</strong>,
+        sortValue: (r) => r.sector,
+      },
+      {
+        key: "etf",
+        header: "ETF",
+        render: (r) => <span className="rs-tag">{r.etf}</span>,
+        sortValue: (r) => r.etf,
+      },
+      {
+        key: "holdings",
+        header: "Names",
+        numeric: true,
+        render: (r) => String(r.holdingCount),
+        sortValue: (r) => r.holdingCount,
+      },
+      {
+        key: "weight",
+        header: "Weight %",
+        numeric: true,
+        render: (r) => fmtPct(r.weightPct, 1),
+        sortValue: (r) => Math.abs(r.weightPct),
+      },
+      {
+        key: "beta",
+        header: granularity === "detailed" ? "⊥ β" : "Standalone ⊥ β",
+        numeric: true,
+        render: (r) => fmtNum(r.beta, 2, true),
+        sortValue: (r) => r.beta,
+      },
+      {
+        key: "tStat",
+        header: "t-stat",
+        numeric: true,
+        render: (r) => fmtNum(r.tStat, 2),
+        sortValue: (r) => r.tStat,
+      },
+      {
+        key: "volContrib",
+        header: "Vol Contrib %",
+        numeric: true,
+        render: (r) => (r.volContribPct !== null ? fmtPct(r.volContribPct, 2) : "—"),
+        sortValue: (r) => r.volContribPct,
+      },
+      {
+        key: "varShare",
+        header: "Var Share %",
+        numeric: true,
+        render: (r) => (r.varSharePct !== null ? fmtPct(r.varSharePct, 2) : "—"),
+        sortValue: (r) => r.varSharePct,
+      },
+    ],
+    [granularity],
+  );
+
+  const ratesCols: Column<RateFactorRow>[] = useMemo(
+    () => [
+      {
+        key: "etf",
+        header: "ETF",
+        render: (r) => <span className="rs-tag">{r.etf}</span>,
+        sortValue: (r) => r.etf,
+      },
+      {
+        key: "label",
+        header: "Curve Tenor",
+        render: (r) => <strong>{r.label}</strong>,
+        sortValue: (r) => r.etf,
+      },
+      {
+        key: "beta",
+        header: granularity === "detailed" ? "⊥ β" : "Tenor ⊥ β",
+        numeric: true,
+        render: (r) => fmtNum(r.beta, 2, true),
+        sortValue: (r) => r.beta,
+      },
+      {
+        key: "tStat",
+        header: "t-stat",
+        numeric: true,
+        render: (r) => fmtNum(r.tStat, 2),
+        sortValue: (r) => r.tStat,
+      },
+      {
+        key: "volContrib",
+        header: "Vol Contrib %",
+        numeric: true,
+        render: (r) => (r.volContribPct !== null ? fmtPct(r.volContribPct, 2) : "—"),
+        sortValue: (r) => r.volContribPct,
+      },
+      {
+        key: "varShare",
+        header: "Var Share %",
+        numeric: true,
+        render: (r) => (r.varSharePct !== null ? fmtPct(r.varSharePct, 2) : "—"),
+        sortValue: (r) => r.varSharePct,
+      },
+    ],
+    [granularity],
+  );
+
   const rollingSeries: XySeries[] = useMemo(() => {
     if (model.rolling.length === 0) return [];
-    return model.factors.map((f, fIdx) => ({
-      label: f.label,
-      tone: SERIES_TONES[fIdx % SERIES_TONES.length] ?? "primary",
-      dashed: fIdx >= 2,
+    // Plot up to 6 key factors so detailed models with many sector ETFs stay readable.
+    const indexed = model.factors.map((f, fIdx) => ({ f, fIdx }));
+    const picked = indexed.length <= 6
+      ? indexed
+      : [
+          ...indexed.filter((x) => x.f.kind === "market"),
+          ...indexed.filter((x) => x.f.kind === "industry").slice(0, 2),
+          ...indexed.filter((x) => x.f.kind === "macro").slice(0, 3),
+        ];
+    return picked.map(({ f, fIdx }, toneIdx) => ({
+      label: f.shortLabel,
+      tone: SERIES_TONES[toneIdx % SERIES_TONES.length] ?? "primary",
+      dashed: f.kind === "macro",
       points: model.rolling.map((pt, idx) => ({
         x: idx,
         y: pt.betas[fIdx] ?? 0,
@@ -247,7 +372,11 @@ export default function Factor({ options }: FeaturePageProps) {
         <div>
           <h2 className="rs-head__title">Orthogonalised Multi-Factor Risk Model</h2>
           <div className="rs-head__sub">
-            Market ({marketProxy}) · Industry ⊥ Market · Macro ⊥ (Market, Industry) · {lookbackDays}D lookback · {model.observations} aligned obs
+            Market ({marketProxy}) ·{" "}
+            {granularity === "detailed"
+              ? "Per-Industry ETFs ⊥ Prior · Multi-Tenor Rates (SHY/IEF/TLT) ⊥ Prior"
+              : "Industry ⊥ Market · Macro ⊥ (Market, Industry)"}{" "}
+            · {lookbackDays}D lookback · {model.observations} aligned obs
           </div>
         </div>
         <div className="rs-actions">
@@ -258,6 +387,19 @@ export default function Factor({ options }: FeaturePageProps) {
       </div>
 
       <div className="rs-controls">
+        <div className="rs-group" role="group" aria-label="Model granularity">
+          <span className="rs-group__label">Mode</span>
+          {(["summary", "detailed"] as const).map((g) => (
+            <Button
+              key={g}
+              className={granularity === g ? "rs-on" : ""}
+              onClick={() => setGranularity(g)}
+            >
+              {g === "summary" ? "Summary" : "Detailed"}
+            </Button>
+          ))}
+        </div>
+
         <div className="rs-group" role="group" aria-label="Lookback window">
           <span className="rs-group__label">Lookback</span>
           {LOOKBACK_OPTIONS.map((d) => (
@@ -319,8 +461,20 @@ export default function Factor({ options }: FeaturePageProps) {
           )}
           {model.ratesSource && (
             <p className="rs-note">
-              Rates factor source: <strong>{model.ratesSource}</strong>
-              {model.ratesSource === "^TNX" ? " (inverted daily yield change)" : " (daily total return proxy)"}.
+              Rates factor source:{" "}
+              <strong>
+                {model.ratesSource === "^TNX"
+                  ? "^TNX"
+                  : model.ratesBreakdown.length > 0 && granularity === "detailed"
+                    ? model.ratesBreakdown.map((r) => r.etf).join(" / ")
+                    : model.ratesSource}
+              </strong>
+              {model.ratesSource === "^TNX"
+                ? " (inverted daily yield change fallback)"
+                : granularity === "detailed"
+                  ? " (orthogonalised curve tenor returns)"
+                  : " (daily total return proxy)"}
+              .
             </p>
           )}
 
@@ -402,6 +556,44 @@ export default function Factor({ options }: FeaturePageProps) {
             </EmptyState>
           )}
 
+          <div className="rs-grid2">
+            <div className="rs-card">
+              <h3 className="rs-card__title">
+                Per-Industry Betas &amp; Risk Contribution ({granularity === "detailed" ? "Joint ⊥ Basis" : "Standalone ⊥ Market"})
+              </h3>
+              {model.industryBreakdown.length > 0 ? (
+                <DataTable
+                  label="Per-industry orthogonalised betas and risk contributions"
+                  columns={industryCols}
+                  rows={model.industryBreakdown}
+                  rowKey={(r) => r.etf}
+                  initialSort={{ key: "weight", dir: "desc" }}
+                  exportCsv="risk-factor-industries"
+                />
+              ) : (
+                <EmptyState>No sector ETF mappings found for current holdings.</EmptyState>
+              )}
+            </div>
+
+            <div className="rs-card">
+              <h3 className="rs-card__title">
+                Rates Curve Tenor Breakdown ({granularity === "detailed" ? "Joint ⊥ Basis" : "Standalone Tenors"})
+              </h3>
+              {model.ratesBreakdown.length > 0 ? (
+                <DataTable
+                  label="US Treasury curve tenor beta breakdown"
+                  columns={ratesCols}
+                  rows={model.ratesBreakdown}
+                  rowKey={(r) => r.key}
+                  initialSort={{ key: "etf", dir: "asc" }}
+                  exportCsv="risk-factor-rates-tenors"
+                />
+              ) : (
+                <EmptyState>Rates curve ETFs (SHY, IEF, TLT) or ^TNX history unavailable.</EmptyState>
+              )}
+            </div>
+          </div>
+
           <div className="rs-card">
             <h3 className="rs-card__title">Per-Holding Factor Loadings</h3>
             <DataTable
@@ -414,74 +606,72 @@ export default function Factor({ options }: FeaturePageProps) {
             />
           </div>
 
-          <div className="rs-grid2">
-            <div className="rs-card">
-              <h3 className="rs-card__title">{model.rollingWindow}D Rolling Portfolio Factor Betas</h3>
-              {rollingSeries.length > 0 ? (
-                <XyChart
-                  series={rollingSeries}
-                  xTicks={rollingTicks}
-                  yFormat={(y) => y.toFixed(2)}
-                  zeroLine
-                  height={240}
-                  ariaLabel="60-day rolling portfolio factor betas"
-                />
-              ) : (
-                <EmptyState>
-                  Need at least {model.rollingWindow} aligned trading days to compute rolling factor betas (currently {model.observations}). Select 126D+ lookback.
-                </EmptyState>
-              )}
-            </div>
+          <div className="rs-card">
+            <h3 className="rs-card__title">{model.rollingWindow}D Rolling Portfolio Factor Betas</h3>
+            {rollingSeries.length > 0 ? (
+              <XyChart
+                series={rollingSeries}
+                xTicks={rollingTicks}
+                yFormat={(y) => y.toFixed(2)}
+                zeroLine
+                height={240}
+                ariaLabel="60-day rolling portfolio factor betas"
+              />
+            ) : (
+              <EmptyState>
+                Need at least {model.rollingWindow} aligned trading days to compute rolling factor betas (currently {model.observations}). Select 126D+ lookback.
+              </EmptyState>
+            )}
+          </div>
 
-            <div className="rs-card">
-              <h3 className="rs-card__title">
-                Orthogonality Check Matrix (max |r| = {model.maxOffDiagCorr.toExponential(1)})
-              </h3>
-              {model.correlations.length > 0 && port ? (
-                <>
-                  <div className="rf-matrix-wrap">
-                    <table className="rf-matrix" aria-label="Orthogonalised factor correlation matrix">
-                      <thead>
-                        <tr>
-                          <th>Factor</th>
-                          {model.factors.map((f) => (
-                            <th key={f.key}>{f.shortLabel}</th>
-                          ))}
-                          <th>Port β</th>
-                          <th>t-stat</th>
-                          <th>Var %</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {model.factors.map((rowF, i) => (
-                          <tr key={rowF.key}>
-                            <td>{rowF.label}</td>
-                            {model.factors.map((colF, j) => {
-                              const val = model.correlations[i]?.[j] ?? 0;
-                              const display = Math.abs(val) < 1e-10 ? 0 : val;
-                              return (
-                                <td key={colF.key} className={i === j ? "rf-matrix__diag" : "rf-matrix__zero"}>
-                                  {display.toFixed(2)}
-                                </td>
-                              );
-                            })}
-                            <td>{fmtNum(port.betas[i], 2)}</td>
-                            <td>{fmtNum(port.tStats[i], 2)}</td>
-                            <td>{fmtPct(port.decomp.factorVarPcts[i] ?? 0, 1)}</td>
-                          </tr>
+          <div className="rs-card">
+            <h3 className="rs-card__title">
+              Orthogonality Check Matrix (max |r| = {model.maxOffDiagCorr.toExponential(1)})
+            </h3>
+            {model.correlations.length > 0 && port ? (
+              <>
+                <div className="rf-matrix-wrap">
+                  <table className="rf-matrix" aria-label="Orthogonalised factor correlation matrix">
+                    <thead>
+                      <tr>
+                        <th>Factor</th>
+                        {model.factors.map((f) => (
+                          <th key={f.key}>{f.shortLabel}</th>
                         ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <p className="rs-note">
-                    Sequential Gram-Schmidt orthogonalisation guarantees zero pairwise correlation across factors so
-                    variance shares add exactly to 100.00%.
-                  </p>
-                </>
-              ) : (
-                <EmptyState>Orthogonality matrix requires an active portfolio regression.</EmptyState>
-              )}
-            </div>
+                        <th>Port β</th>
+                        <th>t-stat</th>
+                        <th>Var %</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {model.factors.map((rowF, i) => (
+                        <tr key={rowF.key}>
+                          <td>{rowF.label}</td>
+                          {model.factors.map((colF, j) => {
+                            const val = model.correlations[i]?.[j] ?? 0;
+                            const display = Math.abs(val) < 1e-10 ? 0 : val;
+                            return (
+                              <td key={colF.key} className={i === j ? "rf-matrix__diag" : "rf-matrix__zero"}>
+                                {display.toFixed(2)}
+                              </td>
+                            );
+                          })}
+                          <td>{fmtNum(port.betas[i], 2)}</td>
+                          <td>{fmtNum(port.tStats[i], 2)}</td>
+                          <td>{fmtPct(port.decomp.factorVarPcts[i] ?? 0, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="rs-note">
+                  Sequential Gram-Schmidt orthogonalisation guarantees zero pairwise correlation across factors so
+                  variance shares add exactly to 100.00%.
+                </p>
+              </>
+            ) : (
+              <EmptyState>Orthogonality matrix requires an active portfolio regression.</EmptyState>
+            )}
           </div>
         </>
       )}

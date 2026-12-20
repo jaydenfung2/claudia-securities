@@ -13,8 +13,40 @@ export const FALLBACK_SECTOR_ETF = "IWM";
 
 export type MarketProxy = "SPY" | "VTI" | "QQQ";
 export type MacroFactorKey = "rates" | "usd" | "credit";
+export type FactorGranularity = "summary" | "detailed";
 
 export const MARKET_PROXIES: readonly MarketProxy[] = ["SPY", "VTI", "QQQ"];
+
+export interface RateTenorMeta {
+  key: string;
+  etf: string;
+  label: string;
+  shortLabel: string;
+}
+
+export const RATE_TENORS: readonly RateTenorMeta[] = [
+  { key: "rates_shy", etf: "SHY", label: "1–3Y Front-End", shortLabel: "SHY 1-3Y" },
+  { key: "rates_ief", etf: "IEF", label: "7–10Y Belly", shortLabel: "IEF 7-10Y" },
+  { key: "rates_tlt", etf: "TLT", label: "20Y+ Long End", shortLabel: "TLT 20Y+" },
+];
+
+export const DETAILED_RATE_SYMBOLS: readonly string[] = ["SHY", "IEF", "TLT", "^TNX"];
+
+export const SECTOR_ETF_NAMES: Record<string, string> = {
+  XLK: "Technology",
+  SMH: "Semiconductors",
+  XLF: "Financials",
+  XLV: "Healthcare",
+  XLE: "Energy",
+  XLI: "Industrials",
+  XLY: "Consumer Cyclical",
+  XLP: "Consumer Defensive",
+  XLU: "Utilities",
+  XLRE: "Real Estate",
+  XLB: "Basic Materials",
+  XLC: "Communication Services",
+  IWM: "Broad / Other",
+};
 
 export const SECTOR_ETF_MAP: Record<string, string> = {
   Technology: "XLK",
@@ -60,8 +92,8 @@ export const MACRO_FACTOR_META: Record<
   rates: {
     label: "Rates ⊥ (M,I)",
     shortLabel: "Rates",
-    description: "US 10Y Rates (TLT return, or inverted ^TNX yield change fallback)",
-    symbols: ["TLT", "^TNX"],
+    description: "US Treasury curve (SHY 1–3Y, IEF 7–10Y, TLT 20Y+; ^TNX fallback)",
+    symbols: ["SHY", "IEF", "TLT", "^TNX"],
   },
   usd: {
     label: "USD ⊥ (M,I,…)",
@@ -259,7 +291,29 @@ export interface RollingBetaPoint {
   r2: number;
 }
 
+export interface IndustryFactorRow {
+  sector: string;
+  etf: string;
+  weightPct: number;
+  beta: number | null;
+  tStat: number | null;
+  volContribPct: number | null;
+  varSharePct: number | null;
+  holdingCount: number;
+}
+
+export interface RateFactorRow {
+  key: string;
+  etf: string;
+  label: string;
+  beta: number | null;
+  tStat: number | null;
+  varSharePct: number | null;
+  volContribPct: number | null;
+}
+
 export interface FactorModelResult {
+  granularity: FactorGranularity;
   marketProxy: MarketProxy;
   lookbackDays: number;
   observations: number;
@@ -268,6 +322,12 @@ export interface FactorModelResult {
   unavailableMacros: MacroFactorKey[];
   ratesSource: "TLT" | "^TNX" | null;
   portfolio: FactorRegressionSummary | null;
+  /** Daily portfolio returns aligned with `dates`. */
+  portfolioReturns: number[];
+  /** Demeaned orthogonalised portfolio factor series (aligned with `factors` and `dates`). */
+  orthogonalSeries: number[][];
+  /** Un-demeaned orthogonalised factor-mimicking portfolio returns (aligned with `factors` and `dates`). */
+  factorPortfolioReturns: number[][];
   /** Pairwise correlation matrix of orthogonalised portfolio factors (diag = 1, off-diag ~ 0). */
   correlations: number[][];
   /** Max absolute off-diagonal correlation across orthogonalised factors. */
@@ -277,6 +337,10 @@ export interface FactorModelResult {
   /** 60D rolling portfolio factor betas. */
   rollingWindow: number;
   rolling: RollingBetaPoint[];
+  /** Per-industry orthogonal betas & variance/volatility contribution breakdown. */
+  industryBreakdown: IndustryFactorRow[];
+  /** Per-tenor Treasury curve & rates orthogonal beta breakdown. */
+  ratesBreakdown: RateFactorRow[];
   holdings: HoldingFactorRow[];
 }
 
@@ -289,19 +353,88 @@ export interface FactorModelInput {
   enabledMacros: readonly MacroFactorKey[];
   lookbackDays: number;
   rollingWindow?: number;
+  /** Defaults to `"summary"` for backward compatibility with existing callers. */
+  granularity?: FactorGranularity;
 }
 
-function summarizeOls(y: readonly number[], orthogonal: readonly (readonly number[])[], fit: OlsResult): FactorRegressionSummary {
+function defaultFactorKinds(count: number): FactorKind[] {
+  const kinds: FactorKind[] = [];
+  for (let k = 0; k < count; k++) {
+    kinds.push(k === 0 ? "market" : k === 1 ? "industry" : "macro");
+  }
+  return kinds;
+}
+
+function aggregateVarByKind(
+  factorVarPcts: readonly number[],
+  factorKinds: readonly FactorKind[],
+): { marketVarPct: number; industryVarPct: number; macroVarPct: number } {
+  let marketVarPct = 0;
+  let industryVarPct = 0;
+  let macroVarPct = 0;
+  for (let k = 0; k < factorVarPcts.length; k++) {
+    const kind = factorKinds[k] ?? "macro";
+    const pct = factorVarPcts[k] ?? 0;
+    if (kind === "market") marketVarPct += pct;
+    else if (kind === "industry") industryVarPct += pct;
+    else macroVarPct += pct;
+  }
+  return { marketVarPct, industryVarPct, macroVarPct };
+}
+
+/**
+ * Builds un-demeaned orthogonalised factor-mimicking portfolio returns from raw returns
+ * and Gram-Schmidt projection loadings:
+ *   f_perp[0][t] = raw[0][t]
+ *   f_perp[i][t] = raw[i][t] - sum_{j < i} loadings[i][j] * f_perp[j][t]
+ *
+ * The demeaned version of f_perp[i] equals orthogonal[i] identically, so OLS betas
+ * and pairwise correlations are unchanged while preserving each factor's mean return premium.
+ */
+export function buildOrthogonalFactorReturns(
+  rawFactors: readonly (readonly number[])[],
+  loadings: readonly (readonly number[])[],
+): number[][] {
+  const k = rawFactors.length;
+  if (k === 0) return [];
+  const n = rawFactors[0]!.length;
+  const out: number[][] = [];
+  for (let i = 0; i < k; i++) {
+    const raw = rawFactors[i]!;
+    if (i === 0) {
+      out.push(raw.slice());
+      continue;
+    }
+    const row = new Array<number>(n);
+    const lRow = loadings[i] ?? [];
+    for (let t = 0; t < n; t++) {
+      let val = raw[t] ?? 0;
+      for (let j = 0; j < i; j++) {
+        val -= (lRow[j] ?? 0) * (out[j]?.[t] ?? 0);
+      }
+      row[t] = val;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+function summarizeOls(
+  y: readonly number[],
+  orthogonal: readonly (readonly number[])[],
+  fit: OlsResult,
+  factorKinds?: readonly FactorKind[],
+): FactorRegressionSummary {
   const totalVarDaily = variance(y, 1);
   const idioVarDaily = variance(fit.residuals, 1);
   const factorVarsDaily = fit.betas.map((b, k) => b * b * variance(orthogonal[k]!, 1));
   const denom = totalVarDaily > 1e-18 ? totalVarDaily : 0;
   const factorVarPcts = factorVarsDaily.map((v) => (denom > 0 ? (v / denom) * 100 : 0));
   const idioVarPct = denom > 0 ? (idioVarDaily / denom) * 100 : 100;
-  const marketVarPct = factorVarPcts[0] ?? 0;
-  const industryVarPct = factorVarPcts[1] ?? 0;
-  let macroVarPct = 0;
-  for (let k = 2; k < factorVarPcts.length; k++) macroVarPct += factorVarPcts[k] ?? 0;
+  const kinds = factorKinds && factorKinds.length === factorVarPcts.length
+    ? factorKinds
+    : defaultFactorKinds(factorVarPcts.length);
+  const { marketVarPct, industryVarPct, macroVarPct } = aggregateVarByKind(factorVarPcts, kinds);
 
   return {
     n: fit.n,
@@ -337,9 +470,11 @@ function summarizeOls(y: readonly number[], orthogonal: readonly (readonly numbe
 export function runOrthogonalFactorRegression(
   y: readonly number[],
   rawFactors: readonly (readonly number[])[],
+  factorKinds?: readonly FactorKind[],
 ): {
   summary: FactorRegressionSummary;
   orthogonal: number[][];
+  factorPortfolioReturns: number[][];
   correlations: number[][];
   loadings: number[][];
   maxOffDiagCorr: number;
@@ -363,6 +498,10 @@ export function runOrthogonalFactorRegression(
   const fit = ols(y, activeCols, true);
   if (!fit) return null;
 
+  const kinds = factorKinds && factorKinds.length === rawFactors.length
+    ? factorKinds
+    : defaultFactorKinds(rawFactors.length);
+
   // Map back onto full factor indices (0 beta / 0 SE / 0 tStat for any degenerate factor).
   const fullBetas = new Array<number>(rawFactors.length).fill(0);
   const fullSe = new Array<number>(rawFactors.length).fill(0);
@@ -382,10 +521,7 @@ export function runOrthogonalFactorRegression(
   const denom = totalVarDaily > 1e-18 ? totalVarDaily : 0;
   const factorVarPcts = fullFactorVars.map((v) => (denom > 0 ? (v / denom) * 100 : 0));
   const idioVarPct = denom > 0 ? (idioVarDaily / denom) * 100 : 100;
-  const marketVarPct = factorVarPcts[0] ?? 0;
-  const industryVarPct = factorVarPcts[1] ?? 0;
-  let macroVarPct = 0;
-  for (let k = 2; k < factorVarPcts.length; k++) macroVarPct += factorVarPcts[k] ?? 0;
+  const { marketVarPct, industryVarPct, macroVarPct } = aggregateVarByKind(factorVarPcts, kinds);
 
   let maxOffDiagCorr = 0;
   for (let i = 0; i < ortho.correlations.length; i++) {
@@ -395,10 +531,12 @@ export function runOrthogonalFactorRegression(
     }
   }
 
+  const factorPortfolioReturns = buildOrthogonalFactorReturns(rawFactors, ortho.loadings);
+
   return {
     summary:
       activeIdx.length === rawFactors.length
-        ? summarizeOls(y, ortho.orthogonal, fit)
+        ? summarizeOls(y, ortho.orthogonal, fit, kinds)
         : {
             n: fit.n,
             alphaDaily: fit.alpha,
@@ -425,6 +563,7 @@ export function runOrthogonalFactorRegression(
             },
           },
     orthogonal: ortho.orthogonal,
+    factorPortfolioReturns,
     correlations: ortho.correlations,
     loadings: ortho.loadings,
     maxOffDiagCorr,
@@ -434,6 +573,7 @@ export function runOrthogonalFactorRegression(
 function buildMacroReturnMaps(
   factorSeries: Record<string, DailyClosePoint[]>,
   enabledMacros: readonly MacroFactorKey[],
+  granularity: FactorGranularity,
 ): {
   maps: Array<{ def: ActiveFactorDef; map: Map<string, number> }>;
   unavailable: MacroFactorKey[];
@@ -445,6 +585,47 @@ function buildMacroReturnMaps(
 
   for (const key of enabledMacros) {
     if (key === "rates") {
+      if (granularity === "detailed") {
+        let addedAnyTenor = false;
+        for (const tenor of RATE_TENORS) {
+          const tenorMap = toReturnMap(factorSeries[tenor.etf]);
+          if (tenorMap.size >= 10) {
+            addedAnyTenor = true;
+            maps.push({
+              def: {
+                key: tenor.key,
+                label: `${tenor.shortLabel} ⊥ Prior`,
+                shortLabel: tenor.shortLabel,
+                kind: "macro",
+                sourceLabel: tenor.etf,
+              },
+              map: tenorMap,
+            });
+          }
+        }
+        if (addedAnyTenor) {
+          ratesSource = "TLT";
+          continue;
+        }
+        const tnx = toInvertedYieldChangeMap(factorSeries["^TNX"]);
+        if (tnx.size >= 10) {
+          ratesSource = "^TNX";
+          maps.push({
+            def: {
+              key: "rates",
+              label: "Rates ⊥ Prior",
+              shortLabel: "Rates",
+              kind: "macro",
+              sourceLabel: "−Δ^TNX",
+            },
+            map: tnx,
+          });
+          continue;
+        }
+        unavailable.push("rates");
+        continue;
+      }
+
       const tlt = toReturnMap(factorSeries["TLT"]);
       if (tlt.size >= 10) {
         ratesSource = "TLT";
@@ -482,7 +663,7 @@ function buildMacroReturnMaps(
         maps.push({
           def: {
             key: "usd",
-            label: maps.length > 0 ? "USD ⊥ Prior" : "USD ⊥ (M,I)",
+            label: maps.length > 0 || granularity === "detailed" ? "USD ⊥ Prior" : "USD ⊥ (M,I)",
             shortLabel: "USD",
             kind: "macro",
             sourceLabel: "DX-Y.NYB",
@@ -502,7 +683,7 @@ function buildMacroReturnMaps(
         maps.push({
           def: {
             key: "credit",
-            label: maps.length > 0 ? "Credit ⊥ Prior" : "Credit ⊥ (M,I)",
+            label: maps.length > 0 || granularity === "detailed" ? "Credit ⊥ Prior" : "Credit ⊥ (M,I)",
             shortLabel: "Credit",
             kind: "macro",
             sourceLabel: "HYG−LQD",
@@ -518,11 +699,59 @@ function buildMacroReturnMaps(
   return { maps, unavailable, ratesSource };
 }
 
+interface SectorGroupInfo {
+  etf: string;
+  sector: string;
+  weightPct: number;
+  absWeightPct: number;
+  holdingCount: number;
+}
+
+function buildSectorGroups(
+  posMeta: readonly { p: RiskPositionInput; etf: string; weight: number }[],
+): SectorGroupInfo[] {
+  const map = new Map<string, SectorGroupInfo>();
+  for (const m of posMeta) {
+    const existing = map.get(m.etf);
+    const wPct = m.weight * 100;
+    const label = SECTOR_ETF_NAMES[m.etf] ?? m.p.sector ?? "Broad / Other";
+    if (existing) {
+      existing.weightPct += wPct;
+      existing.absWeightPct += Math.abs(wPct);
+      existing.holdingCount += 1;
+    } else {
+      map.set(m.etf, {
+        etf: m.etf,
+        sector: label,
+        weightPct: wPct,
+        absWeightPct: Math.abs(wPct),
+        holdingCount: 1,
+      });
+    }
+  }
+  return [...map.values()].sort((a, b) => {
+    const diffAbs = Math.abs(b.weightPct) - Math.abs(a.weightPct);
+    if (Math.abs(diffAbs) > 1e-9) return diffAbs;
+    const diffGross = b.absWeightPct - a.absWeightPct;
+    if (Math.abs(diffGross) > 1e-9) return diffGross;
+    return a.etf.localeCompare(b.etf);
+  });
+}
+
+function volContribFromVarShare(varSharePct: number, totalVolPct: number): number {
+  return (varSharePct / 100) * totalVolPct;
+}
+
 /**
  * Full orthogonalised multi-factor risk model:
- *   1. Market (US): SPY (or VTI / QQQ)
- *   2. Industry ⊥ Market: weighted portfolio sector ETF composite (portfolio) / holding ETF (single-name)
- *   3. Macro ⊥ (Market, Industry, prior Macros): Rates, USD, Credit
+ *   - `"summary"` (default for backward compat):
+ *       1. Market (SPY/VTI/QQQ)
+ *       2. Industry ⊥ Market (weighted portfolio sector ETF composite)
+ *       3. Macro ⊥ Prior (aggregate Rates TLT/^TNX, optional USD, Credit)
+ *   - `"detailed"`:
+ *       1. Market (SPY/VTI/QQQ)
+ *       2. Each distinct portfolio sector/industry ETF ordered by |sector weight| descending
+ *       3. Curve rates tenors (SHY 1–3Y, IEF 7–10Y, TLT 20Y+; ^TNX fallback) + optional USD, Credit
  */
 export function computeFactorModel(input: FactorModelInput): FactorModelResult {
   const {
@@ -534,6 +763,7 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
     enabledMacros,
     lookbackDays,
     rollingWindow = DEFAULT_ROLLING_WINDOW,
+    granularity = "summary",
   } = input;
 
   const grossMv = positions.reduce((s, p) => s + Math.abs(p.marketValueGbp), 0);
@@ -543,25 +773,8 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
   const { maps: macroEntries, unavailable: unavailableMacros, ratesSource } = buildMacroReturnMaps(
     factorSeries,
     enabledMacros,
+    granularity,
   );
-
-  const factors: ActiveFactorDef[] = [
-    {
-      key: "market",
-      label: `Market (${marketProxy})`,
-      shortLabel: "Market",
-      kind: "market",
-      sourceLabel: marketProxy,
-    },
-    {
-      key: "industry",
-      label: "Industry ⊥ Market",
-      shortLabel: "Industry",
-      kind: "industry",
-      sourceLabel: "Sector ETF",
-    },
-    ...macroEntries.map((m) => m.def),
-  ];
 
   // Precompute return maps per position and per mapped sector ETF.
   const etfReturnMaps = new Map<string, Map<string, number>>();
@@ -576,14 +789,63 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
     return { p, sym, etf, posMap, weight };
   });
 
-  // Per-holding regressions (each aligned independently so a short-history IPO doesn't shrink the whole book).
+  const pricedForPort = posMeta.filter((m) => m.posMap.size >= 10 && Math.abs(m.weight) > 0);
+  const allSectorGroups = buildSectorGroups(posMeta);
+  const activeSectorGroups = buildSectorGroups(pricedForPort).filter((g) => {
+    const m = etfReturnMaps.get(g.etf);
+    return Boolean(m && m.size >= 10);
+  });
+
+  // Build portfolio-level factor definitions.
+  const industryEntries: Array<{ def: ActiveFactorDef; etf: string; map: Map<string, number> }> =
+    granularity === "detailed"
+      ? activeSectorGroups.map((g) => ({
+          def: {
+            key: `ind_${g.etf.toLowerCase()}`,
+            label: `${g.etf} ⊥ Prior`,
+            shortLabel: g.etf,
+            kind: "industry" as const,
+            sourceLabel: g.etf,
+          },
+          etf: g.etf,
+          map: etfReturnMaps.get(g.etf)!,
+        }))
+      : [];
+
+  const factors: ActiveFactorDef[] = [
+    {
+      key: "market",
+      label: `Market (${marketProxy})`,
+      shortLabel: "Market",
+      kind: "market",
+      sourceLabel: marketProxy,
+    },
+    ...(granularity === "detailed"
+      ? industryEntries.map((x) => x.def)
+      : [
+          {
+            key: "industry",
+            label: "Industry ⊥ Market",
+            shortLabel: "Industry",
+            kind: "industry" as const,
+            sourceLabel: "Sector ETF",
+          },
+        ]),
+    ...macroEntries.map((m) => m.def),
+  ];
+
+  // Per-holding regressions use [market, ownSectorEtf, ...macroEntries] so each holding
+  // gets clean own-industry beta without overfitting unrelated portfolio sector ETFs.
+  const holdingFactorKeys = ["market", "industry", ...macroEntries.map((m) => m.def.key)];
+  const holdingFactorKinds: FactorKind[] = ["market", "industry", ...macroEntries.map((m) => m.def.kind)];
+
   const holdings: HoldingFactorRow[] = posMeta.map(({ p, sym, etf, posMap, weight }) => {
     const etfMap = etfReturnMaps.get(etf);
     const betaByKey: Record<string, number | null> = {};
     const tStatByKey: Record<string, number | null> = {};
-    for (const f of factors) {
-      betaByKey[f.key] = null;
-      tStatByKey[f.key] = null;
+    for (const key of holdingFactorKeys) {
+      betaByKey[key] = null;
+      tStatByKey[key] = null;
     }
 
     if (posMap.size === 0 || marketMap.size === 0) {
@@ -605,7 +867,7 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
     const useEtfMap = etfMap && etfMap.size >= 10 ? etfMap : marketMap;
     const mapsToAlign = [posMap, marketMap, useEtfMap, ...macroEntries.map((m) => m.map)];
     const dates = intersectDates(mapsToAlign).slice(-lookbackDays);
-    if (dates.length <= factors.length + 2) {
+    if (dates.length <= holdingFactorKeys.length + 2) {
       return {
         symbol: sym,
         name: p.name ?? sym,
@@ -628,12 +890,16 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
       ...macroEntries.map((m) => dates.map((d) => m.map.get(d) ?? 0)),
     ];
 
-    const reg = runOrthogonalFactorRegression(y, rawFactors);
+    const reg = runOrthogonalFactorRegression(y, rawFactors, holdingFactorKinds);
     if (reg) {
-      factors.forEach((f, idx) => {
-        betaByKey[f.key] = reg.summary.betas[idx] ?? null;
-        tStatByKey[f.key] = reg.summary.tStats[idx] ?? null;
+      holdingFactorKeys.forEach((key, idx) => {
+        betaByKey[key] = reg.summary.betas[idx] ?? null;
+        tStatByKey[key] = reg.summary.tStats[idx] ?? null;
       });
+      if (granularity === "detailed") {
+        betaByKey[`ind_${etf.toLowerCase()}`] = betaByKey["industry"] ?? null;
+        tStatByKey[`ind_${etf.toLowerCase()}`] = tStatByKey["industry"] ?? null;
+      }
     }
 
     return {
@@ -653,10 +919,47 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
 
   holdings.sort((a, b) => Math.abs(b.weightPct) - Math.abs(a.weightPct));
 
+  const emptyIndustryBreakdown: IndustryFactorRow[] = allSectorGroups.map((g) => ({
+    sector: g.sector,
+    etf: g.etf,
+    weightPct: g.weightPct,
+    beta: null,
+    tStat: null,
+    volContribPct: null,
+    varSharePct: null,
+    holdingCount: g.holdingCount,
+  }));
+
+  const emptyRatesBreakdown: RateFactorRow[] = [];
+  for (const tenor of RATE_TENORS) {
+    if (toReturnMap(factorSeries[tenor.etf]).size >= 10) {
+      emptyRatesBreakdown.push({
+        key: tenor.key,
+        etf: tenor.etf,
+        label: tenor.label,
+        beta: null,
+        tStat: null,
+        varSharePct: null,
+        volContribPct: null,
+      });
+    }
+  }
+  if (emptyRatesBreakdown.length === 0 && ratesSource === "^TNX") {
+    emptyRatesBreakdown.push({
+      key: "rates",
+      etf: "^TNX",
+      label: "10Y Yield (−Δ^TNX)",
+      beta: null,
+      tStat: null,
+      varSharePct: null,
+      volContribPct: null,
+    });
+  }
+
   // Portfolio composite returns & sector-ETF composite returns.
-  const pricedForPort = posMeta.filter((m) => m.posMap.size >= 10 && Math.abs(m.weight) > 0);
   if (pricedForPort.length === 0 || marketMap.size === 0) {
     return {
+      granularity,
       marketProxy,
       lookbackDays,
       observations: 0,
@@ -665,11 +968,16 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
       unavailableMacros,
       ratesSource,
       portfolio: null,
+      portfolioReturns: [],
+      orthogonalSeries: [],
+      factorPortfolioReturns: [],
       correlations: [],
       maxOffDiagCorr: 0,
       projectionLoadings: [],
       rollingWindow,
       rolling: [],
+      industryBreakdown: emptyIndustryBreakdown,
+      ratesBreakdown: emptyRatesBreakdown,
       holdings,
     };
   }
@@ -688,13 +996,16 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
   const portMapsToAlign = [
     marketMap,
     ...pricedForPort.map((m) => m.posMap),
-    ...usedEtfs.map((e) => etfReturnMaps.get(e)!),
+    ...(granularity === "detailed"
+      ? industryEntries.map((x) => x.map)
+      : usedEtfs.map((e) => etfReturnMaps.get(e)!)),
     ...macroEntries.map((m) => m.map),
   ];
   const portDates = intersectDates(portMapsToAlign).slice(-lookbackDays);
 
   if (portDates.length <= factors.length + 2) {
     return {
+      granularity,
       marketProxy,
       lookbackDays,
       observations: portDates.length,
@@ -703,11 +1014,16 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
       unavailableMacros,
       ratesSource,
       portfolio: null,
+      portfolioReturns: [],
+      orthogonalSeries: [],
+      factorPortfolioReturns: [],
       correlations: [],
       maxOffDiagCorr: 0,
       projectionLoadings: [],
       rollingWindow,
       rolling: [],
+      industryBreakdown: emptyIndustryBreakdown,
+      ratesBreakdown: emptyRatesBreakdown,
       holdings,
     };
   }
@@ -717,6 +1033,8 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
     for (const m of pricedForPort) r += m.weight * (m.posMap.get(d) ?? 0);
     return r;
   });
+
+  const marketSeries = portDates.map((d) => marketMap.get(d) ?? 0);
   const industryComposite = portDates.map((d) => {
     let r = 0;
     let wtSum = 0;
@@ -730,11 +1048,158 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
     return marketMap.get(d) ?? 0;
   });
 
-  const marketSeries = portDates.map((d) => marketMap.get(d) ?? 0);
   const macroSeriesList = macroEntries.map((m) => portDates.map((d) => m.map.get(d) ?? 0));
-  const rawPortFactors = [marketSeries, industryComposite, ...macroSeriesList];
+  const rawPortFactors =
+    granularity === "detailed"
+      ? [
+          marketSeries,
+          ...industryEntries.map((x) => portDates.map((d) => x.map.get(d) ?? 0)),
+          ...macroSeriesList,
+        ]
+      : [marketSeries, industryComposite, ...macroSeriesList];
+  const portFactorKinds = factors.map((f) => f.kind);
 
-  const portReg = runOrthogonalFactorRegression(portReturns, rawPortFactors);
+  const portReg = runOrthogonalFactorRegression(portReturns, rawPortFactors, portFactorKinds);
+
+  // Build per-industry breakdown (exact from regression in detailed mode; standalone M+ETF ⊥ M in summary mode).
+  const portReturnMap = new Map<string, number>();
+  for (let i = 0; i < portDates.length; i++) portReturnMap.set(portDates[i]!, portReturns[i]!);
+
+  const industryBreakdown: IndustryFactorRow[] = allSectorGroups.map((g) => {
+    if (granularity === "detailed" && portReg) {
+      const fIdx = factors.findIndex((f) => f.key === `ind_${g.etf.toLowerCase()}`);
+      if (fIdx >= 0) {
+        const varSharePct = portReg.summary.decomp.factorVarPcts[fIdx] ?? 0;
+        return {
+          sector: g.sector,
+          etf: g.etf,
+          weightPct: g.weightPct,
+          beta: portReg.summary.betas[fIdx] ?? null,
+          tStat: portReg.summary.tStats[fIdx] ?? null,
+          varSharePct,
+          volContribPct: volContribFromVarShare(varSharePct, portReg.summary.decomp.totalVolPct),
+          holdingCount: g.holdingCount,
+        };
+      }
+    }
+
+    const etfMap = etfReturnMaps.get(g.etf);
+    if (etfMap && etfMap.size >= 10) {
+      const aligned = intersectDates([portReturnMap, marketMap, etfMap]).slice(-lookbackDays);
+      if (aligned.length > 5) {
+        const subY = aligned.map((d) => portReturnMap.get(d) ?? 0);
+        const subM = aligned.map((d) => marketMap.get(d) ?? 0);
+        const subE = aligned.map((d) => etfMap.get(d) ?? 0);
+        const subReg = runOrthogonalFactorRegression(subY, [subM, subE], ["market", "industry"]);
+        if (subReg) {
+          const varSharePct = subReg.summary.decomp.factorVarPcts[1] ?? 0;
+          return {
+            sector: g.sector,
+            etf: g.etf,
+            weightPct: g.weightPct,
+            beta: subReg.summary.betas[1] ?? null,
+            tStat: subReg.summary.tStats[1] ?? null,
+            varSharePct,
+            volContribPct: volContribFromVarShare(varSharePct, subReg.summary.decomp.totalVolPct),
+            holdingCount: g.holdingCount,
+          };
+        }
+      }
+    }
+
+    return {
+      sector: g.sector,
+      etf: g.etf,
+      weightPct: g.weightPct,
+      beta: null,
+      tStat: null,
+      varSharePct: null,
+      volContribPct: null,
+      holdingCount: g.holdingCount,
+    };
+  });
+
+  // Build per-tenor rates breakdown (exact from regression in detailed mode; standalone in summary mode).
+  const indCompMap = new Map<string, number>();
+  for (let i = 0; i < portDates.length; i++) indCompMap.set(portDates[i]!, industryComposite[i]!);
+
+  const ratesBreakdown: RateFactorRow[] = [];
+  for (const tenor of RATE_TENORS) {
+    if (granularity === "detailed" && portReg) {
+      const fIdx = factors.findIndex((f) => f.key === tenor.key);
+      if (fIdx >= 0) {
+        const varSharePct = portReg.summary.decomp.factorVarPcts[fIdx] ?? 0;
+        ratesBreakdown.push({
+          key: tenor.key,
+          etf: tenor.etf,
+          label: tenor.label,
+          beta: portReg.summary.betas[fIdx] ?? null,
+          tStat: portReg.summary.tStats[fIdx] ?? null,
+          varSharePct,
+          volContribPct: volContribFromVarShare(varSharePct, portReg.summary.decomp.totalVolPct),
+        });
+        continue;
+      }
+    }
+
+    // In summary mode, reuse the aggregate TLT factor if present; otherwise run standalone orthogonal tenor check.
+    if (granularity === "summary" && tenor.etf === "TLT" && ratesSource === "TLT" && portReg) {
+      const fIdx = factors.findIndex((f) => f.key === "rates");
+      if (fIdx >= 0) {
+        const varSharePct = portReg.summary.decomp.factorVarPcts[fIdx] ?? 0;
+        ratesBreakdown.push({
+          key: tenor.key,
+          etf: tenor.etf,
+          label: tenor.label,
+          beta: portReg.summary.betas[fIdx] ?? null,
+          tStat: portReg.summary.tStats[fIdx] ?? null,
+          varSharePct,
+          volContribPct: volContribFromVarShare(varSharePct, portReg.summary.decomp.totalVolPct),
+        });
+        continue;
+      }
+    }
+
+    const tenorMap = toReturnMap(factorSeries[tenor.etf]);
+    if (tenorMap.size >= 10) {
+      const aligned = intersectDates([portReturnMap, marketMap, indCompMap, tenorMap]).slice(-lookbackDays);
+      if (aligned.length > 6) {
+        const subY = aligned.map((d) => portReturnMap.get(d) ?? 0);
+        const subM = aligned.map((d) => marketMap.get(d) ?? 0);
+        const subI = aligned.map((d) => indCompMap.get(d) ?? 0);
+        const subT = aligned.map((d) => tenorMap.get(d) ?? 0);
+        const subReg = runOrthogonalFactorRegression(subY, [subM, subI, subT], ["market", "industry", "macro"]);
+        if (subReg) {
+          const varSharePct = subReg.summary.decomp.factorVarPcts[2] ?? 0;
+          ratesBreakdown.push({
+            key: tenor.key,
+            etf: tenor.etf,
+            label: tenor.label,
+            beta: subReg.summary.betas[2] ?? null,
+            tStat: subReg.summary.tStats[2] ?? null,
+            varSharePct,
+            volContribPct: volContribFromVarShare(varSharePct, subReg.summary.decomp.totalVolPct),
+          });
+        }
+      }
+    }
+  }
+
+  if (ratesBreakdown.length === 0 && ratesSource === "^TNX" && portReg) {
+    const fIdx = factors.findIndex((f) => f.key === "rates");
+    if (fIdx >= 0) {
+      const varSharePct = portReg.summary.decomp.factorVarPcts[fIdx] ?? 0;
+      ratesBreakdown.push({
+        key: "rates",
+        etf: "^TNX",
+        label: "10Y Yield (−Δ^TNX)",
+        beta: portReg.summary.betas[fIdx] ?? null,
+        tStat: portReg.summary.tStats[fIdx] ?? null,
+        varSharePct,
+        volContribPct: volContribFromVarShare(varSharePct, portReg.summary.decomp.totalVolPct),
+      });
+    }
+  }
 
   // Rolling 60D portfolio factor betas.
   const rolling: RollingBetaPoint[] = [];
@@ -743,7 +1208,7 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
       const start = end - rollingWindow;
       const ySlice = portReturns.slice(start, end);
       const fSlices = rawPortFactors.map((f) => f.slice(start, end));
-      const winReg = runOrthogonalFactorRegression(ySlice, fSlices);
+      const winReg = runOrthogonalFactorRegression(ySlice, fSlices, portFactorKinds);
       if (!winReg) continue;
       rolling.push({
         date: portDates[end - 1]!,
@@ -754,6 +1219,7 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
   }
 
   return {
+    granularity,
     marketProxy,
     lookbackDays,
     observations: portDates.length,
@@ -762,11 +1228,16 @@ export function computeFactorModel(input: FactorModelInput): FactorModelResult {
     unavailableMacros,
     ratesSource,
     portfolio: portReg?.summary ?? null,
+    portfolioReturns: portReturns,
+    orthogonalSeries: portReg?.orthogonal ?? [],
+    factorPortfolioReturns: portReg?.factorPortfolioReturns ?? [],
     correlations: portReg?.correlations ?? [],
     maxOffDiagCorr: portReg?.maxOffDiagCorr ?? 0,
     projectionLoadings: portReg?.loadings ?? [],
     rollingWindow,
     rolling,
+    industryBreakdown,
+    ratesBreakdown,
     holdings,
   };
 }

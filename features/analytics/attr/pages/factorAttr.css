@@ -1,0 +1,76 @@
+.fa-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fa-date-input {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 11px;
+  font-family: inherit;
+}
+
+.fa-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fa-bar-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 110px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fa-bar-row__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.fa-bar-track {
+  position: relative;
+  height: 14px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.fa-bar-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--color-text-muted);
+}
+
+.fa-bar-fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+}
+
+.fa-bar-row__val {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.fa-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}

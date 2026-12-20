@@ -7,7 +7,7 @@ export default defineFeature({
   description:
     "Portfolio Value at Risk (Historical, Parametric, Monte Carlo), CVaR, factor stress testing, liquidity days-to-exit, and shared D1 risk limits.",
   group: "analytics",
-  menuCategory: "Risk & Hedging",
+  menuCategory: "Analytics",
   owner: "@jaydenfung2",
   ticker: "none",
   subpages: {

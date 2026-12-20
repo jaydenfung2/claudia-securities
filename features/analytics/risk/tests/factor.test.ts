@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { gramSchmidtOrthogonalise } from "@shared/math/linalg";
 import {
+  buildOrthogonalFactorReturns,
   computeFactorModel,
   parseYahooChartSeries,
   resolveSectorEtf,
@@ -314,6 +315,140 @@ describe("factorMath", () => {
       expect(res.unavailableMacros).toEqual([]);
       expect(res.portfolio).not.toBeNull();
       expect(res.maxOffDiagCorr).toBeLessThan(1e-10);
+    });
+
+    it("computes detailed per-industry & multi-tenor rates orthogonality, additivity, and breakdowns", () => {
+      const nReturns = 160;
+      const dates = makeDates(nReturns + 1);
+      const randN = makeNormal(makeRng(777));
+
+      const spyR = Array.from({ length: nReturns }, () => randN() * 0.01 + 0.0004);
+      const smhR = spyR.map((r) => 1.35 * r + randN() * 0.009);
+      const xlfR = spyR.map((r) => 0.9 * r + randN() * 0.007);
+      const xleR = spyR.map((r) => 0.7 * r + randN() * 0.011);
+      const shyR = spyR.map((r) => -0.05 * r + randN() * 0.0015);
+      const iefR = spyR.map((r) => -0.18 * r + 0.8 * shyR[0]! + randN() * 0.004);
+      const tltR = spyR.map((r, i) => -0.32 * r + 0.7 * iefR[i]! + randN() * 0.007);
+      const dxyR = spyR.map((r) => -0.2 * r + randN() * 0.005);
+      const hygR = spyR.map((r) => 0.55 * r + randN() * 0.004);
+      const lqdR = spyR.map((r) => 0.25 * r + randN() * 0.004);
+
+      const nvdaR = spyR.map((r, i) => 1.1 * r + 0.7 * smhR[i]! + randN() * 0.008);
+      const jpmR = spyR.map((r, i) => 0.9 * r + 0.75 * xlfR[i]! - 0.25 * tltR[i]! + randN() * 0.006);
+      const xomR = spyR.map((r, i) => 0.7 * r + 0.8 * xleR[i]! + randN() * 0.007);
+
+      const positions: RiskPositionInput[] = [
+        { symbol: "JPM", name: "JPMorgan", sector: "Financials", currency: "USD", quantity: 100, marketValueGbp: 30000 },
+        { symbol: "NVDA", name: "NVIDIA", sector: "Technology", industry: "Semiconductors", currency: "USD", quantity: 100, marketValueGbp: 50000 },
+        { symbol: "XOM", name: "Exxon", sector: "Energy", currency: "USD", quantity: 100, marketValueGbp: 20000 },
+      ];
+
+      const result = computeFactorModel({
+        positions,
+        positionSeries: {
+          NVDA: returnsToCloses(dates, nvdaR),
+          JPM: returnsToCloses(dates, jpmR),
+          XOM: returnsToCloses(dates, xomR),
+        },
+        factorSeries: {
+          SPY: returnsToCloses(dates, spyR),
+          SMH: returnsToCloses(dates, smhR),
+          XLF: returnsToCloses(dates, xlfR),
+          XLE: returnsToCloses(dates, xleR),
+          SHY: returnsToCloses(dates, shyR),
+          IEF: returnsToCloses(dates, iefR),
+          TLT: returnsToCloses(dates, tltR),
+          "DX-Y.NYB": returnsToCloses(dates, dxyR),
+          HYG: returnsToCloses(dates, hygR),
+          LQD: returnsToCloses(dates, lqdR),
+        },
+        navGbp: 100000,
+        marketProxy: "SPY",
+        enabledMacros: ["rates", "usd", "credit"],
+        lookbackDays: 252,
+        granularity: "detailed",
+      });
+
+      expect(result.granularity).toBe("detailed");
+      expect(result.ratesSource).toBe("TLT");
+      expect(result.unavailableMacros).toEqual([]);
+      // 1 Market + 3 Sector ETFs (SMH, XLF, XLE) + 3 Rate Tenors (SHY, IEF, TLT) + USD + Credit = 9
+      expect(result.factors).toHaveLength(9);
+      expect(result.factors.slice(1, 4).map((f) => f.shortLabel)).toEqual(["SMH", "XLF", "XLE"]);
+      expect(result.factors.slice(4, 7).map((f) => f.shortLabel)).toEqual(["SHY 1-3Y", "IEF 7-10Y", "TLT 20Y+"]);
+      expect(result.maxOffDiagCorr).toBeLessThan(1e-10);
+      expect(result.portfolio).not.toBeNull();
+
+      // Exact Euler variance additivity < 1e-8
+      const pd = result.portfolio!.decomp;
+      const factorSum = pd.factorVarPcts.reduce((s, v) => s + v, 0);
+      expect(Math.abs(factorSum + pd.idioVarPct - 100)).toBeLessThan(1e-8);
+      expect(Math.abs(pd.marketVarPct + pd.industryVarPct + pd.macroVarPct + pd.idioVarPct - 100)).toBeLessThan(1e-8);
+
+      // Industry breakdown ordered by |weightPct| descending with populated stats
+      expect(result.industryBreakdown).toHaveLength(3);
+      expect(result.industryBreakdown.map((r) => r.etf)).toEqual(["SMH", "XLF", "XLE"]);
+      for (const row of result.industryBreakdown) {
+        expect(row.beta).not.toBeNull();
+        expect(row.tStat).not.toBeNull();
+        expect(row.varSharePct).not.toBeNull();
+        expect(row.volContribPct).not.toBeNull();
+      }
+      const indVarSum = result.industryBreakdown.reduce((s, r) => s + (r.varSharePct ?? 0), 0);
+      expect(Math.abs(indVarSum - pd.industryVarPct)).toBeLessThan(1e-8);
+
+      // Rates breakdown contains SHY, IEF, TLT
+      expect(result.ratesBreakdown.map((r) => r.etf)).toEqual(["SHY", "IEF", "TLT"]);
+      for (const row of result.ratesBreakdown) {
+        expect(row.beta).not.toBeNull();
+        expect(row.tStat).not.toBeNull();
+        expect(row.varSharePct).not.toBeNull();
+      }
+
+      // Un-demeaned factor-mimicking returns match input length and remain orthogonal
+      expect(result.factorPortfolioReturns).toHaveLength(9);
+      const fPerpCheck = buildOrthogonalFactorReturns(
+        [spyR, smhR, xlfR],
+        result.projectionLoadings.slice(0, 3).map((r) => r.slice(0, 3)),
+      );
+      expect(fPerpCheck[0]).toEqual(spyR);
+      expect(fPerpCheck[1]).toHaveLength(nReturns);
+    });
+
+    it("populates industryBreakdown and ratesBreakdown even in summary mode", () => {
+      const nReturns = 60;
+      const dates = makeDates(nReturns + 1);
+      const randN = makeNormal(makeRng(321));
+      const spyR = Array.from({ length: nReturns }, () => randN() * 0.01);
+      const xlkR = spyR.map((r) => 1.1 * r + randN() * 0.008);
+      const shyR = spyR.map((r) => -0.05 * r + randN() * 0.002);
+      const iefR = spyR.map((r) => -0.15 * r + randN() * 0.004);
+      const tltR = spyR.map((r) => -0.3 * r + randN() * 0.007);
+
+      const res = computeFactorModel({
+        positions: [
+          { symbol: "AAPL", sector: "Technology", currency: "USD", quantity: 100, marketValueGbp: 100000 },
+        ],
+        positionSeries: { AAPL: returnsToCloses(dates, xlkR) },
+        factorSeries: {
+          SPY: returnsToCloses(dates, spyR),
+          XLK: returnsToCloses(dates, xlkR),
+          SHY: returnsToCloses(dates, shyR),
+          IEF: returnsToCloses(dates, iefR),
+          TLT: returnsToCloses(dates, tltR),
+        },
+        navGbp: 100000,
+        marketProxy: "SPY",
+        enabledMacros: ["rates"],
+        lookbackDays: 126,
+      });
+
+      expect(res.granularity).toBe("summary");
+      expect(res.factors).toHaveLength(3);
+      expect(res.industryBreakdown).toHaveLength(1);
+      expect(res.industryBreakdown[0]!.etf).toBe("XLK");
+      expect(res.industryBreakdown[0]!.beta).not.toBeNull();
+      expect(res.ratesBreakdown.map((r) => r.etf)).toEqual(["SHY", "IEF", "TLT"]);
     });
   });
 
