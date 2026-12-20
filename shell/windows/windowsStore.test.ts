@@ -199,4 +199,75 @@ describe("windows store", () => {
     s().setOptions(h, { x: "1" });
     expect(s().windows[1]?.content).toEqual({ kind: "help", command: null });
   });
+
+  describe("undo-close history and duplicate", () => {
+    it("keeps a 10-entry closedHistory ring buffer and reopens LIFO", () => {
+      const ids: string[] = [];
+      for (let i = 1; i <= 12; i++) ids.push(open(`C${i}`, `T${i}`));
+      for (const id of ids) s().closeWindow(id);
+      expect(s().closedHistory).toHaveLength(10);
+      expect(s().closedHistory.map((w) => (w.content.kind === "open" ? w.content.command : ""))).toEqual([
+        "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "C11", "C12",
+      ]);
+
+      const reopenedId = s().reopenLastClosed();
+      expect(reopenedId).toBeTruthy();
+      expect(s().windows[0]?.content).toMatchObject({ kind: "open", command: "C12" });
+      expect(s().windows[0]?.ticker).toBe("T12");
+      expect(s().focusedId).toBe(reopenedId);
+      expect(s().closedHistory).toHaveLength(9);
+
+      for (let i = 0; i < 9; i++) s().reopenLastClosed();
+      expect(s().reopenLastClosed()).toBeNull();
+    });
+
+    it("duplicateWindow clones content, options, ticker and linkGroup as a split", () => {
+      const a = open("SEC", "MSFT");
+      s().setOptions(a, { range: "1Y" });
+      s().setLinkGroup(a, 2);
+      takePlacement(a);
+
+      const b = s().duplicateWindow(a)!;
+      expect(b).not.toBe(a);
+      expect(takePlacement(b)).toEqual({ mode: "split", referenceId: a });
+      const copy = s().windows.find((w) => w.id === b)!;
+      expect(copy).toMatchObject({
+        content: { kind: "open", command: "SEC", subpage: "", options: { range: "1Y" } },
+        ticker: "MSFT",
+        takesTicker: true,
+        linkGroup: 2,
+      });
+      // Mutating copy options does not affect source.
+      s().setOptions(b, { range: "5Y" });
+      expect(s().windows.find((w) => w.id === a)?.content).toMatchObject({ options: { range: "1Y" } });
+      expect(s().duplicateWindow("missing")).toBeNull();
+    });
+
+    it("setLinkGroup adopts the group ticker and applyRemoteTicker updates matching windows", () => {
+      const a = open("AAA", "MSFT");
+      const b = open("BBB", "AAPL");
+      s().setLinkGroup(a, 3);
+      s().focusWindow(a);
+      s().setActiveTicker("NVDA");
+      s().setLinkGroup(b, 3);
+      expect(s().windows.find((w) => w.id === b)?.ticker).toBe("NVDA");
+
+      s().applyRemoteTicker(3, "GOOG");
+      expect(s().tickers[3]).toBe("GOOG");
+      expect(s().windows.map((w) => w.ticker)).toEqual(["GOOG", "GOOG"]);
+    });
+
+    it("restorePopout re-opens a docked-back window safely", () => {
+      const id = s().restorePopout({
+        id: "w50",
+        content: { kind: "open", command: "PORT", subpage: "", options: {} },
+        ticker: "AAPL",
+        takesTicker: true,
+        linkGroup: 1,
+      });
+      expect(id).toBe("w50");
+      expect(s().tickers[1]).toBe("AAPL");
+      expect(s().focusedId).toBe("w50");
+    });
+  });
 });

@@ -5,29 +5,32 @@ import {
   type DockviewApi,
   type DockviewGroupPanel,
   type IContentRenderer,
+  type IDockviewPanel,
+  type IHeaderActionsRenderer,
   type ITabRenderer,
 } from "dockview";
 import "dockview/dist/styles/dockview.css";
+import { useThemeStore } from "@shared/theme";
 import { EmptyState } from "@shared/ui";
+import { broadcastTheme, broadcastTicker, popOutWindow, subscribeSync } from "@shell/popout/syncChannel";
 import { useRegistry } from "@shell/registryContext";
-import { WindowFrame, WindowTab } from "./WindowFrame";
+import { DockActionsContext, type DockActions, type TabMenuState } from "./dockActions";
+import { GroupHeaderActions } from "./GroupHeaderActions";
+import { TabContextMenu } from "./TabContextMenu";
+import { titleParts, WindowFrame, WindowTab } from "./WindowFrame";
 import { isLayoutRecord, setDockController, type DockController } from "./layout";
 import { restoreLocal, startLayoutSync } from "./layoutSync";
 import { emitLayoutChange } from "./layoutEvents";
 import { dropPosition, findNeighbour, MIN_HEIGHT, MIN_WIDTH, splitDirection, type Direction, type Rect } from "./placement";
-import { takePlacement, useWindowsStore } from "./windowsStore";
+import { takePlacement, useWindowsStore, type LinkGroup } from "./windowsStore";
 import "./dock.css";
 
 const FLOAT_SIZE = { width: 520, height: 340 };
 const FLOAT_OFFSET = 48;
 
-interface Mount {
-  /** Unique per renderer instance: a panel's tab can be rebuilt when it moves group. */
-  key: string;
-  id: string;
-  kind: "content" | "tab";
-  element: HTMLElement;
-}
+type Mount =
+  | { key: string; id: string; kind: "content" | "tab"; element: HTMLElement }
+  | { key: string; groupId: string; kind: "headerActions"; group: DockviewGroupPanel; element: HTMLElement };
 
 const isGrid = (g: DockviewGroupPanel) => g.api.location.type === "grid";
 
@@ -38,16 +41,25 @@ function groupRects(api: DockviewApi): Rect[] {
   });
 }
 
+function panelTitle(panel: IDockviewPanel | undefined): string {
+  if (!panel) return "Floating";
+  const win = useWindowsStore.getState().windows.find((w) => w.id === panel.id);
+  if (!win) return panel.title || "Floating";
+  const { main, detail } = titleParts(win);
+  return [...main, ...detail].filter(Boolean).join(" ") || "Floating";
+}
+
 /**
  * Tiling area. The windows store owns what each window shows, Dockview owns
- * where windows are (splits, sizes, tab stacks, floating, maximise). The dock
- * mirrors store adds and removes into Dockview and Dockview focus and close
- * events back. Each window's title bar is its Dockview tab (the drag handle).
- * Tab and content are rendered with React portals so context and stores flow.
+ * where windows are (splits, sizes, tab stacks, floating, maximise). Uses
+ * pointer-event DnD so Tauri 2's WebView2/WKWebView never hijacks tab drags.
  */
 export function Dock() {
   const hostRef = useRef<HTMLDivElement>(null);
   const [mounts, setMounts] = useState<Mount[]>([]);
+  const [dockApi, setDockApi] = useState<DockviewApi | null>(null);
+  const [dockActions, setDockActions] = useState<DockActions | null>(null);
+  const [tabMenu, setTabMenu] = useState<TabMenuState | null>(null);
   const count = useWindowsStore((s) => s.windows.length);
   const registry = useRegistry();
 
@@ -56,8 +68,9 @@ export function Dock() {
     if (!host) return;
     let serial = 0;
     let applying = false;
+    let applyingRemote = false;
 
-    const track = (id: string, kind: Mount["kind"], className: string) => {
+    const trackPanel = (id: string, kind: "content" | "tab", className: string) => {
       const element = document.createElement("div");
       element.className = className;
       const key = `${kind}:${id}:${++serial}`;
@@ -68,19 +81,42 @@ export function Dock() {
       };
     };
 
+    const trackHeaderActions = (group: DockviewGroupPanel) => {
+      const element = document.createElement("div");
+      element.className = "dock__header-actions";
+      const key = `headerActions:${group.id}:${++serial}`;
+      return {
+        element,
+        add: () => setMounts((m) => [...m, { key, groupId: group.id, kind: "headerActions", group, element }]),
+        remove: () => setMounts((m) => m.filter((x) => x.key !== key)),
+      };
+    };
+
     const api: DockviewApi = createDockview(host, {
-      theme: { name: "pm", className: "dockview-theme-pm", gap: 0 },
-      singleTabMode: "fullwidth",
+      theme: {
+        name: "pm",
+        className: "dockview-theme-pm",
+        gap: 0,
+        tabAnimation: "smooth",
+        dndTabIndicator: "line",
+      },
+      singleTabMode: "default",
       floatingGroupDragHandle: "titlebar",
+      dndStrategy: "pointer",
       createComponent: ({ id }): IContentRenderer => {
-        const t = track(id, "content", "dock__panel");
+        const t = trackPanel(id, "content", "dock__panel");
         return { element: t.element, init: t.add, dispose: t.remove };
       },
       createTabComponent: ({ id }): ITabRenderer => {
-        const t = track(id, "tab", "dock__tab");
+        const t = trackPanel(id, "tab", "dock__tab");
+        return { element: t.element, init: t.add, dispose: t.remove };
+      },
+      createRightHeaderActionComponent: (group): IHeaderActionsRenderer => {
+        const t = trackHeaderActions(group);
         return { element: t.element, init: t.add, dispose: t.remove };
       },
     });
+    setDockApi(api);
 
     const activeGroup = (): DockviewGroupPanel | undefined => {
       const id = useWindowsStore.getState().focusedId;
@@ -112,6 +148,70 @@ export function Dock() {
       });
     };
 
+    const toggleFloatPanel = (panel: IDockviewPanel | undefined) => {
+      if (!panel) return;
+      if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+      if (panel.group.api.location.type === "floating") {
+        // Dock again: split the largest grid group along its longer side.
+        const target = api.groups
+          .filter(isGrid)
+          .sort((a, b) => b.api.width * b.api.height - a.api.width * a.api.height)[0];
+        if (!target) return;
+        panel.api.moveTo({
+          group: target,
+          position: splitDirection(target.api.width, target.api.height) === "right" ? "right" : "bottom",
+        });
+      } else if (api.panels.length >= 2) {
+        // Allow floating whenever at least two panels exist (including two tabs in one group).
+        const n = api.groups.filter((g) => !isGrid(g)).length;
+        api.addFloatingGroup(panel, { ...FLOAT_SIZE, x: FLOAT_OFFSET * (n + 1), y: FLOAT_OFFSET * (n + 1) });
+      }
+      syncFloatingTitlebars();
+    };
+
+    const toggleMaximisePanel = (panel: IDockviewPanel | undefined) => {
+      if (!panel) return;
+      if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+      else if (isGrid(panel.group)) api.maximizeGroup(panel);
+    };
+
+    /** Decorate Dockview's floating drag bar with the active title and a Dock-back button. */
+    const syncFloatingTitlebars = () => {
+      for (const g of api.groups) {
+        if (g.api.location.type !== "floating") continue;
+        const container = g.element.closest(".dv-resize-container");
+        const bar = container?.querySelector<HTMLElement>(":scope > .dv-floating-titlebar");
+        if (!bar) continue;
+        bar.title = "Drag to move · Shift+drag to dock";
+        let label = bar.querySelector<HTMLElement>(".dock__float-label");
+        if (!label) {
+          bar.textContent = "";
+          const grip = document.createElement("span");
+          grip.className = "dock__float-grip";
+          grip.setAttribute("aria-hidden", "true");
+          label = document.createElement("span");
+          label.className = "dock__float-label";
+          const hint = document.createElement("span");
+          hint.className = "dock__float-hint muted";
+          hint.textContent = "drag · Shift+drag to dock";
+          const dockBtn = document.createElement("button");
+          dockBtn.type = "button";
+          dockBtn.className = "dock__float-dock";
+          dockBtn.textContent = "Dock";
+          dockBtn.setAttribute("aria-label", "Dock floating group");
+          dockBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+          dockBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const current = g.activePanel ?? g.panels[0];
+            toggleFloatPanel(current);
+          });
+          bar.append(grip, label, hint, dockBtn);
+        }
+        const nextText = panelTitle(g.activePanel ?? g.panels[0]);
+        if (label.textContent !== nextText) label.textContent = nextText;
+      }
+    };
+
     const sync = () => {
       if (applying) return;
       const { windows, focusedId } = useWindowsStore.getState();
@@ -119,12 +219,65 @@ export function Dock() {
       for (const panel of [...api.panels]) if (!ids.has(panel.id)) api.removePanel(panel);
       for (const w of windows) if (!api.getPanel(w.id)) placeNew(w.id);
       if (focusedId && api.activePanel?.id !== focusedId) api.getPanel(focusedId)?.api.setActive();
+      syncFloatingTitlebars();
     };
 
     const focusedPanel = () => {
       const id = useWindowsStore.getState().focusedId;
       return id ? api.getPanel(id) : undefined;
     };
+
+    const actions: DockActions = {
+      openTabMenu: (windowId, x, y) => setTabMenu({ windowId, x, y }),
+      toggleMaximiseGroup: (windowId) => {
+        const panel = windowId ? api.getPanel(windowId) : focusedPanel();
+        toggleMaximisePanel(panel);
+      },
+      toggleFloatWindow: (windowId) => {
+        toggleFloatPanel(api.getPanel(windowId));
+      },
+      closeOthers: (windowId) => {
+        const panel = api.getPanel(windowId);
+        if (!panel) return;
+        const others = panel.group.panels.filter((p) => p.id !== windowId).map((p) => p.id);
+        for (const id of others) useWindowsStore.getState().closeWindow(id);
+      },
+      closeRight: (windowId) => {
+        const panel = api.getPanel(windowId);
+        if (!panel) return;
+        const panels = panel.group.panels;
+        const idx = panels.findIndex((p) => p.id === windowId);
+        if (idx < 0) return;
+        for (const p of panels.slice(idx + 1).map((x) => x.id)) useWindowsStore.getState().closeWindow(p);
+      },
+      closeGroup: (groupId) => {
+        const group = api.getGroup(groupId);
+        if (!group) return;
+        for (const p of [...group.panels].map((x) => x.id)) useWindowsStore.getState().closeWindow(p);
+      },
+      popOut: (windowId) => {
+        const win = useWindowsStore.getState().windows.find((w) => w.id === windowId);
+        if (!win) return;
+        void popOutWindow(win, {
+          theme: useThemeStore.getState().name,
+          onPoppedOut: () => useWindowsStore.getState().closeWindow(windowId),
+        });
+      },
+      getPanelInfo: (windowId) => {
+        const panel = api.getPanel(windowId);
+        if (!panel) return { isFloating: false, canFloat: false, isMaximized: false, hasOthers: false, hasRight: false };
+        const isFloating = panel.group.api.location.type === "floating";
+        const idx = panel.group.panels.findIndex((p) => p.id === windowId);
+        return {
+          isFloating,
+          canFloat: isFloating || api.panels.length >= 2,
+          isMaximized: panel.group.api.isMaximized(),
+          hasOthers: panel.group.panels.length > 1,
+          hasRight: idx >= 0 && idx < panel.group.panels.length - 1,
+        };
+      },
+    };
+    setDockActions(actions);
 
     const controller: DockController = {
       capture: () => {
@@ -162,32 +315,8 @@ export function Dock() {
       reset: () => {
         useWindowsStore.getState().reset();
       },
-      toggleMaximise: () => {
-        const panel = focusedPanel();
-        if (!panel) return;
-        if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
-        else if (isGrid(panel.group)) api.maximizeGroup(panel);
-      },
-      toggleFloat: () => {
-        const panel = focusedPanel();
-        if (!panel) return;
-        if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
-        if (panel.group.api.location.type === "floating") {
-          // Dock again: split the largest grid group along its longer side.
-          const target = api.groups
-            .filter(isGrid)
-            .sort((a, b) => b.api.width * b.api.height - a.api.width * a.api.height)[0];
-          if (!target) return;
-          panel.api.moveTo({
-            group: target,
-            position: splitDirection(target.api.width, target.api.height) === "right" ? "right" : "bottom",
-          });
-        } else if (api.groups.filter(isGrid).length >= 2) {
-          // Never float the last grid group: there would be nothing to dock back into.
-          const n = api.groups.filter((g) => !isGrid(g)).length;
-          api.addFloatingGroup(panel, { ...FLOAT_SIZE, x: FLOAT_OFFSET * (n + 1), y: FLOAT_OFFSET * (n + 1) });
-        }
-      },
+      toggleMaximise: () => toggleMaximisePanel(focusedPanel()),
+      toggleFloat: () => toggleFloatPanel(focusedPanel()),
       focusDirection: (dir: Direction) => {
         const g = activeGroup();
         if (!g || !isGrid(g)) return;
@@ -235,42 +364,86 @@ export function Dock() {
       }),
       api.onDidActivePanelChange((e) => {
         if (e.panel && !applying) useWindowsStore.getState().focusWindow(e.panel.id);
+        syncFloatingTitlebars();
       }),
       api.onDidLayoutChange(() => {
+        syncFloatingTitlebars();
         if (!applying) emitLayoutChange();
       }),
       api.onDidMaximizedGroupChange(() => emitLayoutChange()),
     ];
     sync();
-    const unsubscribe = useWindowsStore.subscribe(sync);
+
+    let prevTickers = useWindowsStore.getState().tickers;
+    const unsubscribe = useWindowsStore.subscribe((state) => {
+      sync();
+      if (!applyingRemote && state.tickers !== prevTickers) {
+        for (const g of [1, 2, 3, 4] as LinkGroup[]) {
+          const next = state.tickers[g];
+          if (next && next !== prevTickers[g]) broadcastTicker(g, next);
+        }
+      }
+      prevTickers = state.tickers;
+    });
+
+    let prevTheme = useThemeStore.getState().name;
+    const unsubTheme = useThemeStore.subscribe((state) => {
+      if (!applyingRemote && state.name !== prevTheme) broadcastTheme(state.name);
+      prevTheme = state.name;
+    });
+
+    const unsubSync = subscribeSync((msg) => {
+      applyingRemote = true;
+      try {
+        if (msg.type === "ticker-change") {
+          useWindowsStore.getState().applyRemoteTicker(msg.linkGroup, msg.ticker);
+        } else if (msg.type === "theme-change") {
+          useThemeStore.getState().setTheme(msg.theme);
+        } else if (msg.type === "dock-back") {
+          useWindowsStore.getState().restorePopout(msg.window);
+        }
+      } finally {
+        applyingRemote = false;
+      }
+    });
 
     // Autosave to the browser and the server, and pick up a newer server copy.
     const stopSync = startLayoutSync(controller);
 
     return () => {
+      unsubSync();
+      unsubTheme();
       stopSync();
       unsubscribe();
       for (const s of subs) s.dispose();
       setDockController(null);
+      setDockActions(null);
+      setDockApi(null);
       api.dispose();
     };
   }, []);
 
   return (
-    <div className="dock">
-      <div ref={hostRef} className="dock__host" />
-      {count === 0 && (
-        <div className="dock__empty">
-          <EmptyState>
-            {registry.list().length === 0
-              ? "No features yet. Type HELP in the command bar to see what the terminal can do."
-              : "No windows open. Type a command, or HELP for the list."}
-          </EmptyState>
-        </div>
-      )}
-      {mounts.map((m) =>
-        createPortal(m.kind === "tab" ? <WindowTab id={m.id} /> : <WindowFrame id={m.id} />, m.element, m.key),
-      )}
-    </div>
+    <DockActionsContext.Provider value={dockActions}>
+      <div className="dock">
+        <div ref={hostRef} className="dock__host" />
+        {count === 0 && (
+          <div className="dock__empty">
+            <EmptyState>
+              {registry.list().length === 0
+                ? "No features yet. Type HELP in the command bar to see what the terminal can do."
+                : "No windows open. Type a command, or HELP for the list."}
+            </EmptyState>
+          </div>
+        )}
+        {mounts.map((m) => {
+          if (m.kind === "headerActions") {
+            return dockApi ? createPortal(<GroupHeaderActions group={m.group} api={dockApi} />, m.element, m.key) : null;
+          }
+          return createPortal(m.kind === "tab" ? <WindowTab id={m.id} /> : <WindowFrame id={m.id} />, m.element, m.key);
+        })}
+        {tabMenu && <TabContextMenu menu={tabMenu} onClose={() => setTabMenu(null)} />}
+      </div>
+    </DockActionsContext.Provider>
   );
 }

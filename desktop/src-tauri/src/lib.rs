@@ -233,12 +233,78 @@ fn init_script(app: &AppHandle) -> String {
     )
 }
 
+fn is_valid_popout_label(label: &str) -> bool {
+    if !label.starts_with("popout-") || label.len() <= 7 || label.len() > 64 {
+        return false;
+    }
+    label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_valid_popout_path(path: &str) -> bool {
+    if !path.starts_with("/popout/") || path.starts_with("//") {
+        return false;
+    }
+    if path.contains("..") || path.contains("://") || path.contains('\\') {
+        return false;
+    }
+    if path.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    true
+}
+
+#[tauri::command]
+fn open_popout_window(
+    app: AppHandle,
+    label: String,
+    title: String,
+    path: String,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<(), String> {
+    if !is_valid_popout_label(&label) {
+        return Err("Invalid pop-out window label".into());
+    }
+    if !is_valid_popout_path(&path) {
+        return Err("Invalid pop-out window path".into());
+    }
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let clean_title = if title.trim().is_empty() {
+        "Claudia Securities".to_string()
+    } else {
+        title.trim().chars().take(120).collect()
+    };
+    let w = width.unwrap_or(920.0).clamp(400.0, 3840.0);
+    let h = height.unwrap_or(640.0).clamp(300.0, 2160.0);
+    let nav_app = app.clone();
+    let route_script = format!(
+        "{}\nwindow.history.replaceState(null, \"\", {});",
+        init_script(&app),
+        serde_json::to_string(&path).map_err(|e| e.to_string())?,
+    );
+    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+        .title(clean_title)
+        .inner_size(w, h)
+        .min_inner_size(400.0, 300.0)
+        .disable_drag_drop_handler()
+        .initialization_script(route_script)
+        .on_navigation(move |url| allow_navigation(&nav_app, NavKind::Local, url))
+        .build()
+        .map_err(|e| format!("pop-out window: {e}"))?;
+    Ok(())
+}
+
 fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let nav_app = app.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Claudia Securities")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1000.0, 640.0)
+        .disable_drag_drop_handler()
         .initialization_script(init_script(app))
         .on_navigation(move |url| allow_navigation(&nav_app, NavKind::Local, url))
         .build()?;
@@ -261,6 +327,7 @@ pub fn run() {
             native::sign_in,
             native::sign_out,
             native::open_url,
+            open_popout_window,
             get_settings,
             save_settings,
             set_twelve_data_key,
@@ -322,6 +389,23 @@ mod tests {
         }
         for bad in ["https://evil.test/", "https://cloudflareaccess.com.evil.test/", "http://team.cloudflareaccess.com/", "tauri://localhost/index.html", "https://pm.example.com:8443/"] {
             assert!(!nav_allowed(NavKind::SignIn, &u(bad), None, Some(&server)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn popout_label_and_path_validation() {
+        assert!(is_valid_popout_label("popout-w1"));
+        assert!(is_valid_popout_label("popout-PORT_123-abc"));
+        for bad in ["", "main", "settings", "signin", "popout-", "popout-bad label", "popout-a/b", "popout-a.b"] {
+            assert!(!is_valid_popout_label(bad), "label should fail: {bad}");
+        }
+        let too_long = format!("popout-{}", "a".repeat(60));
+        assert!(!is_valid_popout_label(&too_long));
+
+        assert!(is_valid_popout_path("/popout/"));
+        assert!(is_valid_popout_path("/popout/?w=%7B%7D"));
+        for bad in ["", "/", "/index.html", "//evil.com/popout/", "/popout/../index.html", "/popout/\\x", "/popout/?u=https://evil.com", "/popout/\n"] {
+            assert!(!is_valid_popout_path(bad), "path should fail: {bad}");
         }
     }
 }

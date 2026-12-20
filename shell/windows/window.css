@@ -10,44 +10,44 @@
 
 /* The group outline (dock.css) shows focus, so the frame itself has no border. */
 
-/* The title bar is the Dockview tab: the drag handle of the window. */
+/* Compact, uniform, draggable tab inside Dockview's .dv-tab. */
 .win__title {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   height: 100%;
   padding: 0 4px 0 8px;
   box-sizing: border-box;
   cursor: grab;
+  user-select: none;
+}
+
+.win__title:active {
+  cursor: grabbing;
 }
 
 .win__sub {
   white-space: pre;
   color: var(--color-text-muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 
-/* Inactive tabs keep number, command and ticker only. */
-.dv-tab.dv-inactive-tab .win__extra,
-.dv-tab.dv-inactive-tab .win__sub,
-.dv-tab.dv-inactive-tab .win__spacer {
-  display: none;
-}
-
+/* Inactive tabs keep the exact same layout and width — only colour/weight changes. */
 .dv-tab.dv-inactive-tab .win__name {
   font-weight: normal;
   color: var(--color-text-muted);
 }
 
 .win__index {
-  font-size: 12px;
+  font-size: 11px;
+  flex: none;
 }
 
 .win__name {
   margin: 0;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: bold;
   white-space: pre;
   overflow: hidden;
@@ -55,32 +55,11 @@
   min-width: 0;
 }
 
-.win__spacer {
-  flex: 1;
-}
-
-.win__updated {
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.win__link {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font: inherit;
-  font-size: 12px;
-  background: none;
-  border: none;
-  padding: 0 2px;
-  cursor: pointer;
-  color: var(--color-text);
-}
-
 .win__dot {
   display: inline-block;
-  width: 9px;
-  height: 9px;
+  flex: none;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
 }
 
@@ -89,23 +68,85 @@
 }
 
 .win__close {
+  flex: none;
   font: inherit;
-  font-size: 16px;
+  font-size: 14px;
   line-height: 1;
   background: none;
   border: none;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   cursor: pointer;
-  padding: 2px 6px;
+  padding: 2px 4px;
+  margin-left: 2px;
   border-radius: 2px;
 }
 
 .win__close:hover,
-.win__link:hover,
-.win__close:focus-visible,
-.win__link:focus-visible {
+.win__close:focus-visible {
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  outline: none;
+}
+
+/* Tab context menu */
+.tab-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 190px;
+  padding: 4px 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.tab-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  padding: 5px 10px;
+  background: none;
+  border: none;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.tab-menu__item:hover:not(:disabled),
+.tab-menu__item:focus-visible:not(:disabled) {
   background: var(--color-accent-soft);
   outline: none;
+}
+
+.tab-menu__item:disabled {
+  color: var(--color-text-muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tab-menu__item--active {
+  color: var(--color-accent);
+  font-weight: bold;
+}
+
+.tab-menu__sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--color-border);
+}
+
+.tab-menu__heading {
+  font-size: 11px;
+  padding: 2px 10px 4px;
+}
+
+.tab-menu__link-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .win__tabs {

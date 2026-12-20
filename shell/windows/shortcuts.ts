@@ -29,8 +29,15 @@ export function handleWindowKey(e: KeyboardEvent): boolean {
       else if (e.code === "BracketRight") run = () => dock.cycleTab(1);
     }
   }
-  const known = arrow || ["Equal", "Minus", "KeyM", "KeyF", "BracketLeft", "BracketRight"].includes(e.code);
+  const known = arrow || ["Equal", "Minus", "KeyM", "KeyF", "KeyD", "BracketLeft", "BracketRight"].includes(e.code);
   if (!known) return false;
+  if (e.code === "KeyD" && !e.shiftKey) {
+    e.preventDefault();
+    const focusedId = useWindowsStore.getState().focusedId;
+    if (focusedId) useWindowsStore.getState().duplicateWindow(focusedId);
+    return true;
+  }
+  if (e.code === "KeyD" && e.shiftKey) return false;
   // Swallow the key even without a dock so Option does not type a character into the bar.
   e.preventDefault();
   run?.();
@@ -70,7 +77,10 @@ export function useGlobalKeys(registry: Registry): void {
       if (e.defaultPrevented) return;
       if (handleWindowKey(e)) return;
       const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
-      if (ctrl && /^[1-9]$/.test(e.key)) {
+      if (ctrl && e.shiftKey && (e.code === "KeyT" || e.key.toUpperCase() === "T")) {
+        e.preventDefault();
+        useWindowsStore.getState().reopenLastClosed();
+      } else if (ctrl && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         useWindowsStore.getState().focusByIndex(Number(e.key));
       } else if (ctrl && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {

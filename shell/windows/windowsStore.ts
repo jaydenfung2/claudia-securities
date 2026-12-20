@@ -27,17 +27,36 @@ export function takePlacement(id: string): PlacementHint | undefined {
   return hint;
 }
 
+const CLOSED_HISTORY_LIMIT = 10;
+
+function cloneContent(c: WindowContent): WindowContent {
+  return c.kind === "open" ? { ...c, options: { ...c.options } } : { ...c };
+}
+
+function cloneWindow(w: WindowState): WindowState {
+  return { ...w, content: cloneContent(w.content) };
+}
+
 interface WindowsState {
   /** Windows in creation order, which is the order of Ctrl+1 to 9. */
   windows: WindowState[];
   focusedId: string | null;
   /** Active ticker per link group. Index 0 is the group-less default. */
   tickers: Record<LinkGroup, string | null>;
+  /** Recently closed windows (ring buffer, newest last, capped at 10). */
+  closedHistory: WindowState[];
   openWindow: (spec: OpenWindowSpec) => string;
   closeWindow: (id: string) => void;
+  /** Re-open the most recently closed window. Returns its new id, or null if empty. */
+  reopenLastClosed: () => string | null;
+  /** Clone a window into a new split beside it. Returns the new id, or null if missing. */
+  duplicateWindow: (id: string) => string | null;
+  /** Restore a popped-out window back into the terminal dock. Returns its id. */
+  restorePopout: (win: WindowState) => string;
   focusWindow: (id: string) => void;
   focusByIndex: (n: number) => void;
   cycleLinkGroup: (id: string) => void;
+  setLinkGroup: (id: string, linkGroup: LinkGroup) => void;
   setSubpage: (id: string, subpage: string) => void;
   /** Merges a patch into an open window's options (null removes a key). */
   setOptions: (id: string, patch: Record<string, string | null>) => void;
@@ -45,6 +64,8 @@ interface WindowsState {
   navigate: (id: string, content: WindowContent) => void;
   /** Set the active ticker of the focused window's link group. */
   setActiveTicker: (ticker: string) => void;
+  /** Apply a ticker update received from another window via syncChannel. */
+  applyRemoteTicker: (linkGroup: LinkGroup, ticker: string) => void;
   /** Clear the active ticker of the focused window's link group. */
   clearActiveTicker: () => void;
   /** Replace every window, e.g. when a saved layout is restored. */
@@ -68,6 +89,7 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
   windows: [],
   focusedId: null,
   tickers: { ...NO_TICKERS },
+  closedHistory: [],
 
   openWindow: (spec) => {
     const { windows, focusedId, tickers } = get();
@@ -103,14 +125,78 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
   },
 
   closeWindow: (id) => {
-    const { windows, focusedId } = get();
+    const { windows, focusedId, closedHistory } = get();
     const idx = windows.findIndex((w) => w.id === id);
     if (idx < 0) return;
+    const closed = windows[idx]!;
     pendingPlacements.delete(id);
     const next = windows.filter((w) => w.id !== id);
     let nextFocus = focusedId;
     if (focusedId === id) nextFocus = (next[idx] ?? next[idx - 1] ?? null)?.id ?? null;
-    set({ windows: next, focusedId: nextFocus });
+    const nextHistory = [...closedHistory, cloneWindow(closed)].slice(-CLOSED_HISTORY_LIMIT);
+    set({ windows: next, focusedId: nextFocus, closedHistory: nextHistory });
+  },
+
+  reopenLastClosed: () => {
+    const { windows, focusedId, tickers, closedHistory } = get();
+    if (closedHistory.length === 0) return null;
+    const last = closedHistory[closedHistory.length - 1]!;
+    const id = `w${++counter}`;
+    const groupTicker = last.linkGroup === 0 ? null : tickers[last.linkGroup];
+    const restored: WindowState = {
+      id,
+      content: cloneContent(last.content),
+      takesTicker: last.takesTicker,
+      linkGroup: last.linkGroup,
+      ticker: last.takesTicker ? (groupTicker ?? last.ticker) : null,
+    };
+    pendingPlacements.set(id, { mode: "split", referenceId: focusedId ?? null });
+    set({
+      windows: [...windows, restored],
+      focusedId: id,
+      closedHistory: closedHistory.slice(0, -1),
+    });
+    return id;
+  },
+
+  duplicateWindow: (id) => {
+    const { windows } = get();
+    const source = windows.find((w) => w.id === id);
+    if (!source) return null;
+    const newId = `w${++counter}`;
+    const copy: WindowState = {
+      id: newId,
+      content: cloneContent(source.content),
+      ticker: source.ticker,
+      takesTicker: source.takesTicker,
+      linkGroup: source.linkGroup,
+    };
+    pendingPlacements.set(newId, { mode: "split", referenceId: source.id });
+    set({ windows: [...windows, copy], focusedId: newId });
+    return newId;
+  },
+
+  restorePopout: (win) => {
+    const { windows, focusedId, tickers } = get();
+    const match = /^w(\d+)$/.exec(win.id);
+    if (match) counter = Math.max(counter, Number(match[1]));
+    const id = windows.some((w) => w.id === win.id) ? `w${++counter}` : win.id;
+    const restored: WindowState = {
+      id,
+      content: cloneContent(win.content),
+      takesTicker: win.takesTicker,
+      linkGroup: win.linkGroup,
+      ticker: win.takesTicker ? win.ticker : null,
+    };
+    pendingPlacements.set(id, { mode: "split", referenceId: focusedId ?? null });
+    let next = [...windows, restored];
+    const nextTickers = { ...tickers };
+    if (restored.ticker && restored.linkGroup !== 0) {
+      nextTickers[restored.linkGroup] = restored.ticker;
+      next = applyTicker(next, restored.linkGroup, restored.ticker, null);
+    }
+    set({ windows: next, focusedId: id, tickers: nextTickers });
+    return id;
   },
 
   focusWindow: (id) => {
@@ -130,6 +216,17 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
         const linkGroup = ((w.linkGroup + 1) % 5) as LinkGroup;
         // Joining a group adopts that group's ticker.
         const groupTicker = linkGroup === 0 ? null : tickers[linkGroup];
+        return { ...w, linkGroup, ticker: w.takesTicker && groupTicker ? groupTicker : w.ticker };
+      }),
+    });
+  },
+
+  setLinkGroup: (id, linkGroup) => {
+    const { windows, tickers } = get();
+    const groupTicker = linkGroup === 0 ? null : tickers[linkGroup];
+    set({
+      windows: windows.map((w) => {
+        if (w.id !== id) return w;
         return { ...w, linkGroup, ticker: w.takesTicker && groupTicker ? groupTicker : w.ticker };
       }),
     });
@@ -164,6 +261,12 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
     set({ tickers: { ...tickers, [g]: ticker }, windows: applyTicker(windows, g, ticker, focusedId) });
   },
 
+  applyRemoteTicker: (linkGroup, ticker) => {
+    if (linkGroup === 0) return;
+    const { windows, tickers } = get();
+    set({ tickers: { ...tickers, [linkGroup]: ticker }, windows: applyTicker(windows, linkGroup, ticker, null) });
+  },
+
   clearActiveTicker: () => {
     const { windows, focusedId, tickers } = get();
     const g = windows.find((w) => w.id === focusedId)?.linkGroup ?? 0;
@@ -183,7 +286,7 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
 
   reset: () => {
     pendingPlacements.clear();
-    set({ windows: [], focusedId: null, tickers: { ...NO_TICKERS } });
+    set({ windows: [], focusedId: null, tickers: { ...NO_TICKERS }, closedHistory: [] });
   },
 }));
 
