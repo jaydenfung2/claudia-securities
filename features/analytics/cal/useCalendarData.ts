@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, usePortfolio, type Position } from "@shared/api";
+import { fetchYahooEarningsCalendar, fetchYahooQuoteSummary } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 import { MACRO_SCHEDULE } from "./macroSchedule";
 import {
@@ -26,9 +27,11 @@ interface CorpActionsResponse {
     actionType?: string;
     type?: string;
     title?: string;
+    effectiveDate?: string;
     exDate?: string;
     date?: string;
     eventDate?: string;
+    ratioOrAmount?: string | number | null;
     amount?: string | number | null;
     currency?: string | null;
     note?: string | null;
@@ -42,6 +45,7 @@ interface ThesisCatalystsResponse {
     symbol?: string;
     ticker?: string;
     title?: string;
+    expectedDate?: string;
     date?: string;
     targetDate?: string;
     eventDate?: string;
@@ -105,6 +109,39 @@ function parseEarningsForDate(rawBody: string, date: string): EarningsInput[] {
   }
 }
 
+function parseYahooVisEarnings(raw: unknown): EarningsInput[] {
+  const doc = (raw as {
+    finance?: { result?: { documents?: { columns?: { id?: string }[]; rows?: unknown[][] }[] }[] };
+  } | null)?.finance?.result?.[0]?.documents?.[0];
+  const rows = doc?.rows;
+  if (!Array.isArray(rows)) return [];
+  const colIds = (doc?.columns ?? []).map((c) => c.id ?? "");
+  const idx = (name: string, fallback: number) => {
+    const i = colIds.indexOf(name);
+    return i >= 0 ? i : fallback;
+  };
+  const iSym = idx("ticker", 0);
+  const iName = idx("companyshortname", 1);
+  const iDate = idx("startdatetime", 2);
+  const iTime = idx("startdatetimetype", 3);
+  const iEst = idx("epsestimate", 4);
+  const out: EarningsInput[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue;
+    const sym = String(row[iSym] ?? "").trim().toUpperCase();
+    const dtRaw = String(row[iDate] ?? "").trim().slice(0, 10);
+    if (!sym || !/^\d{4}-\d{2}-\d{2}$/.test(dtRaw)) continue;
+    out.push({
+      symbol: sym,
+      companyName: row[iName] ? String(row[iName]).trim() : null,
+      date: dtRaw,
+      time: row[iTime] ? String(row[iTime]).trim() : null,
+      epsForecast: row[iEst] !== null && row[iEst] !== undefined ? String(row[iEst]) : null,
+    });
+  }
+  return out;
+}
+
 function targetWeekdayDates(startDate: string, count: number): string[] {
   const dates: string[] = [];
   let offset = 0;
@@ -152,7 +189,7 @@ export function useCalendarData(earningsStartDate: string, earningsDays = 10): C
       const dates = targetWeekdayDates(earningsStartDate, Math.min(Math.max(earningsDays, 1), 15));
       const platform = getPlatform();
 
-      const [posRes, monRes, corpRes, catRes, polyRes, customRes, earnResults] = await Promise.all([
+      const [posRes, monRes, corpRes, catRes, polyRes, customRes] = await Promise.all([
         portfolioId
           ? api.get<Position[]>(`/api/portfolio/${encodeURIComponent(portfolioId)}/positions`).catch(() => null)
           : Promise.resolve(null),
@@ -161,18 +198,36 @@ export function useCalendarData(earningsStartDate: string, earningsDays = 10): C
         api.get<ThesisCatalystsResponse>("/api/thesis/catalysts").catch(() => null),
         api.get<PolyLinksResponse>("/api/poly/links").catch(() => null),
         api.get<{ events: CustomCalEvent[] }>("/api/cal/events").catch(() => null),
-        Promise.all(
-          dates.map(async (date) => {
-            try {
-              const res = await platform.external("nasdaq-api", `/api/calendar/earnings?date=${date}`);
-              if (res.status < 200 || res.status >= 300) return [];
-              return parseEarningsForDate(res.body, date);
-            } catch {
-              return [];
-            }
-          }),
-        ),
       ]);
+
+      const earnDates = dates.slice(0, 7);
+      const earnResults: EarningsInput[][] = [];
+      if (platform.kind === "app" && earnDates.length > 0) {
+        const raw = await fetchYahooEarningsCalendar(earnDates[0]!, addDaysIso(earnDates.at(-1)!, 1));
+        earnResults.push(parseYahooVisEarnings(raw));
+      } else {
+        // Throttle Nasdaq earnings calendar requests (2 at a time) so Akamai does not tarpit bursts.
+        for (let i = 0; i < earnDates.length; i += 2) {
+          if (cancelled) return;
+          const batch = earnDates.slice(i, i + 2);
+          const batchRes = await Promise.all(
+            batch.map(async (date) => {
+              try {
+                const res = await platform.external("nasdaq-api", `/api/calendar/earnings?date=${date}`);
+                if (res.status < 200 || res.status >= 300) return [];
+                return parseEarningsForDate(res.body, date);
+              } catch {
+                return [];
+              }
+            }),
+          );
+          earnResults.push(...batchRes);
+        }
+        if (earnResults.flat().length === 0 && earnDates.length > 0) {
+          const raw = await fetchYahooEarningsCalendar(earnDates[0]!, addDaysIso(earnDates.at(-1)!, 1));
+          earnResults.push(parseYahooVisEarnings(raw));
+        }
+      }
 
       if (cancelled) return;
 
@@ -187,6 +242,47 @@ export function useCalendarData(earningsStartDate: string, earningsDays = 10): C
       if (monRes) loaded.push("watchlist");
 
       const parsedEarn = earnResults.flat();
+      const extraCorp: CorpActionInput[] = [];
+      const seenEarnKeys = new Set(parsedEarn.map((e) => `${e.symbol}|${e.date}`));
+
+      const trackedUs = [...new Set([...portSyms, ...watchSyms])]
+        .filter((s) => /^[A-Z0-9.-]{1,10}$/.test(s) && !s.includes(":"))
+        .slice(0, 10);
+
+      for (let i = 0; i < trackedUs.length; i += 3) {
+        if (cancelled) return;
+        const batch = trackedUs.slice(i, i + 3);
+        const summaries = await Promise.all(
+          batch.map(async (sym) => [sym, await fetchYahooQuoteSummary(sym).catch(() => null)] as const),
+        );
+        for (const [sym, summary] of summaries) {
+          const earnFmt = summary?.calendarEvents?.earnings?.earningsDate?.[0]?.fmt;
+          if (earnFmt && /^\d{4}-\d{2}-\d{2}$/.test(earnFmt) && !seenEarnKeys.has(`${sym}|${earnFmt}`)) {
+            seenEarnKeys.add(`${sym}|${earnFmt}`);
+            const avgEps = summary?.calendarEvents?.earnings?.earningsAverage?.raw;
+            parsedEarn.push({
+              symbol: sym,
+              companyName: null,
+              date: earnFmt,
+              time: null,
+              epsForecast: typeof avgEps === "number" && Number.isFinite(avgEps) ? avgEps.toFixed(2) : null,
+            });
+          }
+          const exDivFmt = summary?.calendarEvents?.exDividendDate?.fmt;
+          if (exDivFmt && /^\d{4}-\d{2}-\d{2}$/.test(exDivFmt)) {
+            extraCorp.push({
+              id: `yahoo-exdiv-${sym}-${exDivFmt}`,
+              symbol: sym,
+              actionType: "dividend",
+              title: `${sym} ex-dividend`,
+              date: exDivFmt,
+              amount: null,
+              currency: null,
+              note: "Yahoo Finance calendar",
+            });
+          }
+        }
+      }
       if (parsedEarn.length > 0) loaded.push("earnings");
 
       const parsedCorp: CorpActionInput[] = (corpRes?.actions ?? [])
@@ -195,20 +291,33 @@ export function useCalendarData(earningsStartDate: string, earningsDays = 10): C
           symbol: a.symbol ?? a.ticker ?? null,
           actionType: a.actionType ?? a.type ?? null,
           title: a.title ?? null,
-          date: a.exDate ?? a.eventDate ?? a.date ?? "",
-          amount: a.amount !== undefined && a.amount !== null ? String(a.amount) : null,
+          date: a.effectiveDate ?? a.exDate ?? a.eventDate ?? a.date ?? "",
+          amount:
+            a.ratioOrAmount !== undefined && a.ratioOrAmount !== null
+              ? String(a.ratioOrAmount)
+              : a.amount !== undefined && a.amount !== null
+                ? String(a.amount)
+                : null,
           currency: a.currency ?? null,
           note: a.note ?? null,
         }))
         .filter((a) => a.date !== "");
-      if (corpRes) loaded.push("corp");
+      const seenCorpKeys = new Set(parsedCorp.map((c) => `${(c.symbol ?? "").toUpperCase()}|${c.date}|${c.actionType ?? ""}`));
+      for (const ec of extraCorp) {
+        const key = `${(ec.symbol ?? "").toUpperCase()}|${ec.date}|${ec.actionType ?? ""}`;
+        if (!seenCorpKeys.has(key)) {
+          seenCorpKeys.add(key);
+          parsedCorp.push(ec);
+        }
+      }
+      if (corpRes || extraCorp.length > 0) loaded.push("corp");
 
       const parsedCat: CatalystInput[] = (catRes?.catalysts ?? [])
         .map((k) => ({
           id: k.catalystId ?? k.id,
           symbol: k.symbol ?? k.ticker ?? null,
           title: k.title ?? "",
-          date: k.eventDate ?? k.targetDate ?? k.date ?? "",
+          date: k.expectedDate ?? k.eventDate ?? k.targetDate ?? k.date ?? "",
           impact: k.impact ?? null,
           note: k.note ?? null,
         }))

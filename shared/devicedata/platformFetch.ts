@@ -15,6 +15,7 @@ const SOURCES: Readonly<Record<string, ExternalSource>> = {
   "home.treasury.gov": "treasury",
   "api.fiscaldata.treasury.gov": "fiscaldata",
   "api.stlouisfed.org": "fred",
+  "query2.finance.yahoo.com": "yahoo",
 };
 
 /**

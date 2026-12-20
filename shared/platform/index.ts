@@ -34,7 +34,9 @@ export type ExternalSource =
   /** https://api.fiscaldata.treasury.gov (US Treasury Fiscal Data JSON API). */
   | "fiscaldata"
   /** https://api.stlouisfed.org (FRED macro series; optional user api_key). */
-  | "fred";
+  | "fred"
+  /** https://query2.finance.yahoo.com (Yahoo Finance quoteSummary & earnings calendar; native/dev manages cookie+crumb). */
+  | "yahoo";
 
 export interface RawResponse {
   status: number;

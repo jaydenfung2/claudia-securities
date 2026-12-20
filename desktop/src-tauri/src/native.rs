@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use reqwest::header::{HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, USER_AGENT};
+use reqwest::header::{HeaderName, HeaderValue, ACCEPT, CONNECTION, CONTENT_TYPE, COOKIE, USER_AGENT};
 use reqwest::redirect::Policy;
 use reqwest::Method;
 use serde::Serialize;
@@ -19,6 +19,9 @@ use crate::secrets;
 use crate::settings::SettingsState;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+const YAHOO_SESSION_TTL: Duration = Duration::from_secs(30 * 60);
+const BROWSER_UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const ACCESS_COOKIE: &str = "CF_Authorization";
 pub const SIGNED_IN_PATH: &str = "/desktop/signed-in";
 pub const SIGNED_IN_EVENT: &str = "claudia://signed-in";
@@ -32,6 +35,7 @@ pub struct NativeState {
     twelve_data_key: Mutex<Option<String>>,
     fred_key: Mutex<Option<String>>,
     contact_email: Mutex<Option<String>>,
+    yahoo_session: Mutex<Option<(String, String, Instant)>>,
 }
 
 impl NativeState {
@@ -65,6 +69,7 @@ impl NativeState {
             twelve_data_key: Mutex::new(secrets::get(secrets::TWELVE_DATA_KEY)),
             fred_key: Mutex::new(secrets::get(secrets::FRED_KEY)),
             contact_email: Mutex::new(None),
+            yahoo_session: Mutex::new(None),
         })
     }
 
@@ -205,6 +210,7 @@ pub fn external_base(source: &str) -> Option<&'static str> {
         "treasury" => Some("https://home.treasury.gov"),
         "fiscaldata" => Some("https://api.fiscaldata.treasury.gov"),
         "fred" => Some("https://api.stlouisfed.org"),
+        "yahoo" => Some("https://query2.finance.yahoo.com"),
         _ => None,
     }
 }
@@ -382,7 +388,7 @@ fn apply_external_headers(mut req: reqwest::RequestBuilder, source: &str, contac
             .header("Referer", "https://www.cboe.com/")
             .header(ACCEPT, "application/json");
     } else if source == "nasdaq-api" {
-        // Akamai on api.nasdaq.com tarpits requests missing a browser-like Accept-Language / Sec-Fetch-Mode tuple.
+        // Akamai on api.nasdaq.com tarpits HTTP/1.1 requests missing Accept-Encoding, Sec-Fetch-Mode, or Connection: keep-alive.
         req = req
             .header(
                 USER_AGENT,
@@ -390,13 +396,195 @@ fn apply_external_headers(mut req: reqwest::RequestBuilder, source: &str, contac
             )
             .header(ACCEPT, "application/json, text/plain, */*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("Sec-Fetch-Mode", "cors");
+            .header("Accept-Encoding", "gzip, deflate, br")
+            .header("Sec-Fetch-Mode", "cors")
+            .header(CONNECTION, "keep-alive");
     }
     Ok(req)
 }
 
+fn valid_iso_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn next_day_iso(date: &str) -> Option<String> {
+    if !valid_iso_date(date) {
+        return None;
+    }
+    let y: i32 = date[0..4].parse().ok()?;
+    let m: u32 = date[5..7].parse().ok()?;
+    let d: u32 = date[8..10].parse().ok()?;
+    let max_d = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return None,
+    };
+    if d < 1 || d > max_d {
+        return None;
+    }
+    let (ny, nm, nd) = if d < max_d {
+        (y, m, d + 1)
+    } else if m < 12 {
+        (y, m + 1, 1)
+    } else {
+        (y + 1, 1, 1)
+    };
+    Some(format!("{ny:04}-{nm:02}-{nd:02}"))
+}
+
+async fn get_yahoo_session(native: &NativeState, force_refresh: bool) -> Result<(String, String), String> {
+    if !force_refresh {
+        if let Some((cookie, crumb, at)) = native.yahoo_session.lock().unwrap().clone() {
+            if at.elapsed() < YAHOO_SESSION_TTL {
+                return Ok((cookie, crumb));
+            }
+        }
+    }
+    let r1 = native
+        .external_client
+        .get("https://fc.yahoo.com/")
+        .header(USER_AGENT, BROWSER_UA)
+        .send()
+        .await
+        .map_err(|_| "network".to_string())?;
+    let cookie = r1
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|s| s.split(';').next())
+        .collect::<Vec<_>>()
+        .join("; ");
+    if cookie.is_empty() {
+        return Err("Yahoo session cookie missing".into());
+    }
+    let r2 = native
+        .external_client
+        .get("https://query1.finance.yahoo.com/v1/test/getcrumb")
+        .header(USER_AGENT, BROWSER_UA)
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .map_err(|_| "network".to_string())?;
+    let crumb = r2.text().await.map_err(|_| "network".to_string())?.trim().to_string();
+    if crumb.is_empty() || crumb.len() > 64 || crumb.contains('{') {
+        return Err("Yahoo crumb unavailable".into());
+    }
+    *native.yahoo_session.lock().unwrap() = Some((cookie.clone(), crumb.clone(), Instant::now()));
+    Ok((cookie, crumb))
+}
+
+async fn yahoo_external_get(native: &NativeState, path: &str) -> Result<RawResponse, String> {
+    validate_external_path(path)?;
+    let parsed = Url::parse(&format!("https://query2.finance.yahoo.com{path}"))
+        .map_err(|_| "That path is not allowed".to_string())?;
+
+    for attempt in 0..2 {
+        let (cookie, crumb) = get_yahoo_session(native, attempt > 0).await?;
+        let res = if parsed.path() == "/v1/finance/visualization" {
+            let start = parsed
+                .query_pairs()
+                .find(|(k, _)| k == "date")
+                .map(|(_, v)| v.into_owned())
+                .filter(|d| valid_iso_date(d))
+                .ok_or_else(|| "Yahoo calendar requires date=YYYY-MM-DD".to_string())?;
+            let end = parsed
+                .query_pairs()
+                .find(|(k, _)| k == "end")
+                .map(|(_, v)| v.into_owned())
+                .filter(|d| valid_iso_date(d))
+                .or_else(|| next_day_iso(&start))
+                .ok_or_else(|| "Invalid calendar end date".to_string())?;
+            let mut url = Url::parse("https://query1.finance.yahoo.com/v1/finance/visualization")
+                .map_err(|e| e.to_string())?;
+            url.query_pairs_mut()
+                .append_pair("crumb", &crumb)
+                .append_pair("lang", "en-US")
+                .append_pair("region", "US");
+            let payload = serde_json::json!({
+                "size": 100,
+                "offset": 0,
+                "sortField": "intradaymarketcap",
+                "sortType": "DESC",
+                "entityIdType": "earnings",
+                "includeFields": [
+                    "ticker",
+                    "companyshortname",
+                    "startdatetime",
+                    "startdatetimetype",
+                    "epsestimate",
+                    "epsactual",
+                    "epssurprisepct"
+                ],
+                "query": {
+                    "operator": "AND",
+                    "operands": [
+                        { "operator": "gte", "operands": ["startdatetime", start] },
+                        { "operator": "lt", "operands": ["startdatetime", end] },
+                        { "operator": "eq", "operands": ["region", "us"] }
+                    ]
+                }
+            });
+            native
+                .external_client
+                .post(url)
+                .header(USER_AGENT, BROWSER_UA)
+                .header(COOKIE, &cookie)
+                .header(CONTENT_TYPE, "application/json")
+                .header(ACCEPT, "application/json")
+                .body(payload.to_string())
+                .send()
+                .await
+                .map_err(|_| "network".to_string())?
+        } else {
+            let mut url = parsed.clone();
+            let kept: Vec<(String, String)> = url
+                .query_pairs()
+                .filter(|(k, _)| !k.eq_ignore_ascii_case("crumb"))
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            url.set_query(None);
+            {
+                let mut q = url.query_pairs_mut();
+                for (k, v) in &kept {
+                    q.append_pair(k, v);
+                }
+                q.append_pair("crumb", &crumb);
+            }
+            native
+                .external_client
+                .get(url)
+                .header(USER_AGENT, BROWSER_UA)
+                .header(COOKIE, &cookie)
+                .header(ACCEPT, "application/json")
+                .send()
+                .await
+                .map_err(|_| "network".to_string())?
+        };
+        if res.status().as_u16() == 401 && attempt == 0 {
+            continue;
+        }
+        return read_response(res).await;
+    }
+    Err("Yahoo request failed".into())
+}
+
 #[tauri::command]
 pub async fn external_get(native: State<'_, NativeState>, source: String, path: String) -> Result<RawResponse, String> {
+    if source == "yahoo" {
+        return yahoo_external_get(&native, &path).await;
+    }
     let key = match source.as_str() {
         "twelvedata" => native.twelve_data_key.lock().unwrap().clone(),
         "fred" => native.fred_key.lock().unwrap().clone(),
@@ -599,6 +787,7 @@ mod tests {
         assert_eq!(external_base("treasury"), Some("https://home.treasury.gov"));
         assert_eq!(external_base("fiscaldata"), Some("https://api.fiscaldata.treasury.gov"));
         assert_eq!(external_base("fred"), Some("https://api.stlouisfed.org"));
+        assert_eq!(external_base("yahoo"), Some("https://query2.finance.yahoo.com"));
         assert_eq!(external_base("example"), None);
         assert_eq!(external_base(""), None);
         assert!(is_sec("sec-data") && is_sec("sec-www") && !is_sec("twelvedata"));
@@ -686,6 +875,49 @@ mod tests {
             let parsed: serde_json::Value = serde_json::from_str(&resp.body).expect("invalid JSON from cboe");
             let opts = parsed["data"]["options"].as_array().expect("missing data.options");
             assert!(opts.len() > 100, "expected >100 options for {sym}, got {}", opts.len());
+        }
+    }
+
+    #[test]
+    #[ignore = "hits live query2.finance.yahoo.com; run via verify:live or cargo test -- --ignored"]
+    fn live_yahoo_api_via_reqwest() {
+        let state = NativeState::load().expect("NativeState::load");
+        let resp = tauri::async_runtime::block_on(async {
+            yahoo_external_get(
+                &state,
+                "/v10/finance/quoteSummary/NVDA?modules=earningsHistory,earningsTrend,institutionOwnership,defaultKeyStatistics,calendarEvents",
+            )
+            .await
+            .expect("yahoo quoteSummary failed")
+        });
+        assert_eq!(resp.status, 200, "unexpected HTTP status from Yahoo: {}", resp.status);
+        let parsed: serde_json::Value = serde_json::from_str(&resp.body).expect("invalid JSON from Yahoo");
+        let r = &parsed["quoteSummary"]["result"][0];
+        assert!(r["earningsHistory"]["history"].as_array().is_some_and(|a| !a.is_empty()), "missing earningsHistory");
+        assert!(r["institutionOwnership"]["ownershipList"].as_array().is_some_and(|a| !a.is_empty()), "missing institutionOwnership");
+        assert!(r["defaultKeyStatistics"]["shortRatio"]["raw"].is_number(), "missing shortRatio");
+    }
+
+    #[test]
+    #[ignore = "hits live api.nasdaq.com; Akamai tarpits non-browser JA4 TLS fingerprints"]
+    fn live_nasdaq_api_via_reqwest() {
+        let state = NativeState::load().expect("NativeState::load");
+        for path in [
+            "/api/company/NVDA/earnings-surprise",
+            "/api/analyst/NVDA/earnings-forecast",
+            "/api/company/NVDA/institutional-holdings?limit=5&type=TOTAL&sortColumn=marketValue&sortOrder=DESC",
+            "/api/quote/NVDA/short-interest?assetclass=stocks",
+            "/api/calendar/earnings?date=2026-12-21",
+        ] {
+            let url = build_external_url("nasdaq-api", path, None).expect("url");
+            let req = apply_external_headers(state.external_client.get(url), "nasdaq-api", None).expect("headers");
+            let resp = tauri::async_runtime::block_on(async {
+                let res = req.send().await.expect("nasdaq request failed");
+                read_response(res).await.expect("read_response failed")
+            });
+            assert_eq!(resp.status, 200, "unexpected HTTP status for {path}: {}", resp.status);
+            let parsed: serde_json::Value = serde_json::from_str(&resp.body).expect("invalid JSON from nasdaq");
+            assert!(parsed.get("data").is_some(), "missing data key for {path}");
         }
     }
 }

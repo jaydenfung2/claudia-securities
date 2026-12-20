@@ -1,4 +1,5 @@
 import { api, type Filing, type FilingsResponse } from "@shared/api";
+import { fetchYahooQuoteSummary, type YahooQuoteSummaryResult } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 import { parseNasdaqNumber } from "./ownMath";
 import type { ActivistFilingTag, InstHolder, ShortInterestRow } from "./types";
@@ -36,6 +37,13 @@ function extractString(obj: Record<string, unknown>, key: string): string | null
   return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
+function extractNum(obj: Record<string, unknown>, key: string): number | null {
+  const v = obj[key];
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string") return parseNasdaqNumber(v);
+  return null;
+}
+
 /** Parses Nasdaq institutional-holdings API response into typed rows. */
 export function parseInstitutionalHoldings(
   raw: unknown,
@@ -45,9 +53,13 @@ export function parseInstitutionalHoldings(
   if (!data) return [];
 
   const ownershipSummary = data["ownershipSummary"] as Record<string, { value?: string }> | undefined;
+  // Nasdaq reports ShareoutstandingTotal in millions of shares (e.g. "24,000").
+  const rawTotalMillions = parseNasdaqNumber(
+    ownershipSummary?.["ShareoutstandingTotal"]?.value ?? ownershipSummary?.["TotalSharesOutstanding"]?.value,
+  );
   const summaryTotalShares =
     totalSharesOutstanding ??
-    parseNasdaqNumber(ownershipSummary?.["SharesOutstandingPCT"]?.value ? null : ownershipSummary?.["TotalSharesOutstanding"]?.value);
+    (rawTotalMillions !== null && rawTotalMillions > 0 ? rawTotalMillions * 1_000_000 : null);
 
   const holdingsBlock = (data["holdingsTransactions"] as { table?: { rows?: Record<string, unknown>[] } } | undefined)
     ?.table;
@@ -57,13 +69,13 @@ export function parseInstitutionalHoldings(
   for (const row of rows) {
     const ownerName = extractString(row, "ownerName");
     if (!ownerName) continue;
-    const sharesHeld = parseNasdaqNumber(extractString(row, "sharesHeld"));
-    const sharesChange = parseNasdaqNumber(extractString(row, "sharesChange"));
-    const sharesChangePct = parseNasdaqNumber(extractString(row, "sharesChangePCT"));
+    const sharesHeld = extractNum(row, "sharesHeld");
+    const sharesChange = extractNum(row, "sharesChange");
+    const sharesChangePct = extractNum(row, "sharesChangePCT");
     // Nasdaq reports institutional market value in thousands of USD (e.g. "$123,456,789").
-    const rawMarketValue = parseNasdaqNumber(extractString(row, "marketValue"));
+    const rawMarketValue = extractNum(row, "marketValue");
     const marketValue = rawMarketValue !== null ? rawMarketValue * 1000 : null;
-    const explicitPct = parseNasdaqNumber(extractString(row, "pctOfShares") ?? extractString(row, "sharesHeldPct"));
+    const explicitPct = extractNum(row, "pctOfShares") ?? extractNum(row, "sharesHeldPct");
     const pctOfShares =
       explicitPct !== null
         ? explicitPct
@@ -100,9 +112,9 @@ export function parseShortInterest(raw: unknown): ShortInterestRow[] {
     if (!settlementDate) continue;
     parsed.push({
       settlementDate,
-      interest: parseNasdaqNumber(extractString(row, "interest")),
-      avgDailyShareVolume: parseNasdaqNumber(extractString(row, "avgDailyShareVolume")),
-      daysToCover: parseNasdaqNumber(extractString(row, "daysToCover")),
+      interest: extractNum(row, "interest"),
+      avgDailyShareVolume: extractNum(row, "avgDailyShareVolume"),
+      daysToCover: extractNum(row, "daysToCover"),
     });
   }
   return parsed;
@@ -125,7 +137,87 @@ export function parseActivistFilings(filings: readonly Filing[]): ActivistFiling
   return tags;
 }
 
-/** Fetches top institutional holders from Nasdaq public API, degrading gracefully on errors or non-US symbols. */
+/** Parses Yahoo quoteSummary institutionOwnership into InstHolder[] (values already in full USD). */
+export function parseYahooInstitutionalHoldings(
+  summary: YahooQuoteSummaryResult | null | undefined,
+  totalSharesOutstanding: number | null = null,
+): InstHolder[] {
+  const list = summary?.institutionOwnership?.ownershipList;
+  if (!Array.isArray(list)) return [];
+  const summaryTotalShares =
+    totalSharesOutstanding ??
+    (typeof summary?.defaultKeyStatistics?.sharesOutstanding?.raw === "number" &&
+    summary.defaultKeyStatistics.sharesOutstanding.raw > 0
+      ? summary.defaultKeyStatistics.sharesOutstanding.raw
+      : null);
+
+  const out: InstHolder[] = [];
+  for (const item of list) {
+    const ownerName = item.organization?.trim() ?? "";
+    if (!ownerName) continue;
+    const sharesHeld = typeof item.position?.raw === "number" && Number.isFinite(item.position.raw) ? item.position.raw : null;
+    const marketValue = typeof item.value?.raw === "number" && Number.isFinite(item.value.raw) ? item.value.raw : null;
+    const pctHeldDec = typeof item.pctHeld?.raw === "number" && Number.isFinite(item.pctHeld.raw) ? item.pctHeld.raw : null;
+    const pctChgDec = typeof item.pctChange?.raw === "number" && Number.isFinite(item.pctChange.raw) ? item.pctChange.raw : null;
+    const pctOfShares =
+      pctHeldDec !== null
+        ? pctHeldDec * 100
+        : sharesHeld !== null && summaryTotalShares !== null && summaryTotalShares > 0
+          ? (sharesHeld / summaryTotalShares) * 100
+          : null;
+    const sharesChangePct = pctChgDec !== null ? pctChgDec * 100 : null;
+    const sharesChange =
+      sharesHeld !== null && pctChgDec !== null && pctChgDec > -1
+        ? Math.round(sharesHeld - sharesHeld / (1 + pctChgDec))
+        : null;
+    out.push({
+      ownerName,
+      date: item.reportDate?.fmt ?? null,
+      sharesHeld,
+      sharesChange,
+      sharesChangePct,
+      marketValue,
+      pctOfShares,
+      cik: null,
+      url: null,
+    });
+  }
+  return out;
+}
+
+/** Parses Yahoo quoteSummary defaultKeyStatistics short interest fields into newest-first ShortInterestRow[]. */
+export function parseYahooShortInterest(summary: YahooQuoteSummaryResult | null | undefined): ShortInterestRow[] {
+  const stats = summary?.defaultKeyStatistics;
+  if (!stats) return [];
+  const rows: ShortInterestRow[] = [];
+  const interest = typeof stats.sharesShort?.raw === "number" && Number.isFinite(stats.sharesShort.raw) ? stats.sharesShort.raw : null;
+  const daysToCover = typeof stats.shortRatio?.raw === "number" && Number.isFinite(stats.shortRatio.raw) ? stats.shortRatio.raw : null;
+  const avgDailyShareVolume =
+    interest !== null && daysToCover !== null && daysToCover > 0 ? Math.round(interest / daysToCover) : null;
+  if (interest !== null || daysToCover !== null) {
+    rows.push({
+      settlementDate: stats.dateShortInterest?.fmt ?? "Latest",
+      interest,
+      avgDailyShareVolume,
+      daysToCover,
+    });
+  }
+  const prior =
+    typeof stats.sharesShortPriorMonth?.raw === "number" && Number.isFinite(stats.sharesShortPriorMonth.raw)
+      ? stats.sharesShortPriorMonth.raw
+      : null;
+  if (prior !== null) {
+    rows.push({
+      settlementDate: stats.sharesShortPreviousMonthDate?.fmt ?? "Prior month",
+      interest: prior,
+      avgDailyShareVolume,
+      daysToCover: avgDailyShareVolume && avgDailyShareVolume > 0 ? prior / avgDailyShareVolume : null,
+    });
+  }
+  return rows;
+}
+
+/** Fetches top institutional holders (Yahoo direct on desktop; Nasdaq with Yahoo fallback on web dev). */
 export async function fetchInstitutionalHoldings(
   symbol: string,
   limit = 25,
@@ -135,37 +227,55 @@ export async function fetchInstitutionalHoldings(
   const clean = cleanUsSymbol(symbol);
   if (!clean) return { holders: [], sourceError: null };
   const clamped = Math.max(1, Math.min(100, Math.round(limit)));
-  try {
-    const path = `/api/company/${encodeURIComponent(clean)}/institutional-holdings?limit=${clamped}&type=TOTAL&sortColumn=marketValue&sortOrder=DESC`;
-    const res = await getPlatform().external("nasdaq-api", path);
-    if (res.status < 200 || res.status >= 300) {
-      return { holders: [], sourceError: `Nasdaq returned HTTP ${res.status}.` };
+  const platform = getPlatform();
+
+  if (platform.kind !== "app") {
+    try {
+      const path = `/api/company/${encodeURIComponent(clean)}/institutional-holdings?limit=${clamped}&type=TOTAL&sortColumn=marketValue&sortOrder=DESC`;
+      const res = await platform.external("nasdaq-api", path);
+      if (res.status >= 200 && res.status < 300) {
+        const json = JSON.parse(res.body) as unknown;
+        const holders = parseInstitutionalHoldings(json, totalSharesOutstanding);
+        if (holders.length > 0) return { holders, sourceError: null };
+      }
+    } catch {
+      // Fall through to Yahoo Finance.
     }
-    const json = JSON.parse(res.body) as unknown;
-    return { holders: parseInstitutionalHoldings(json, totalSharesOutstanding), sourceError: null };
-  } catch {
-    return { holders: [], sourceError: "Could not load institutional holdings." };
   }
+
+  const yahoo = await fetchYahooQuoteSummary(clean);
+  const holders = parseYahooInstitutionalHoldings(yahoo, totalSharesOutstanding);
+  if (holders.length > 0) return { holders, sourceError: null };
+  return { holders: [], sourceError: "Could not load institutional holdings." };
 }
 
-/** Fetches short-interest history from Nasdaq public API, degrading gracefully on errors or non-US symbols. */
+/** Fetches short-interest history (Yahoo direct on desktop; Nasdaq with Yahoo fallback on web dev). */
 export async function fetchShortInterest(
   symbol: string,
 ): Promise<{ rows: ShortInterestRow[]; sourceError: string | null }> {
   if (!isLikelyUsSymbol(symbol)) return { rows: [], sourceError: null };
   const clean = cleanUsSymbol(symbol);
   if (!clean) return { rows: [], sourceError: null };
-  try {
-    const path = `/api/quote/${encodeURIComponent(clean)}/short-interest?assetclass=stocks`;
-    const res = await getPlatform().external("nasdaq-api", path);
-    if (res.status < 200 || res.status >= 300) {
-      return { rows: [], sourceError: `Nasdaq returned HTTP ${res.status}.` };
+  const platform = getPlatform();
+
+  if (platform.kind !== "app") {
+    try {
+      const path = `/api/quote/${encodeURIComponent(clean)}/short-interest?assetclass=stocks`;
+      const res = await platform.external("nasdaq-api", path);
+      if (res.status >= 200 && res.status < 300) {
+        const json = JSON.parse(res.body) as unknown;
+        const rows = parseShortInterest(json);
+        if (rows.length > 0) return { rows, sourceError: null };
+      }
+    } catch {
+      // Fall through to Yahoo Finance.
     }
-    const json = JSON.parse(res.body) as unknown;
-    return { rows: parseShortInterest(json), sourceError: null };
-  } catch {
-    return { rows: [], sourceError: "Could not load short interest." };
   }
+
+  const yahoo = await fetchYahooQuoteSummary(clean);
+  const rows = parseYahooShortInterest(yahoo);
+  if (rows.length > 0) return { rows, sourceError: null };
+  return { rows: [], sourceError: "Could not load short interest." };
 }
 
 /** Loads SEC EDGAR filings for a listing and extracts 13D/13G activist ownership disclosures. */

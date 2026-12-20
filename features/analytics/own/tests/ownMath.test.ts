@@ -6,6 +6,8 @@ import {
   parseActivistFilings,
   parseInstitutionalHoldings,
   parseShortInterest,
+  parseYahooInstitutionalHoldings,
+  parseYahooShortInterest,
 } from "../ownData";
 import {
   computeCapAllocFromFundamentals,
@@ -223,6 +225,49 @@ describe("ownData parsers", () => {
     expect(si[0]?.daysToCover).toBe(5);
   });
 
+  it("parses live Nasdaq ShareoutstandingTotal (millions) and numeric daysToCover", () => {
+    const holders = parseInstitutionalHoldings({
+      data: {
+        ownershipSummary: {
+          SharesOutstandingPCT: { value: "80.16%" },
+          ShareoutstandingTotal: { value: "24,000" },
+        },
+        holdingsTransactions: {
+          table: {
+            rows: [
+              {
+                ownerName: "Vanguard Group Inc",
+                date: "12/31/2025",
+                sharesHeld: "2,266,683,275",
+                sharesChange: "43,149,475",
+                sharesChangePCT: "1.941%",
+                marketValue: "$320,101,012",
+                url: "/market-activity/institutional-portfolio/vanguard-group-inc-61322",
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(holders[0]?.pctOfShares).toBeCloseTo(9.4445, 3);
+
+    const si = parseShortInterest({
+      data: {
+        shortInterestTable: {
+          rows: [
+            {
+              settlementDate: "11/30/2026",
+              interest: "333,748,482",
+              avgDailyShareVolume: "397,322,858",
+              daysToCover: 1,
+            },
+          ],
+        },
+      },
+    });
+    expect(si[0]?.daysToCover).toBe(1);
+  });
+
   it("filters 13D and 13G activist filings", () => {
     const tags = parseActivistFilings([
       { form: "10-K", filed: "2026-02-01", reportDate: "2025-12-31", accession: "1", description: "", url: "https://www.sec.gov/1" },
@@ -230,5 +275,40 @@ describe("ownData parsers", () => {
       { form: "SC 13G", filed: "2026-02-15", reportDate: null, accession: "3", description: "Passive stake", url: "https://www.sec.gov/3" },
     ]);
     expect(tags.map((t) => t.form)).toEqual(["SC 13D/A", "SC 13G"]);
+  });
+
+  it("parses Yahoo quoteSummary institutional ownership and short interest", () => {
+    const holders = parseYahooInstitutionalHoldings({
+      defaultKeyStatistics: { sharesOutstanding: { raw: 24_000_000_000 } },
+      institutionOwnership: {
+        ownershipList: [
+          {
+            organization: "Blackrock Inc.",
+            reportDate: { fmt: "2026-09-30" },
+            position: { raw: 1_940_885_915 },
+            value: { raw: 274_091_911_285 },
+            pctHeld: { raw: 0.0809 },
+            pctChange: { raw: -0.0005 },
+          },
+        ],
+      },
+    });
+    expect(holders).toHaveLength(1);
+    expect(holders[0]?.marketValue).toBe(274_091_911_285);
+    expect(holders[0]?.pctOfShares).toBeCloseTo(8.09, 2);
+    expect(holders[0]?.sharesChangePct).toBeCloseTo(-0.05, 3);
+
+    const si = parseYahooShortInterest({
+      defaultKeyStatistics: {
+        dateShortInterest: { fmt: "2026-11-30" },
+        sharesShort: { raw: 333_748_482 },
+        sharesShortPriorMonth: { raw: 279_579_505 },
+        sharesShortPreviousMonthDate: { fmt: "2026-10-30" },
+        shortRatio: { raw: 0.95 },
+      },
+    });
+    expect(si).toHaveLength(2);
+    expect(si[0]).toMatchObject({ settlementDate: "2026-11-30", interest: 333_748_482, daysToCover: 0.95 });
+    expect(si[1]).toMatchObject({ settlementDate: "2026-10-30", interest: 279_579_505 });
   });
 });

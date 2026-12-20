@@ -60,6 +60,7 @@ export interface CalendarFilter {
   scope?: CalendarScope | "all" | null;
   category?: CalendarCategory | "all" | null;
   symbol?: string | null;
+  includeMacroWithSymbol?: boolean;
   fromDate?: string | null;
   toDate?: string | null;
 }
@@ -278,7 +279,9 @@ export function filterCalendarItems(items: readonly CalendarItem[], filter: Cale
   return items.filter((item) => {
     if (scope && item.scope !== scope) return false;
     if (category && item.category !== category) return false;
-    if (symbol && item.symbol !== symbol) return false;
+    if (symbol && item.symbol !== symbol) {
+      if (!(filter.includeMacroWithSymbol && item.category === "macro")) return false;
+    }
     if (fromDate && item.eventDate < fromDate) return false;
     if (toDate && item.eventDate > toDate) return false;
     return true;

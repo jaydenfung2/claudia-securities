@@ -93,6 +93,15 @@ describe("parseCommand rules", () => {
   it("rule 8: optional uses the active ticker", async () => {
     expect(await p("HEDGE", { activeTicker: "LLY" })).toEqual(open("HEDGE", "LLY"));
   });
+  it("single word matching both a sub-page and a ticker prefers the sub-page", async () => {
+    const collidingLookup = async (w: string) => (w === "PUTS" || w === "LLY" ? w : null);
+    expect(await p("HEDGE PUTS", { activeTicker: "LLY", lookupTicker: collidingLookup })).toEqual(
+      open("HEDGE", "LLY", "PUTS"),
+    );
+    expect(await p("HEDGE PUTS PUTS", { activeTicker: "LLY", lookupTicker: collidingLookup })).toEqual(
+      open("HEDGE", "PUTS", "PUTS"),
+    );
+  });
 });
 
 describe("reserved shell commands", () => {

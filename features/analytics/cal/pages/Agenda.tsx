@@ -64,7 +64,7 @@ export default function Agenda({ ticker, options }: FeaturePageProps) {
   const catFilter: CalendarCategory | "all" =
     catOpt && (CALENDAR_CATEGORIES as readonly string[]).includes(catOpt) ? (catOpt as CalendarCategory) : "all";
 
-  const { items, loading, updatedAt, sourcesLoaded, reload } = useCalendarData(today, Math.min(days, 12));
+  const { items, loading, updatedAt, sourcesLoaded, reload } = useCalendarData(today, Math.min(days, 7));
 
   const rows = useMemo(
     () =>
@@ -72,6 +72,7 @@ export default function Agenda({ ticker, options }: FeaturePageProps) {
         scope: scopeFilter,
         category: catFilter,
         symbol: ticker,
+        includeMacroWithSymbol: true,
         fromDate: today,
         toDate,
       }),

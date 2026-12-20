@@ -124,24 +124,29 @@ export async function parseCommand(input: string, ctx: ParseContext): Promise<Pa
 
   const word = positional[0];
   if (word !== undefined) {
-    if (takesTicker) typedTicker = await ctx.lookupTicker(word);
-    if (typedTicker) {
-      consumed = 1;
-      const sub = positional[1];
-      if (sub !== undefined) {
-        consumed = 2;
-        if (Object.hasOwn(manifest.subpages, sub)) subpage = sub;
-        else isMenu = true;
-      }
-    } else if (Object.hasOwn(manifest.subpages, word)) {
+    if (positional.length === 1 && Object.hasOwn(manifest.subpages, word)) {
       consumed = 1;
       subpage = word;
-    } else if (!takesTicker) {
-      if (await ctx.lookupTicker(word)) return { kind: "error", message: describeTicker(manifest) };
-      consumed = 1;
-      isMenu = true;
     } else {
-      return { kind: "search", text: word };
+      if (takesTicker) typedTicker = await ctx.lookupTicker(word);
+      if (typedTicker) {
+        consumed = 1;
+        const sub = positional[1];
+        if (sub !== undefined) {
+          consumed = 2;
+          if (Object.hasOwn(manifest.subpages, sub)) subpage = sub;
+          else isMenu = true;
+        }
+      } else if (Object.hasOwn(manifest.subpages, word)) {
+        consumed = 1;
+        subpage = word;
+      } else if (!takesTicker) {
+        if (await ctx.lookupTicker(word)) return { kind: "error", message: describeTicker(manifest) };
+        consumed = 1;
+        isMenu = true;
+      } else {
+        return { kind: "search", text: word };
+      }
     }
   }
 

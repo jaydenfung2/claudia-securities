@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, priceKeyOf, type FundamentalsResponse, type HistoryResponse, type Listing } from "@shared/api";
-import { usePrices } from "@shared/market";
+import { fetchCboeQuote, usePrices, type FallbackQuote } from "@shared/market";
 import {
   buildEquityFactorRow,
   PRESET_UNIVERSES,
@@ -24,6 +24,7 @@ interface LoadedSymbol {
   listing: Listing | null;
   fa: FundamentalsResponse | null;
   bars: PriceBar[];
+  fbQuote: FallbackQuote | null;
 }
 
 const CACHE_TTL_MS = 10 * 60_000;
@@ -64,17 +65,20 @@ async function fetchSymbolData(meta: EquityMeta): Promise<LoadedSymbol> {
 
   const listingId = meta.listingId ?? listing?.listingId ?? null;
   if (!listingId) {
-    const item: LoadedSymbol = { meta, listing, fa: null, bars: [] };
+    const fbQuote = await fetchCboeQuote(meta.symbol);
+    const item: LoadedSymbol = { meta, listing, fa: null, bars: [], fbQuote };
     symbolCache.set(meta.symbol, { at: Date.now(), item });
     return item;
   }
 
-  const [faRes, histRes] = await Promise.allSettled([
+  const [faRes, histRes, fbRes] = await Promise.allSettled([
     api.get<FundamentalsResponse>(`/api/fundamentals/${encodeURIComponent(listingId)}`),
     api.get<HistoryResponse>(`/api/market/history/${encodeURIComponent(listingId)}`),
+    fetchCboeQuote(listingId),
   ]);
 
   const fa = faRes.status === "fulfilled" ? faRes.value : null;
+  const fbQuote = fbRes.status === "fulfilled" ? fbRes.value : null;
   const bars: PriceBar[] =
     histRes.status === "fulfilled"
       ? histRes.value.bars.map((b) => ({ date: b.date, close: b.close }))
@@ -90,7 +94,7 @@ async function fetchSymbolData(meta: EquityMeta): Promise<LoadedSymbol> {
     source: meta.source,
   };
 
-  const item: LoadedSymbol = { meta: resolvedMeta, listing, fa, bars };
+  const item: LoadedSymbol = { meta: resolvedMeta, listing, fa, bars, fbQuote };
   symbolCache.set(meta.symbol, { at: Date.now(), item });
   return item;
 }
@@ -254,7 +258,8 @@ export function useEqsData(selection: UniverseSelection): {
           : (item.meta.securityId ?? item.meta.listingId);
         const q = key ? prices.quotes[key] : undefined;
         const parsedPx = q ? Number(q.price) : NaN;
-        const livePrice = Number.isFinite(parsedPx) && parsedPx > 0 ? parsedPx : null;
+        const livePrice =
+          Number.isFinite(parsedPx) && parsedPx > 0 ? parsedPx : (item.fbQuote?.price ?? null);
         return buildEquityFactorRow(item.meta, item.fa, livePrice, item.bars);
       }),
     [loaded, prices.quotes],

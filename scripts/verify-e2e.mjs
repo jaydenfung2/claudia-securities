@@ -242,26 +242,75 @@ try {
 
   await checkScreen("DCF NVDA Model", "DCF NVDA", async () => {
     await page.getByText("Operating & Terminal Assumptions", { exact: false }).first().waitFor({ timeout: 15_000 });
+    const liveCell = page.locator(".rs-cell", { hasText: "Live Price" }).locator(".rs-cell__value").first();
+    await page.waitForFunction(
+      (el) => el && /\$[0-9]/.test(el.textContent || ""),
+      await liveCell.elementHandle(),
+      { timeout: 20_000 },
+    );
+  });
+
+  await checkScreen("DCF NVDA Sensitivity", "DCF NVDA SENS", async () => {
+    await page.locator("table.rs-matrix tbody tr").nth(4).waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("DCF NVDA Football Field", "DCF NVDA FIELD", async () => {
+    await page.locator(".dcf-field-chart").waitFor({ timeout: 15_000 });
+    await page.locator("table[aria-label='Football field valuation table'] tbody tr").first().waitFor({ timeout: 15_000 });
   });
 
   await checkScreen("ERN NVDA History", "ERN NVDA", async () => {
     await page.getByText("Earnings History", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.locator("table[aria-label='NVDA earnings surprise history'] tbody tr").nth(1).waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("ERN Calendar Subpage", "ERN CAL", async () => {
+    await page.getByText("Earnings Calendar —", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.locator("table[aria-label^='Earnings calendar for '] tbody tr").first().waitFor({ timeout: 20_000 });
+  });
+
+  await checkScreen("ERN NVDA Quality", "ERN NVDA QUAL", async () => {
+    await page.getByText("Forensic Quality Scorecard", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.locator("table[aria-label='NVDA Piotroski 9-signal breakdown'] tbody tr").nth(4).waitFor({ timeout: 25_000 });
   });
 
   await checkScreen("THESIS NVDA Memo", "THESIS NVDA", async () => {
     await page.getByText("Thesis — NVDA", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
+  await checkScreen("THESIS Catalysts Subpage", "THESIS CAT", async () => {
+    await page.getByText("Catalyst Tracker", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
   await checkScreen("OWN NVDA Institutions", "OWN NVDA", async () => {
     await page.getByText("Institutional Ownership", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.locator("table[aria-label='Institutional holders for NVDA'] tbody tr").nth(2).waitFor({ timeout: 20_000 });
+    const top5Val = (await page.locator(".rs-cell", { hasText: "Top 5 Conc." }).locator(".rs-cell__value").first().innerText()).trim();
+    if (!top5Val.includes("%")) {
+      throw new Error(`Expected Top 5 Conc. to contain %, got ${JSON.stringify(top5Val)}`);
+    }
+  });
+
+  await checkScreen("OWN NVDA Short Interest", "OWN NVDA SHORT", async () => {
+    await page.locator("table[aria-label='Short interest history for NVDA'] tbody tr").nth(1).waitFor({ timeout: 20_000 });
+    const dtcVal = (await page.locator(".rs-cell", { hasText: "Days to Cover" }).locator(".rs-cell__value").first().innerText()).trim();
+    if (!dtcVal || /n\/a/i.test(dtcVal)) {
+      throw new Error(`Expected Days to Cover value, got ${JSON.stringify(dtcVal)}`);
+    }
+  });
+
+  await checkScreen("OWN NVDA Capital Allocation", "OWN NVDA CAP", async () => {
+    await page.locator("table[aria-label='Multi-year capital allocation for NVDA'] tbody tr").nth(1).waitFor({ timeout: 25_000 });
   });
 
   await checkScreen("CAL Month Grid", "CAL", async () => {
     await page.locator("table[aria-label='Monthly event calendar']").waitFor({ timeout: 15_000 });
+    await page.locator(".cal-chip").first().waitFor({ timeout: 20_000 });
   });
 
   await checkScreen("CAL Agenda", "CAL AGENDA", async () => {
     await page.getByText("Upcoming Agenda", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.locator("table[aria-label='Upcoming event agenda'] tbody tr").nth(2).waitFor({ timeout: 20_000 });
   });
 
   await checkScreen("CAL Custom + D1 Roundtrip", "CAL CUSTOM", async () => {
@@ -293,8 +342,13 @@ try {
     await page.getByText("Corporate actions", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
+  await checkScreen("CORP Dividends Subpage", "CORP DIV", async () => {
+    await page.getByText("Projected dividend schedule", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
   await checkScreen("EQS Screener", "EQS", async () => {
     await page.getByText("Filter Rules (AND)", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.locator("table[aria-label='Equity screener results'] tbody tr").nth(2).waitFor({ timeout: 25_000 });
   });
 
   await checkScreen("BTST Backtester", "BTST", async () => {
@@ -303,10 +357,20 @@ try {
 
   await checkScreen("MON Lists", "MON", async () => {
     await page.getByText("Market Monitor", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.locator("table[aria-label^='Watchlist '] tbody tr").nth(2).waitFor({ timeout: 20_000 });
+    await page.waitForFunction(
+      () => {
+        const txt = document.querySelector("table[aria-label^='Watchlist ']")?.textContent || "";
+        return /[0-9]+\.[0-9]{2}/.test(txt) && /[+-][0-9]+\.[0-9]{2}%/.test(txt);
+      },
+      undefined,
+      { timeout: 20_000 },
+    );
   });
 
   await checkScreen("MON Heatmap", "MON MAP", async () => {
     await page.getByText("Heatmap", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.locator("svg[aria-label^='Treemap heatmap for '] .mon-tile").first().waitFor({ timeout: 20_000 });
   });
 
   await checkScreen("ALERT Rules + D1 Roundtrip", "ALERT", async () => {

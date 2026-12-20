@@ -27,6 +27,14 @@ function shiftIsoDate(iso: string, deltaDays: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+function nextTradingWeekday(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  const day = d.getUTCDay();
+  if (day === 6) d.setUTCDate(d.getUTCDate() + 2);
+  else if (day === 0) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 function fmtEps(v: number | null): string {
   if (v === null || !Number.isFinite(v)) return "n/a";
   return `${v < 0 ? "-" : ""}$${Math.abs(v).toFixed(2)}`;
@@ -37,7 +45,10 @@ export default function Calendar({ options }: FeaturePageProps) {
   const setSubpage = useSetSubpage();
   const setActiveTicker = useSetActiveTicker();
 
-  const initialDate = options["date"] && /^\d{4}-\d{2}-\d{2}$/.test(options["date"]) ? options["date"] : todayUk();
+  const initialDate =
+    options["date"] && /^\d{4}-\d{2}-\d{2}$/.test(options["date"])
+      ? options["date"]
+      : nextTradingWeekday(todayUk());
   const [date, setDate] = useState(initialDate);
   const [session, setSession] = useState<SessionFilter>("ALL");
   const [filter, setFilter] = useState("");

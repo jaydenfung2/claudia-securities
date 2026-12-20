@@ -83,8 +83,11 @@ export default function Calendar({ ticker, options }: FeaturePageProps) {
   const catFilter: CalendarCategory | "all" =
     catOpt && (CALENDAR_CATEGORIES as readonly string[]).includes(catOpt) ? (catOpt as CalendarCategory) : "all";
 
-  const earningsAnchor = `${monthKey(view.year, view.month)}-01`;
-  const { items, loading, updatedAt, sourcesLoaded, reload } = useCalendarData(earningsAnchor, 10);
+  const curMonth = monthKey(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1);
+  const viewMonth = monthKey(view.year, view.month);
+  const earningsAnchor = viewMonth === curMonth ? today : `${viewMonth}-01`;
+  const { items, loading, updatedAt, sourcesLoaded, reload } = useCalendarData(earningsAnchor, 7);
+  const [tickerMode, setTickerMode] = useState<"with_macro" | "only">("with_macro");
 
   const filtered = useMemo(
     () =>
@@ -92,8 +95,9 @@ export default function Calendar({ ticker, options }: FeaturePageProps) {
         scope: scopeFilter,
         category: catFilter,
         symbol: ticker,
+        includeMacroWithSymbol: tickerMode === "with_macro",
       }),
-    [items, scopeFilter, catFilter, ticker],
+    [items, scopeFilter, catFilter, ticker, tickerMode],
   );
 
   const byDate = useMemo(() => {
@@ -203,7 +207,12 @@ export default function Calendar({ ticker, options }: FeaturePageProps) {
         </div>
         <div className="rs-actions">
           {ticker && (
-            <span className="rs-tag rs-tag--accent">Ticker: {ticker.toUpperCase()}</span>
+            <Button
+              className="rs-on"
+              onClick={() => setTickerMode((m) => (m === "with_macro" ? "only" : "with_macro"))}
+            >
+              {tickerMode === "with_macro" ? `${ticker.toUpperCase()} + Macro` : `${ticker.toUpperCase()} Only`}
+            </Button>
           )}
           <Button onClick={reload}>Refresh</Button>
           <Button onClick={() => setSubpage("AGENDA")}>Agenda</Button>

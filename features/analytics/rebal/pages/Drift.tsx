@@ -101,7 +101,7 @@ export default function Drift({ options }: FeaturePageProps) {
       const qty = Number(p.quantity);
       const quote = prices.quotes[p.securityId];
       const fx = prices.fx[p.currency];
-      const rate = fx ? Number(fx.rate) : p.currency === "GBP" ? 1 : 0;
+      const rate = fx ? Number(fx.rate) : p.currency === "GBX" ? 0.01 : 1;
       const pxLocal = quote ? Number(quote.price) : Number(p.avgCost);
       const pxGbp = Number.isFinite(pxLocal) && Number.isFinite(rate) && rate > 0 ? pxLocal * rate : 0;
       const sym = p.symbol.toUpperCase();

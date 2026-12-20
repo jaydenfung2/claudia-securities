@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, loadPortfolio, priceKeyOf, type Bar, type HistoryResponse, type Listing, type Position } from "@shared/api";
-import { usePrices } from "@shared/market";
+import { fetchCboeQuote, usePrices, type FallbackQuote } from "@shared/market";
 import { buildMonRow, PRESET_LISTS } from "./monMath";
 import type { MonList, MonRow } from "./types";
 
@@ -8,6 +8,7 @@ interface LoadedTicker {
   symbol: string;
   listing: Listing | null;
   bars: Bar[];
+  fbQuote: FallbackQuote | null;
 }
 
 const HISTORY_TTL_MS = 5 * 60_000;
@@ -93,16 +94,24 @@ export function useMonData(symbols: readonly string[]): { rows: MonRow[]; loadin
     }
     let cancelled = false;
     setLoading(true);
+    // Show placeholder symbol rows immediately instead of rendering 0 tickers during network fetch.
+    setLoaded((prev) => {
+      const bySym = new Map(prev.map((item) => [item.symbol, item]));
+      return list.map((symbol) => bySym.get(symbol) ?? { symbol, listing: null, bars: [], fbQuote: null });
+    });
     void Promise.all(
       list.map(async (symbol): Promise<LoadedTicker> => {
         try {
-          const listings = await api.get<Listing[]>(`/api/listings/resolve/${encodeURIComponent(symbol)}`);
+          const [listings, fbQuote] = await Promise.all([
+            api.get<Listing[]>(`/api/listings/resolve/${encodeURIComponent(symbol)}`).catch(() => [] as Listing[]),
+            fetchCboeQuote(symbol),
+          ]);
           const listing = listings[0] ?? null;
-          if (!listing) return { symbol, listing: null, bars: [] };
+          if (!listing) return { symbol, listing: null, bars: [], fbQuote };
           const bars = await loadBars(listing.listingId);
-          return { symbol, listing, bars };
+          return { symbol, listing, bars, fbQuote };
         } catch {
-          return { symbol, listing: null, bars: [] };
+          return { symbol, listing: null, bars: [], fbQuote: null };
         }
       }),
     ).then((items) => {
@@ -126,7 +135,34 @@ export function useMonData(symbols: readonly string[]): { rows: MonRow[]; loadin
     () =>
       loaded.map((item) => {
         const quote = item.listing ? prices.quotes[priceKeyOf(item.listing)] : undefined;
-        const px = quote ? Number(quote.price) : item.bars[item.bars.length - 1]?.close ?? null;
+        const syntheticQuote =
+          !quote && item.fbQuote
+            ? {
+                price: String(item.fbQuote.price),
+                previousClose: item.fbQuote.prevClose !== null ? String(item.fbQuote.prevClose) : null,
+                change:
+                  item.fbQuote.prevClose !== null
+                    ? String(item.fbQuote.price - item.fbQuote.prevClose)
+                    : null,
+                changePct: item.fbQuote.changePct !== null ? String(item.fbQuote.changePct) : null,
+                currency: item.listing?.currency ?? "USD",
+                asOf: item.fbQuote.asOf,
+                stale: false,
+                source: "cboe" as const,
+                detail: {
+                  open: null,
+                  high: item.fbQuote.high !== null ? String(item.fbQuote.high) : null,
+                  low: item.fbQuote.low !== null ? String(item.fbQuote.low) : null,
+                  volume: item.fbQuote.volume !== null ? String(item.fbQuote.volume) : null,
+                  averageVolume: null,
+                  week52Low: item.fbQuote.week52Low !== null ? String(item.fbQuote.week52Low) : null,
+                  week52High: item.fbQuote.week52High !== null ? String(item.fbQuote.week52High) : null,
+                },
+              }
+            : quote;
+        const px = syntheticQuote
+          ? Number(syntheticQuote.price)
+          : (item.bars[item.bars.length - 1]?.close ?? null);
         const qty = posMap[item.symbol.toUpperCase()] ?? null;
         const marketValue = qty !== null && px !== null && Number.isFinite(px) ? Math.abs(qty * px) : null;
         return buildMonRow({
@@ -134,7 +170,7 @@ export function useMonData(symbols: readonly string[]): { rows: MonRow[]; loadin
           listingId: item.listing?.listingId ?? null,
           name: item.listing?.name ?? item.symbol,
           currency: item.listing?.currency ?? "USD",
-          quote,
+          quote: syntheticQuote as typeof quote,
           bars: item.bars,
           marketValue,
         });

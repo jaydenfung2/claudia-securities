@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, priceKeyOf, type FundamentalsResponse, type Listing } from "@shared/api";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { usePrices } from "@shared/market";
+import { fetchCboeQuote, usePrices } from "@shared/market";
 import {
   Button,
   DataTable,
@@ -75,16 +75,40 @@ export default function Quality({ ticker }: FeaturePageProps) {
 
   const priceKeys = useMemo(() => (listing ? [priceKeyOf(listing)] : []), [listing]);
   const prices = usePrices(priceKeys);
+  const tdPx = useMemo(() => {
+    if (!listing) return null;
+    const q = prices.quotes[priceKeyOf(listing)];
+    const n = q ? Number(q.price) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }, [listing, prices.quotes]);
+
+  const [cboePrice, setCboePrice] = useState<number | null>(null);
+  useEffect(() => {
+    if (!symbol || tdPx !== null) {
+      setCboePrice(null);
+      return;
+    }
+    let cancelled = false;
+    fetchCboeQuote(symbol)
+      .then((q) => {
+        if (!cancelled) setCboePrice(q && q.price > 0 ? q.price : null);
+      })
+      .catch(() => {
+        if (!cancelled) setCboePrice(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [symbol, tdPx]);
 
   const marketCap = useMemo(() => {
     if (!listing || !fa) return null;
-    const q = prices.quotes[priceKeyOf(listing)];
-    const px = q && Number.isFinite(Number(q.price)) ? Number(q.price) : null;
+    const px = tdPx ?? cboePrice;
     const lastAnnual = fa.annual.at(-1);
     const shares = fa.sharesOutstanding?.value ?? lastAnnual?.values.dilutedShares ?? null;
     if (px === null || !(px > 0) || shares === null || !(shares > 0)) return null;
     return px * shares;
-  }, [listing, fa, prices.quotes]);
+  }, [listing, fa, tdPx, cboePrice]);
 
   const scorecard = useMemo(() => computeQualityScorecard(fa, marketCap), [fa, marketCap]);
 

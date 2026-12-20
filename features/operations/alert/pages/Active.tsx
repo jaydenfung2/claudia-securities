@@ -11,6 +11,7 @@ import {
 } from "@shared/api";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatDay } from "@shared/format";
+import { fetchCboeQuote } from "@shared/market";
 import {
   Button,
   DataTable,
@@ -205,6 +206,23 @@ export default function Active({ ticker, options }: FeaturePageProps) {
           week52High: toFinite(q.detail?.week52High),
           week52Low: toFinite(q.detail?.week52Low),
         };
+      }
+
+      const missingSymbols = symbols.filter((sym) => !snapsBySymbol[sym]);
+      if (missingSymbols.length > 0) {
+        await Promise.all(
+          missingSymbols.map(async (sym) => {
+            const cq = await fetchCboeQuote(sym).catch(() => null);
+            if (!cq || !(cq.price > 0)) return;
+            snapsBySymbol[sym] = {
+              symbol: sym,
+              price: cq.price,
+              previousClose: cq.prevClose ?? null,
+              week52High: cq.week52High ?? null,
+              week52Low: cq.week52Low ?? null,
+            };
+          }),
+        );
       }
 
       if (activeRules.some((r) => r.kind === "weight_above")) {

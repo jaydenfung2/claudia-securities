@@ -91,6 +91,9 @@ describe("calEngine", () => {
     expect(filterCalendarItems(items, { scope: "watchlist" }).map((i) => i.symbol)).toEqual(["MU"]);
     expect(filterCalendarItems(items, { category: "macro", fromDate: "2026-12-19", toDate: "2026-12-31" }).length).toBeGreaterThan(0);
     expect(filterCalendarItems(items, { symbol: "mu" }).map((i) => i.symbol)).toEqual(["MU"]);
+    const withMacro = filterCalendarItems(items, { symbol: "MU", includeMacroWithSymbol: true, fromDate: "2026-12-19", toDate: "2026-12-31" });
+    expect(withMacro.some((i) => i.symbol === "MU")).toBe(true);
+    expect(withMacro.some((i) => i.category === "macro")).toBe(true);
   });
 
   it("builds a 6x7 Monday-first month grid", () => {

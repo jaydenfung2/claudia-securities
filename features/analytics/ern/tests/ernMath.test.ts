@@ -10,7 +10,14 @@ import {
   computeQualityScorecard,
   surprisePct,
 } from "../ernMath";
-import { parseEarningsCalendar, parseEarningsForecast, parseEarningsSurprise } from "../ernData";
+import {
+  parseEarningsCalendar,
+  parseEarningsForecast,
+  parseEarningsSurprise,
+  parseYahooEarningsCalendar,
+  parseYahooEarningsForecast,
+  parseYahooEarningsSurprise,
+} from "../ernData";
 
 describe("ernMath", () => {
   it("computes earnings surprise percentages and guards zero/null estimates", () => {
@@ -258,5 +265,61 @@ describe("ernData parsers", () => {
       },
     });
     expect(cal[0]).toMatchObject({ symbol: "NVDA", time: "AMC", epsForecast: 0.84, lastYearRptDt: "2025-02-21" });
+  });
+
+  it("parses Yahoo quoteSummary earningsHistory, earningsTrend, and visualization calendar", () => {
+    const surprise = parseYahooEarningsSurprise({
+      earningsHistory: {
+        history: [
+          { quarter: { fmt: "2026-01-31" }, epsActual: { raw: 1.62 }, epsEstimate: { raw: 1.54 }, surprisePercent: { raw: 0.0532 } },
+          { quarter: { fmt: "2026-04-30" }, epsActual: { raw: 1.85 }, epsEstimate: { raw: 1.75 }, surprisePercent: { raw: 0.0571 } },
+        ],
+      },
+    });
+    expect(surprise).toHaveLength(2);
+    expect(surprise[0]).toMatchObject({ fiscalQuarter: "2026-04-30", dateReported: "2026-04-30", epsActual: 1.85 });
+    expect(surprise[0]?.surprisePct).toBeCloseTo(5.71, 2);
+
+    const forecast = parseYahooEarningsForecast({
+      earningsTrend: {
+        trend: [
+          {
+            period: "0q",
+            endDate: "2027-01-31",
+            earningsEstimate: { avg: { raw: 2.87 }, high: { raw: 3.11 }, low: { raw: 2.54 }, numberOfAnalysts: { raw: 43 } },
+            epsRevisions: { upLast30days: { raw: 12 }, downLast30days: { raw: 2 } },
+          },
+          {
+            period: "+1y",
+            endDate: "2028-01-31",
+            earningsEstimate: { avg: { raw: 12.1 } },
+          },
+        ],
+      },
+    });
+    expect(forecast[0]).toMatchObject({ fiscalEnd: "2027-01-31", cadence: "quarterly", consensusEps: 2.87, numEstimates: 43, numUp: 12, numDown: 2 });
+    expect(forecast[1]).toMatchObject({ fiscalEnd: "2028-01-31", cadence: "yearly", consensusEps: 12.1 });
+
+    const cal = parseYahooEarningsCalendar({
+      finance: {
+        result: [
+          {
+            documents: [
+              {
+                columns: [
+                  { id: "ticker" },
+                  { id: "companyshortname" },
+                  { id: "startdatetime" },
+                  { id: "startdatetimetype" },
+                  { id: "epsestimate" },
+                ],
+                rows: [["jpm", "JPMorgan Chase", "2027-01-14T13:30:00.000Z", "BMO", 4.15]],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(cal[0]).toMatchObject({ symbol: "JPM", name: "JPMorgan Chase", time: "BMO", epsForecast: 4.15 });
   });
 });

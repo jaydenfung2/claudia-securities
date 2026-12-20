@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Position } from "@shared/api";
-import { usePrices } from "@shared/market";
+import { fetchCboeQuote, usePrices } from "@shared/market";
 import type { DailyClosePoint, RiskLimit, RiskPositionInput } from "./types";
 
 const HISTORY_TTL_MS = 10 * 60_000;
@@ -60,6 +60,47 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
   const securityIds = useMemo(() => activePositions.map((p) => p.securityId), [activePositions]);
   const prices = usePrices(securityIds);
 
+  const missingQuoteKey = useMemo(
+    () =>
+      activePositions
+        .filter((p) => {
+          const q = prices.quotes[p.securityId];
+          const px = q ? Number(q.price) : NaN;
+          return !Number.isFinite(px) || px <= 0;
+        })
+        .map((p) => p.symbol.toUpperCase())
+        .sort()
+        .join("|"),
+    [activePositions, prices.quotes],
+  );
+
+  const [cboeQuotes, setCboeQuotes] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!missingQuoteKey) {
+      setCboeQuotes({});
+      return;
+    }
+    const symbols = [...new Set(missingQuoteKey.split("|").filter(Boolean))];
+    let cancelled = false;
+    void Promise.all(
+      symbols.map(async (sym) => {
+        const cq = await fetchCboeQuote(sym).catch(() => null);
+        return [sym, cq && cq.price > 0 ? cq.price : null] as const;
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      const next: Record<string, number> = {};
+      for (const [sym, px] of entries) {
+        if (px !== null) next[sym] = px;
+      }
+      setCboeQuotes(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [missingQuoteKey]);
+
   const { positions, unpricedCount, navGbp } = useMemo(() => {
     const out: RiskPositionInput[] = [];
     let unpriced = 0;
@@ -68,10 +109,16 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
 
     for (const p of activePositions) {
       const qty = Number(p.quantity);
+      const sym = p.symbol.toUpperCase();
       const quote = prices.quotes[p.securityId];
       const fx = prices.fx[p.currency];
-      const fxRate = fx ? Number(fx.rate) : p.currency === "GBP" ? 1 : p.currency === "GBX" ? 0.01 : null;
-      const priceLocal = quote ? Number(quote.price) : null;
+      const fxRate = fx ? Number(fx.rate) : p.currency === "GBP" ? 1 : p.currency === "GBX" ? 0.01 : 1;
+      const tdPx = quote ? Number(quote.price) : NaN;
+      const avgPx = Number(p.avgCost);
+      const priceLocal =
+        Number.isFinite(tdPx) && tdPx > 0
+          ? tdPx
+          : (cboeQuotes[sym] ?? (Number.isFinite(avgPx) && avgPx > 0 ? avgPx : null));
 
       if (priceLocal === null || !Number.isFinite(priceLocal) || fxRate === null || !Number.isFinite(fxRate)) {
         unpriced += 1;
@@ -83,7 +130,7 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       totalGross += Math.abs(marketValueGbp);
 
       out.push({
-        symbol: p.symbol.toUpperCase(),
+        symbol: sym,
         name: p.name,
         exchange: p.exchange,
         assetClass: p.assetClass,
@@ -99,7 +146,7 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       unpricedCount: unpriced,
       navGbp: totalNet > 0 ? totalNet : totalGross,
     };
-  }, [activePositions, prices.quotes, prices.fx]);
+  }, [activePositions, prices.quotes, prices.fx, cboeQuotes]);
 
   const listingKey = useMemo(
     () => activePositions.map((p) => `${p.symbol.toUpperCase()}=${p.exchange}:${p.symbol}`).sort().join("|"),

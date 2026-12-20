@@ -53,6 +53,7 @@ const EXTERNAL_BASES = {
   treasury: "https://home.treasury.gov",
   fiscaldata: "https://api.fiscaldata.treasury.gov",
   fred: "https://api.stlouisfed.org",
+  yahoo: "https://query2.finance.yahoo.com",
 } as const;
 
 function externalProxy(): Record<string, ProxyOptions> {
@@ -132,6 +133,162 @@ function desktopUiDev(): Plugin {
   };
 }
 
+/**
+ * Dedicated Node fetch middleware for /ext/nasdaq-api/* so browser headers
+ * forwarded by http-proxy do not trigger Akamai 502s in local dev.
+ * EXTERNAL_BASES still lists nasdaq-api for verify:parity.
+ */
+function nasdaqDevProxy(): Plugin {
+  return {
+    name: "nasdaq-dev-proxy",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/ext/nasdaq-api", async (req, res) => {
+        const pathAndQuery = req.url && req.url.startsWith("/") ? req.url : `/${req.url ?? ""}`;
+        const target = `https://api.nasdaq.com${pathAndQuery}`;
+        try {
+          const upstream = await fetch(target, {
+            method: "GET",
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+              Accept: "application/json, text/plain, */*",
+              "Accept-Language": "en-US,en;q=0.9",
+              "Sec-Fetch-Mode": "cors",
+            },
+            redirect: "manual",
+            signal: AbortSignal.timeout(15_000),
+          });
+          const body = Buffer.from(await upstream.arrayBuffer());
+          res.statusCode = upstream.status;
+          const ct = upstream.headers.get("content-type");
+          if (ct) res.setHeader("Content-Type", ct);
+          res.end(body);
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: String(err instanceof Error ? err.message : err) }));
+        }
+      });
+    },
+  };
+}
+
+/**
+ * Dedicated Node fetch middleware for /ext/yahoo/* that manages Yahoo's cookie+crumb session
+ * and translates GET /v1/finance/visualization?date=YYYY-MM-DD into Yahoo's JSON POST.
+ */
+function yahooDevProxy(): Plugin {
+  const UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  let session: { cookie: string; crumb: string; at: number } | null = null;
+  const TTL_MS = 30 * 60_000;
+
+  async function getSession(force = false): Promise<{ cookie: string; crumb: string }> {
+    if (!force && session && Date.now() - session.at < TTL_MS) return session;
+    const r1 = await fetch("https://fc.yahoo.com/", { headers: { "User-Agent": UA }, redirect: "manual" });
+    const setCookies = typeof r1.headers.getSetCookie === "function" ? r1.headers.getSetCookie() : [];
+    const cookie = setCookies.map((c) => c.split(";")[0]?.trim() ?? "").filter(Boolean).join("; ");
+    const r2 = await fetch("https://query1.finance.yahoo.com/v1/test/getcrumb", {
+      headers: { "User-Agent": UA, Cookie: cookie },
+    });
+    const crumb = (await r2.text()).trim();
+    if (!cookie || !crumb || crumb.includes("{")) {
+      throw new Error("Could not acquire Yahoo Finance session crumb");
+    }
+    session = { cookie, crumb, at: Date.now() };
+    return session;
+  }
+
+  return {
+    name: "yahoo-dev-proxy",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/ext/yahoo", async (req, res) => {
+        const pathAndQuery = req.url && req.url.startsWith("/") ? req.url : `/${req.url ?? ""}`;
+        const parsed = new URL(`https://query2.finance.yahoo.com${pathAndQuery}`);
+        try {
+          let lastStatus = 502;
+          let lastCt: string | null = null;
+          let lastBody: Buffer = Buffer.from("{}");
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const { cookie, crumb } = await getSession(attempt > 0);
+            let upstream: Response;
+            if (parsed.pathname === "/v1/finance/visualization") {
+              const start = parsed.searchParams.get("date") ?? "";
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ error: "Missing or invalid date=YYYY-MM-DD" }));
+                return;
+              }
+              const next = new Date(`${start}T00:00:00Z`);
+              next.setUTCDate(next.getUTCDate() + 1);
+              const endParam = parsed.searchParams.get("end");
+              const end = endParam && /^\d{4}-\d{2}-\d{2}$/.test(endParam) ? endParam : next.toISOString().slice(0, 10);
+              upstream = await fetch(
+                `https://query1.finance.yahoo.com/v1/finance/visualization?crumb=${encodeURIComponent(crumb)}&lang=en-US&region=US`,
+                {
+                  method: "POST",
+                  headers: {
+                    "User-Agent": UA,
+                    Cookie: cookie,
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                  },
+                  body: JSON.stringify({
+                    size: 100,
+                    offset: 0,
+                    sortField: "intradaymarketcap",
+                    sortType: "DESC",
+                    entityIdType: "earnings",
+                    includeFields: [
+                      "ticker",
+                      "companyshortname",
+                      "startdatetime",
+                      "startdatetimetype",
+                      "epsestimate",
+                      "epsactual",
+                      "epssurprisepct",
+                    ],
+                    query: {
+                      operator: "AND",
+                      operands: [
+                        { operator: "gte", operands: ["startdatetime", start] },
+                        { operator: "lt", operands: ["startdatetime", end] },
+                        { operator: "eq", operands: ["region", "us"] },
+                      ],
+                    },
+                  }),
+                  signal: AbortSignal.timeout(15_000),
+                },
+              );
+            } else {
+              parsed.searchParams.delete("crumb");
+              parsed.searchParams.set("crumb", crumb);
+              upstream = await fetch(parsed.toString(), {
+                method: "GET",
+                headers: { "User-Agent": UA, Cookie: cookie, Accept: "application/json" },
+                signal: AbortSignal.timeout(15_000),
+              });
+            }
+            lastStatus = upstream.status;
+            lastCt = upstream.headers.get("content-type");
+            lastBody = Buffer.from(await upstream.arrayBuffer());
+            if (lastStatus !== 401) break;
+          }
+          res.statusCode = lastStatus;
+          if (lastCt) res.setHeader("Content-Type", lastCt);
+          res.end(lastBody);
+        } catch (err) {
+          res.statusCode = 502;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ error: String(err instanceof Error ? err.message : err) }));
+        }
+      });
+    },
+  };
+}
+
 const runtimeVars = { ...devVars(), ...process.env };
 
 export default defineConfig({
@@ -141,7 +298,7 @@ export default defineConfig({
   },
   root: "shell",
   publicDir: false,
-  plugins: [react(), desktopUiDev(), ...(underVitest ? [] : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })])],
+  plugins: [react(), desktopUiDev(), nasdaqDevProxy(), yahooDevProxy(), ...(underVitest ? [] : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })])],
   resolve: {
     alias: {
       "@shared": r("./shared"),

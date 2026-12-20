@@ -1,3 +1,4 @@
+import { fetchYahooEarningsCalendar, fetchYahooQuoteSummary, type YahooQuoteSummaryResult } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 import type { EarningsCalendarRow, EarningsForecastRow, EarningsSurpriseRow } from "./types";
 
@@ -134,41 +135,165 @@ export function parseEarningsCalendar(raw: unknown): EarningsCalendarRow[] {
   return out;
 }
 
-/** Fetches historical EPS surprises from Nasdaq public API; returns [] on errors or non-US symbols. */
+/** Parses Yahoo quoteSummary earningsHistory into newest-first EarningsSurpriseRow[]. */
+export function parseYahooEarningsSurprise(summary: YahooQuoteSummaryResult | null | undefined): EarningsSurpriseRow[] {
+  const history = summary?.earningsHistory?.history;
+  if (!Array.isArray(history)) return [];
+  const out: EarningsSurpriseRow[] = [];
+  for (const h of history) {
+    const fiscalQuarter = h.quarter?.fmt?.trim() ?? "";
+    if (!fiscalQuarter) continue;
+    const epsActual = typeof h.epsActual?.raw === "number" && Number.isFinite(h.epsActual.raw) ? h.epsActual.raw : null;
+    const epsForecast = typeof h.epsEstimate?.raw === "number" && Number.isFinite(h.epsEstimate.raw) ? h.epsEstimate.raw : null;
+    const rawPct =
+      typeof h.surprisePercent?.raw === "number" && Number.isFinite(h.surprisePercent.raw)
+        ? h.surprisePercent.raw * 100
+        : null;
+    const surprisePct =
+      rawPct !== null
+        ? rawPct
+        : epsActual !== null && epsForecast !== null && epsForecast !== 0
+          ? ((epsActual - epsForecast) / Math.abs(epsForecast)) * 100
+          : null;
+    out.push({
+      fiscalQuarter,
+      dateReported: normaliseDate(h.quarter?.fmt),
+      epsActual,
+      epsForecast,
+      surprisePct,
+      numEstimates: null,
+    });
+  }
+  return out.reverse();
+}
+
+/** Parses Yahoo quoteSummary earningsTrend into quarterly and yearly EarningsForecastRow[]. */
+export function parseYahooEarningsForecast(summary: YahooQuoteSummaryResult | null | undefined): EarningsForecastRow[] {
+  const trend = summary?.earningsTrend?.trend;
+  if (!Array.isArray(trend)) return [];
+  const out: EarningsForecastRow[] = [];
+  for (const item of trend) {
+    const period = item.period?.trim() ?? "";
+    const fiscalEnd = item.endDate?.trim() ?? period;
+    if (!fiscalEnd) continue;
+    const cadence: "quarterly" | "yearly" = period.endsWith("y") ? "yearly" : "quarterly";
+    const est = item.earningsEstimate;
+    const rev = item.epsRevisions;
+    out.push({
+      fiscalEnd,
+      consensusEps: typeof est?.avg?.raw === "number" && Number.isFinite(est.avg.raw) ? est.avg.raw : null,
+      highEps: typeof est?.high?.raw === "number" && Number.isFinite(est.high.raw) ? est.high.raw : null,
+      lowEps: typeof est?.low?.raw === "number" && Number.isFinite(est.low.raw) ? est.low.raw : null,
+      numEstimates:
+        typeof est?.numberOfAnalysts?.raw === "number" && Number.isFinite(est.numberOfAnalysts.raw)
+          ? est.numberOfAnalysts.raw
+          : null,
+      numUp: typeof rev?.upLast30days?.raw === "number" && Number.isFinite(rev.upLast30days.raw) ? rev.upLast30days.raw : null,
+      numDown:
+        typeof rev?.downLast30days?.raw === "number" && Number.isFinite(rev.downLast30days.raw)
+          ? rev.downLast30days.raw
+          : null,
+      cadence,
+    });
+  }
+  return out;
+}
+
+/** Parses Yahoo Finance v1/finance/visualization earnings JSON into EarningsCalendarRow[]. */
+export function parseYahooEarningsCalendar(raw: unknown): EarningsCalendarRow[] {
+  const doc = (raw as {
+    finance?: { result?: { documents?: { columns?: { id?: string }[]; rows?: unknown[][] }[] }[] };
+  } | null)?.finance?.result?.[0]?.documents?.[0];
+  const rows = doc?.rows;
+  if (!Array.isArray(rows)) return [];
+  const colIds = (doc?.columns ?? []).map((c) => c.id ?? "");
+  const idx = (name: string, fallback: number) => {
+    const i = colIds.indexOf(name);
+    return i >= 0 ? i : fallback;
+  };
+  const iSym = idx("ticker", 0);
+  const iName = idx("companyshortname", 1);
+  const iTime = idx("startdatetimetype", 3);
+  const iEst = idx("epsestimate", 4);
+
+  const out: EarningsCalendarRow[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue;
+    const symbol = String(row[iSym] ?? "").trim().toUpperCase();
+    if (!symbol) continue;
+    const rawTime = String(row[iTime] ?? "").trim().toUpperCase();
+    const time = rawTime === "BMO" ? "BMO" : rawTime === "AMC" ? "AMC" : "TBD";
+    out.push({
+      symbol,
+      name: String(row[iName] ?? symbol).trim(),
+      time,
+      marketCap: null,
+      fiscalQuarterEnding: null,
+      epsForecast: numOrNull(row[iEst]),
+      numEstimates: null,
+      lastYearEps: null,
+      lastYearRptDt: null,
+    });
+  }
+  return out;
+}
+
+/** Fetches historical EPS surprises (Yahoo direct on desktop; Nasdaq with Yahoo fallback on web dev). */
 export async function fetchEarningsSurprise(symbol: string): Promise<EarningsSurpriseRow[]> {
   const clean = cleanUsSymbol(symbol);
   if (!clean) return [];
-  try {
-    const res = await getPlatform().external("nasdaq-api", `/api/company/${encodeURIComponent(clean)}/earnings-surprise`);
-    if (res.status < 200 || res.status >= 300) return [];
-    return parseEarningsSurprise(JSON.parse(res.body));
-  } catch {
-    return [];
+  const platform = getPlatform();
+  if (platform.kind === "app") {
+    return parseYahooEarningsSurprise(await fetchYahooQuoteSummary(clean));
   }
+  try {
+    const res = await platform.external("nasdaq-api", `/api/company/${encodeURIComponent(clean)}/earnings-surprise`);
+    if (res.status >= 200 && res.status < 300) {
+      const rows = parseEarningsSurprise(JSON.parse(res.body));
+      if (rows.length > 0) return rows;
+    }
+  } catch {
+    // Fall through to Yahoo Finance.
+  }
+  return parseYahooEarningsSurprise(await fetchYahooQuoteSummary(clean));
 }
 
-/** Fetches consensus quarterly and yearly EPS forecasts from Nasdaq public API; returns [] on error. */
+/** Fetches consensus quarterly and yearly EPS forecasts (Yahoo direct on desktop; Nasdaq with Yahoo fallback on web dev). */
 export async function fetchEarningsForecast(symbol: string): Promise<EarningsForecastRow[]> {
   const clean = cleanUsSymbol(symbol);
   if (!clean) return [];
-  try {
-    const res = await getPlatform().external("nasdaq-api", `/api/analyst/${encodeURIComponent(clean)}/earnings-forecast`);
-    if (res.status < 200 || res.status >= 300) return [];
-    return parseEarningsForecast(JSON.parse(res.body));
-  } catch {
-    return [];
+  const platform = getPlatform();
+  if (platform.kind === "app") {
+    return parseYahooEarningsForecast(await fetchYahooQuoteSummary(clean));
   }
+  try {
+    const res = await platform.external("nasdaq-api", `/api/analyst/${encodeURIComponent(clean)}/earnings-forecast`);
+    if (res.status >= 200 && res.status < 300) {
+      const rows = parseEarningsForecast(JSON.parse(res.body));
+      if (rows.length > 0) return rows;
+    }
+  } catch {
+    // Fall through to Yahoo Finance.
+  }
+  return parseYahooEarningsForecast(await fetchYahooQuoteSummary(clean));
 }
 
-/** Fetches US earnings calendar for a YYYY-MM-DD date from Nasdaq public API; returns [] on error. */
+/** Fetches US earnings calendar for a YYYY-MM-DD date (Yahoo direct on desktop; Nasdaq with Yahoo fallback on web dev). */
 export async function fetchEarningsCalendar(date: string): Promise<EarningsCalendarRow[]> {
   const cleanDate = date.trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return [];
-  try {
-    const res = await getPlatform().external("nasdaq-api", `/api/calendar/earnings?date=${encodeURIComponent(cleanDate)}`);
-    if (res.status < 200 || res.status >= 300) return [];
-    return parseEarningsCalendar(JSON.parse(res.body));
-  } catch {
-    return [];
+  const platform = getPlatform();
+  if (platform.kind === "app") {
+    return parseYahooEarningsCalendar(await fetchYahooEarningsCalendar(cleanDate));
   }
+  try {
+    const res = await platform.external("nasdaq-api", `/api/calendar/earnings?date=${encodeURIComponent(cleanDate)}`);
+    if (res.status >= 200 && res.status < 300) {
+      const rows = parseEarningsCalendar(JSON.parse(res.body));
+      if (rows.length > 0) return rows;
+    }
+  } catch {
+    // Fall through to Yahoo Finance.
+  }
+  return parseYahooEarningsCalendar(await fetchYahooEarningsCalendar(cleanDate));
 }

@@ -37,6 +37,7 @@ const EXTERNAL_BASES = {
   treasury: "https://home.treasury.gov",
   fiscaldata: "https://api.fiscaldata.treasury.gov",
   fred: "https://api.stlouisfed.org",
+  yahoo: "https://query2.finance.yahoo.com",
 };
 
 /** Emulates native.rs external_get: fixed base, source headers, and same-host HTTPS-only redirects (max 3). */
@@ -51,7 +52,10 @@ async function nativeExternalGet(source, path) {
     headers["Accept"] = "application/json";
   } else if (source === "nasdaq-api") {
     headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    headers["Accept"] = "application/json";
+    headers["Accept"] = "application/json, text/plain, */*";
+    headers["Accept-Language"] = "en-US,en;q=0.9";
+    headers["Accept-Encoding"] = "gzip, deflate, br";
+    headers["Sec-Fetch-Mode"] = "cors";
   }
 
   let url = new URL(`${base}${path}`);
@@ -208,6 +212,84 @@ const checks = [
       const aapl = JSON.parse((await nativeExternalGet("sec-data", "/submissions/CIK0000320193.json")).body);
       assert(aapl?.name && Array.isArray(aapl?.filings?.recent?.form), "SEC submissions payload missing recent forms");
       return `${tickers.data.length} tickers, ${aapl.name} (${aapl.filings.recent.form.length} recent filings)`;
+    },
+  },
+  {
+    name: "NASDAQ API (Vite dev Node fetch; Akamai blocks Rust JA4)",
+    run: async () => {
+      const surprise = JSON.parse((await nativeExternalGet("nasdaq-api", "/api/company/NVDA/earnings-surprise")).body);
+      const sRows = surprise?.data?.earningsSurpriseTable?.rows ?? [];
+      assert(Array.isArray(sRows) && sRows.length >= 2, `earnings-surprise returned ${sRows.length} rows`);
+
+      const forecast = JSON.parse((await nativeExternalGet("nasdaq-api", "/api/analyst/NVDA/earnings-forecast")).body);
+      const qRows = forecast?.data?.quarterlyForecast?.rows ?? [];
+      assert(Array.isArray(qRows) && qRows.length >= 1, `earnings-forecast returned ${qRows.length} quarterly rows`);
+
+      const holdings = JSON.parse(
+        (await nativeExternalGet("nasdaq-api", "/api/company/NVDA/institutional-holdings?limit=5&type=TOTAL&sortColumn=marketValue&sortOrder=DESC")).body,
+      );
+      const hRows = holdings?.data?.holdingsTransactions?.table?.rows ?? [];
+      assert(Array.isArray(hRows) && hRows.length >= 3, `institutional-holdings returned ${hRows.length} rows`);
+      assert(holdings?.data?.ownershipSummary?.ShareoutstandingTotal?.value, "institutional-holdings missing ShareoutstandingTotal.value");
+
+      const shortInt = JSON.parse((await nativeExternalGet("nasdaq-api", "/api/quote/NVDA/short-interest?assetclass=stocks")).body);
+      const siRows = shortInt?.data?.shortInterestTable?.rows ?? [];
+      assert(Array.isArray(siRows) && siRows.length >= 2, `short-interest returned ${siRows.length} rows`);
+
+      const d = new Date();
+      while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+      const dateStr = d.toISOString().slice(0, 10);
+      const cal = JSON.parse((await nativeExternalGet("nasdaq-api", `/api/calendar/earnings?date=${dateStr}`)).body);
+      assert(cal && "data" in cal, `calendar/earnings?date=${dateStr} missing data key`);
+      return `surprise=${sRows.length}, qForecast=${qRows.length}, holders=${hRows.length}, short=${siRows.length}, cal=${dateStr}`;
+    },
+  },
+  {
+    name: "YAHOO FINANCE (desktop ERN/OWN/CAL + Rust reqwest)",
+    run: async () => {
+      const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+      const r1 = await fetch("https://fc.yahoo.com/", { headers: { "User-Agent": ua }, redirect: "manual", signal: AbortSignal.timeout(15_000) });
+      const cookies = typeof r1.headers.getSetCookie === "function" ? r1.headers.getSetCookie() : [];
+      const cookie = cookies.map((c) => c.split(";")[0]?.trim() ?? "").filter(Boolean).join("; ");
+      assert(cookie.length > 0, "Yahoo fc.yahoo.com returned no session cookie");
+
+      const crumbRes = await fetch("https://query1.finance.yahoo.com/v1/test/getcrumb", {
+        headers: { "User-Agent": ua, Cookie: cookie },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const crumb = (await crumbRes.text()).trim();
+      assert(crumb.length > 0 && !crumb.includes("{"), `Yahoo crumb invalid: ${crumb.slice(0, 80)}`);
+
+      const qsRes = await fetch(
+        `https://query2.finance.yahoo.com/v10/finance/quoteSummary/NVDA?modules=earningsHistory,earningsTrend,institutionOwnership,defaultKeyStatistics,calendarEvents&crumb=${encodeURIComponent(crumb)}`,
+        { headers: { "User-Agent": ua, Cookie: cookie, Accept: "application/json" }, signal: AbortSignal.timeout(15_000) },
+      );
+      assert(qsRes.ok, `Yahoo quoteSummary returned HTTP ${qsRes.status}`);
+      const qs = await qsRes.json();
+      const hit = qs?.quoteSummary?.result?.[0];
+      const eh = hit?.earningsHistory?.history?.length ?? 0;
+      const io = hit?.institutionOwnership?.ownershipList?.length ?? 0;
+      const sr = hit?.defaultKeyStatistics?.shortRatio?.raw;
+      assert(eh > 0, "Yahoo earningsHistory empty");
+      assert(io > 0, "Yahoo institutionOwnership empty");
+      assert(typeof sr === "number", "Yahoo shortRatio missing");
+
+      const cargoEnv = { ...process.env };
+      if (process.platform === "win32" && process.env.USERPROFILE) {
+        cargoEnv.PATH = `${join(process.env.USERPROFILE, ".cargo", "bin")};${cargoEnv.PATH ?? ""}`;
+      }
+      const cargoProbe = spawnSync("cargo", ["--version"], { env: cargoEnv, stdio: "ignore" });
+      let rustNote = "rust skipped";
+      if (!cargoProbe.error && cargoProbe.status === 0) {
+        const r = spawnSync(
+          "cargo",
+          ["test", "--manifest-path", join(root, "desktop", "src-tauri", "Cargo.toml"), "--", "--ignored", "live_yahoo_api_via_reqwest"],
+          { cwd: root, env: cargoEnv, encoding: "utf8" },
+        );
+        assert(!r.error && r.status === 0, `Rust reqwest live Yahoo test failed:\n${r.stderr || r.stdout}`);
+        rustNote = "Rust reqwest verified";
+      }
+      return `NVDA history=${eh}, holders=${io}, shortRatio=${sr} (${rustNote})`;
     },
   },
   {

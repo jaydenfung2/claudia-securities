@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, priceKeyOf, type FundamentalsResponse, type HistoryResponse, type Listing } from "@shared/api";
-import { usePrices } from "@shared/market";
+import { fetchCboeQuote, usePrices, type FallbackQuote } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 import { computeBeta, defaultAssumptionsFromFundamentals, priceSeriesToReturns } from "./dcfMath";
 import type { DcfAssumptions, SavedDcfModel } from "./types";
@@ -97,6 +97,7 @@ export function useDcfData(symbol: string | null): DcfLoadedData {
   const [fa, setFa] = useState<FundamentalsResponse | null>(null);
   const [riskFree, setRiskFree] = useState<{ rate: number; live: boolean }>({ rate: DEFAULT_RISK_FREE_PCT, live: false });
   const [betaState, setBetaState] = useState<{ value: number; computed: boolean }>({ value: 1.1, computed: false });
+  const [cboeQuote, setCboeQuote] = useState<FallbackQuote | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,7 +114,7 @@ export function useDcfData(symbol: string | null): DcfLoadedData {
         if (cancelled) return;
         setListing(first);
 
-        const [faRes, rfRes, spyHist, assetHist] = await Promise.all([
+        const [faRes, rfRes, spyHist, assetHist, fbQuote] = await Promise.all([
           first
             ? api.get<FundamentalsResponse>(`/api/fundamentals/${encodeURIComponent(first.listingId)}`).catch(() => null)
             : Promise.resolve(null),
@@ -122,11 +123,13 @@ export function useDcfData(symbol: string | null): DcfLoadedData {
           first
             ? api.get<HistoryResponse>(`/api/market/history/${encodeURIComponent(first.listingId)}`).catch(() => null)
             : Promise.resolve(null),
+          fetchCboeQuote(first ? first.listingId : normalized),
         ]);
 
         if (cancelled) return;
         setFa(faRes);
         setRiskFree(rfRes);
+        setCboeQuote(fbQuote);
 
         if (spyHist?.bars.length && assetHist?.bars.length) {
           const aligned = alignDailyReturns(assetHist.bars, spyHist.bars);
@@ -157,11 +160,18 @@ export function useDcfData(symbol: string | null): DcfLoadedData {
   const prices = usePrices(priceKeys);
   const quote = listing ? prices.quotes[priceKeyOf(listing)] : undefined;
 
-  const livePrice = quote && Number.isFinite(Number(quote.price)) && Number(quote.price) > 0 ? Number(quote.price) : null;
+  const livePrice =
+    quote && Number.isFinite(Number(quote.price)) && Number(quote.price) > 0
+      ? Number(quote.price)
+      : cboeQuote?.price ?? null;
   const week52Low =
-    quote?.detail?.week52Low && Number.isFinite(Number(quote.detail.week52Low)) ? Number(quote.detail.week52Low) : null;
+    quote?.detail?.week52Low && Number.isFinite(Number(quote.detail.week52Low))
+      ? Number(quote.detail.week52Low)
+      : cboeQuote?.week52Low ?? null;
   const week52High =
-    quote?.detail?.week52High && Number.isFinite(Number(quote.detail.week52High)) ? Number(quote.detail.week52High) : null;
+    quote?.detail?.week52High && Number.isFinite(Number(quote.detail.week52High))
+      ? Number(quote.detail.week52High)
+      : cboeQuote?.week52High ?? null;
 
   const seeded = useMemo(
     () => defaultAssumptionsFromFundamentals(fa, livePrice, riskFree.rate, betaState.value),
