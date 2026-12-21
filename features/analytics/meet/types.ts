@@ -12,4 +12,9 @@ export interface MeetingItem {
   decision: string;
   decidedBy: string | null;
   version: number;
+  own?: boolean;
+  icResult?: "resolved" | "cancelled" | null;
+  icNote?: string | null;
+  icBy?: string | null;
+  icAt?: string | null;
 }

@@ -85,8 +85,9 @@ function Company({ symbol }: { symbol: string }) {
         {meetings.length ? meetings.map(m => <div key={m.id}>
           <div className="company-row">
             <button className="rs-link" onClick={() => open("MEET", { ticker: symbol, options: { date: m.date }, mode: "tab" })}>{formatDay(m.date)}</button>
-            <span className="rs-tag">{m.status}</span>{m.title}
+            <span className="rs-tag">{m.icResult ? "IC " + m.icResult : m.status}</span>{m.title}
           </div>
+          {m.icResult && <p>IC / {m.icBy} / {m.icNote}</p>}
           {m.decision && <p>{m.decidedBy} / {m.decision}</p>}
         </div>) : <EmptyState>No agenda items for {symbol}.</EmptyState>}
       </Panel>

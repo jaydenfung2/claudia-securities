@@ -24,8 +24,8 @@ it("accepts trade suggestions and reserves audited outcomes and escalations for 
   const env = makeEnv(d1);
   async function request(user: string, data?: unknown, id?: string) {
     return app.request("/api/meet" + (id ? "/" + id : ""), {
-      method: id ? "PATCH" : data ? "POST" : "GET",
-      headers: { "Cf-Access-Jwt-Assertion": await sign({ email: user + "@example.com" }) },
+      method: id && id !== "archive" ? "PATCH" : data ? "POST" : "GET",
+      headers: { "Cf-Access-Jwt-Assertion": await sign({ email: user === "admin" ? "jaydenfung1@gmail.com" : user + "@example.com" }) },
       body: JSON.stringify(data),
     }, env);
   }
@@ -47,4 +47,26 @@ it("accepts trade suggestions and reserves audited outcomes and escalations for 
   });
   expect(raw.prepare("SELECT action FROM audit_log WHERE feature='meet' ORDER BY audit_id").all())
     .toEqual([{ action: "suggest" }, { action: "decide" }]);
+  const detail = { ...draft, version: 2, title: "New title" };
+  expect((await request("agenda", detail, item.id + "/details")).status).toBe(403);
+  expect((await request("pm", detail, item.id + "/details")).status).toBe(200);
+  const close = { version: 3, result: "resolved", note: "Limit confirmed" };
+  expect((await request("agenda", close, item.id + "/close")).status).toBe(403);
+  expect((await request("pm", close, item.id + "/close")).status).toBe(200);
+  expect((await request("pm", close, item.id + "/close")).status).toBe(409);
+  expect(await (await request("view")).json()).toMatchObject({ items: [
+    { title: detail.title, decision: vote.decision, icResult: "resolved", icNote: close.note, version: 4 },
+  ] });
+  const archive = { date: draft.date, scope: "agenda", items: [{ id: item.id, version: 4 }] };
+  const next = (await (await request("agenda", draft)).json() as { item: MeetingItem }).item;
+  expect((await request("agenda", { ...detail, version: 1 }, next.id + "/details")).status).toBe(200);
+  expect((await request("pm", archive, "archive")).status).toBe(403);
+  expect((await request("admin", archive, "archive")).status).toBe(409);
+  archive.items.push({ id: next.id, version: 1 });
+  expect((await request("admin", archive, "archive")).status).toBe(409);
+  archive.items[1]!.version = 2;
+  expect((await request("admin", archive, "archive")).status).toBe(200);
+  expect(await (await request("view")).json()).toEqual({ items: [] });
+  expect(raw.prepare("SELECT count(*) n FROM meet_items WHERE archived_at IS NOT NULL").get()?.n).toBe(2);
+  expect(raw.prepare("SELECT count(*) n FROM audit_log WHERE action='archive_agenda'").get()?.n).toBe(1);
 });

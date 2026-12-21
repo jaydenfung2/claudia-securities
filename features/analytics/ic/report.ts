@@ -37,9 +37,28 @@ export function committeeRisk(data: Inputs, incompletePrices: boolean) {
         : "Within limit";
     return { ...limit, metricName: metricNames[limit.metric], actual, status };
   });
-  return { summary, rows, complete, exceptions };
+  const holdings = complete ? positions.map(p => ({ name: p.symbol, value: 100 * p.marketValueGbp / navGbp }))
+    .sort((a,b) => Math.abs(b.value) - Math.abs(a.value)).slice(0,5) : [];
+  const { grossExposurePct: gross, netExposurePct: net } = summary;
+  const exposure = [
+    { name: "Long", value: (gross + net) / 2 }, { name: "Short", value: (net - gross) / 2 },
+    { name: "Gross", value: gross }, { name: "Net", value: net },
+  ];
+  return { summary, rows, complete, exceptions, holdings, exposure };
 }
 
 export function escalations(items: MeetingItem[]) {
-  return items.filter((item) => item.status === "escalated").sort((a, b) => b.date.localeCompare(a.date));
+  return items.filter((item) => item.status === "escalated" && !item.icResult).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export type Bar = { name: string; value: number };
+export type RiskRow = ReturnType<typeof committeeRisk>["rows"][number];
+
+export function limitValues(row: RiskRow) {
+  const unit = row.metric === "days_to_liquidate" ? "d" : "%";
+  return {
+    threshold: row.threshold + unit,
+    actual: row.actual === null ? "-" : row.actual.toFixed(2) + unit,
+    used: row.actual !== null && row.threshold > 0 ? Math.min(100, Math.abs(row.actual) * 100 / row.threshold) : null,
+  };
 }

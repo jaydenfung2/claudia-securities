@@ -5,3 +5,15 @@
 .ic-table th, .ic-table td { padding: 5px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
 .ic-table th { color: var(--color-text-muted); background: var(--color-surface); }
 .ic-table :is(td, th):is(:nth-child(3), :nth-child(4)) { text-align: right; }
+
+.ic-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr)); gap:10px; margin:12px 0; }
+.ic-chart { border:1px solid var(--color-border); padding:10px; }
+.ic-bar { display:grid; grid-template-columns:minmax(40px,25%) 1fr minmax(64px,auto); gap:8px; align-items:center; margin-top:8px; }
+.ic-bar span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ic-bar b { text-align:right; font-variant-numeric:tabular-nums; }
+.ic-bar div { background:var(--color-surface); }
+.ic-bar i { display:block; height:9px; background:var(--color-accent); }
+.ic-bar .short { background:var(--color-down); }
+.ic-report progress { width:96px; accent-color:var(--color-accent); }
+.ic-report progress.breached { accent-color:var(--color-down); }
+.ic-report textarea.ui-input { width:100%; height:60px; margin-bottom:6px; }

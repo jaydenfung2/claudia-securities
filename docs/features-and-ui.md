@@ -77,7 +77,7 @@ Read each feature's `manifest.ts` for exact sub-pages, options, and examples.
 | `VALS` | none | `analytics` | `Research` | `optional` | `view` | no | Most recently created thesis per ticker, target and price movement. |
 | `DIFF` | none | `analytics` | `Research` | `optional` | `view` | no | Compare separately saved thesis memos. |
 | `MEET` | `AGENDA` | `analytics` | `Portfolio` | `optional` | `view` | yes | Dated PM agenda, outcomes and escalations. |
-| `IC` | none | `analytics` | `Portfolio` | `none` | `view` | no | Printable committee report with exposures, limit checks and PM escalations. |
+| `IC` | none | `analytics` | `Portfolio` | `none` | `view` | no | Exposure charts, limit checks, escalation history and a one-page PDF. |
 | `IDEA` | `PIPE` | `analytics` | `Research` | `optional` | `view` | yes | Research pipeline funnel, stage transitions, soft-archive, and passed-idea shadow return tracker. |
 | `MACRO` | `MCR` | `analytics` | `Analytics` | `none` | `view` | yes | US Treasury yield curve, spreads, Fiscal Data, optional FRED series, FX monitor, regime notes. |
 | `MON` | `WATCH` | `analytics` | `Research` | `optional` | `view` | yes | Multi-horizon watchlists with sparklines, 52W range distance, treemap heatmaps, movers. |
@@ -105,10 +105,11 @@ Read each feature's `manifest.ts` for exact sub-pages, options, and examples.
 
 1. In OneDrive, copy a link for people with existing access. In `LIB NVDA`, select **Add link**, choose the document type, enter a title and paste the link. Use `LIB` with an empty ticker for a fund-wide folder. Research users and above can add or archive entries. All signed-in users can see the URLs. Archiving hides a link for everyone and leaves the original file and permissions intact.
 2. Open `HUB NVDA` to see the company's research and prior discussions. `VALS` uses the newest memo by creation time. Save a separate memo to preserve a comparison point for `DIFF`. Editing a memo in place replaces its previous contents.
-3. In `MEET NVDA`, pick the agreed meeting date. Users with trade access or higher can suggest a topic. PMs and admins record the outcome and rationale. Deferrals remain on the original agenda for reconsideration. Other outcomes are final. Trade approval stays in `TRADE`.
-4. Open `IC` to review all escalations alongside the fund's active risk limits and download a printable HTML report. Check unavailable metrics before circulating it. `THESIS IC` remains the separate memo log.
+3. In MEET, click a date to see its topics and decisions. A filled count marks unresolved topics. Saved agendas lists dates in the selected month. Trade users can suggest topics and edit their own unreviewed suggestions. PMs and admins can edit any topic or move it to another date. Only admins can remove an item or a whole agenda. Removal hides it from MEET, HUB and IC and retains the audit history.
+4. PMs and admins can resolve or cancel an open referral in IC. Enter a closure note and confirm. History keeps the PM rationale alongside the closure. Decisions never place trades.
+5. Download PDF makes a one-page A4 summary of the current portfolio and all open referrals that fit. Breaches and warnings appear first. Counts flag omitted rows. The full text stays in IC.
 
-Claudia stores the URL and descriptive fields in D1. It does not upload, sync or read the workbook. Use **Refresh** after another team member changes shared records. Apply migrations 0032 and 0033 before enabling these commands.
+Claudia stores the URL and descriptive fields in D1. It does not upload, sync or read the workbook. Use **Refresh** after another team member changes shared records. Apply migrations 0032 through 0034 before enabling these commands.
 
 ### Deferred Excel integration
 

@@ -4,7 +4,7 @@ export default defineFeature({
   command: "MEET",
   aliases: ["AGENDA"],
   title: "Weekly PM meeting",
-  description: "Suggest items for a dated PM agenda, review outcomes and refer strategic questions to the investment committee. Decisions do not execute trades.",
+  description: "Browse the meeting calendar, suggest and edit agenda items, review outcomes and refer strategic questions to the investment committee. Decisions do not execute trades.",
   group: "analytics",
   menuCategory: "Portfolio",
   owner: "@jaydenfung2",

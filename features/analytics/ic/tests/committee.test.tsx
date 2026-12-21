@@ -25,31 +25,20 @@ function openReport(limits: unknown) {
   return calls;
 }
 
-it("exports a read-only committee packet with escaped rationale", async () => {
+it("shows open referrals and offers the one-page export without viewer actions", async () => {
   const calls = openReport({ limits: [] });
-  const create = vi.fn<(file: Blob | MediaSource) => string>().mockReturnValue("blob:report");
-  class DownloadUrl extends URL {
-    static createObjectURL = create;
-    static revokeObjectURL = vi.fn();
-  }
-  vi.stubGlobal("URL", DownloadUrl);
-  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   await screen.findByText("Review leverage");
-  fireEvent.click(screen.getByText("Download printable HTML"));
-  expect(click).toHaveBeenCalled();
-  const blob = create.mock.calls[0]![0];
-  const html = await new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.readAsText(blob as Blob);
-  });
-  expect(html).toContain("Discuss &lt;cap&gt;");
-  expect(html).not.toContain("Routine trade");
+  expect(screen.getByText("Download PDF")).toBeTruthy();
+  expect(screen.queryByText("Resolve")).toBeNull();
+  expect(screen.queryByText("Cancel escalation")).toBeNull();
+  expect(screen.queryByText("Routine trade")).toBeNull();
+  fireEvent.click(screen.getByText("History"));
+  expect(screen.queryByText("Review leverage")).toBeNull();
   expect(calls.every((call) => call.method === "GET")).toBe(true);
 });
 
 it("never reports empty limits when the limits service fails", async () => {
   openReport(() => ({ status: 503 }));
   await screen.findByText("Committee report unavailable");
-  expect(screen.queryByText("Download printable HTML")).toBeNull();
+  expect(screen.queryByText("Download PDF")).toBeNull();
 });
