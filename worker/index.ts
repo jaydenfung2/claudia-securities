@@ -10,6 +10,8 @@ import { eqsApp } from "../features/analytics/eqs/api";
 import { ernApp } from "../features/analytics/ern/api";
 import { hedgeApp } from "../features/analytics/hedge/api";
 import { ideaApp } from "../features/analytics/idea/api";
+import { libApp } from "../features/analytics/lib/api";
+import { meetApp } from "../features/analytics/meet/api";
 import { macroApp } from "../features/analytics/macro/api";
 import { monApp } from "../features/analytics/mon/api";
 import { newsApp } from "../features/analytics/news/api";
@@ -49,6 +51,8 @@ const featureMounts: { path: string; app: Hono<AppEnv> }[] = [
   { path: "/alert", app: alertApp },
   { path: "/notes", app: notesApp },
   { path: "/idea", app: ideaApp },
+  { path: "/lib", app: libApp },
+  { path: "/meet", app: meetApp },
 ];
 
 export interface AppDeps {

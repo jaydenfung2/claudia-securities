@@ -148,6 +148,13 @@ export function computeAdv20(bars: readonly Bar[]): number | null {
 }
 
 export interface RiskDataResult {
+  report: {
+    fund: string;
+    pending: boolean;
+    error: string | null;
+    incompletePrices: boolean;
+    pricesAt: string | null;
+  };
   positions: RiskPositionInput[];
   unpricedCount: number;
   navGbp: number;
@@ -389,6 +396,14 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
   const loading = port.loading || (posRes.loading && !posRes.data);
 
   return {
+    report: {
+      fund: port.portfolio?.name ?? "",
+      pending: !posRes.data || trRes.loading || limitsRes.loading,
+      error: error ?? trRes.error?.message ?? limitsRes.error?.message ?? null,
+      incompletePrices: Boolean(prices.error || missingQuoteKey) || activePositions.some((p) =>
+        p.currency !== "GBP" && p.currency !== "GBX" && !(Number(prices.fx[p.currency]?.rate) > 0)),
+      pricesAt: prices.fetchedAt,
+    },
     positions,
     unpricedCount,
     navGbp,

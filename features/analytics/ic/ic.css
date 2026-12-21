@@ -1,0 +1,7 @@
+﻿.ic-report { margin-top: 10px; overflow-wrap: anywhere; }
+.ic-report p { white-space: pre-wrap; margin: 5px 0 10px; }
+.ic-table { overflow-x: auto; }
+.ic-table table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.ic-table th, .ic-table td { padding: 5px 8px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+.ic-table th { color: var(--color-text-muted); background: var(--color-surface); }
+.ic-table :is(td, th):is(:nth-child(3), :nth-child(4)) { text-align: right; }

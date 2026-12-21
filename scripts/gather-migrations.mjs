@@ -40,6 +40,8 @@ const LOCKED_KEYS = [
   "notes_notes_docs.sql",
   "idea_idea_items.sql",
   "core_user_bookmarks.sql",
+  "lib_lib_links.sql",
+  "meet_meet_items.sql",
 ];
 
 const sqlFiles = (dir) =>

@@ -1,0 +1,11 @@
+.company-hub {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.company-hub section { min-width: 0; border: 1px solid var(--color-border); padding: 10px; }
+.company-hub h3 { font-size: 13px; margin: 0 0 8px; color: var(--color-accent); }
+.company-hub p { white-space: pre-wrap; line-height: 1.5; margin: 6px 0; }
+.company-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 6px 0; }
+.company-row .rs-link { white-space: normal; overflow-wrap: anywhere; text-align: left; }

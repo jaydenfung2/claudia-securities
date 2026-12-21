@@ -147,7 +147,7 @@ try {
   }
 
   await checkScreen("HELP", "HELP", async () => {
-    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "BRIEF", "PNL", "IDEA", "REPORT", "CREDIT", "COMM", "VOL", "CORR"]) {
+    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "BRIEF", "PNL", "IDEA", "REPORT", "LIB", "MEET", "IC", "HUB", "VALS", "DIFF", "CREDIT", "COMM", "VOL", "CORR"]) {
       await page.getByText(cmd, { exact: false }).first().waitFor({ timeout: 10_000 });
     }
     const filter = page.getByRole("searchbox", { name: "Filter commands" });
@@ -524,6 +524,46 @@ try {
       return arch.ok ? "ok" : `ARCHIVE ${arch.status}`;
     });
     if (status !== "ok") throw new Error(`Idea D1 roundtrip failed: ${status}`);
+  });
+
+  for (const [cmd, heading] of [
+    ["HUB MSFT", "Company workspace"], ["VALS", "Internal valuations"],
+    ["DIFF", "Thesis comparison"], ["IC", "Investment committee report"],
+  ]) {
+    await checkScreen(heading, cmd, () => page.getByRole("heading", { name: new RegExp(heading, "i") }).first().waitFor({ timeout: 20_000 }));
+  }
+
+  await checkScreen("OneDrive links", "LIB", async () => {
+    await page.getByRole("heading", { name: /Research library/ }).first().waitFor();
+    const status = await page.evaluate(async () => {
+      const url = "https://fund.sharepoint.com/:x:/r/" + crypto.randomUUID();
+      const response = await fetch("/api/lib", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: "MSFT", title: "E2E model", kind: "model", url }),
+      });
+      if (!response.ok) return response.status;
+      const { link } = await response.json();
+      return (await fetch("/api/lib/" + link.id + "?version=" + link.version, { method: "DELETE" })).status;
+    });
+    if (status !== 200) throw new Error("Library round trip failed " + status);
+  });
+
+  await checkScreen("Weekly PM agenda", "MEET", async () => {
+    await page.getByText("Weekly PM agenda", { exact: true }).first().waitFor();
+    const result = await page.evaluate(async () => {
+      const response = await fetch("/api/meet", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date: "2025-01-06", title: "E2E discussion" }),
+      });
+      if (!response.ok) return response.status;
+      const { item } = await response.json();
+      const close = await fetch("/api/meet/" + item.id, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: item.version, status: "cancelled", decision: "Local smoke test" }),
+      });
+      return close.ok ? (await close.json()).item.status : close.status;
+    });
+    if (result !== "cancelled") throw new Error("Agenda round trip failed " + result);
   });
 
   await checkScreen("REPORT Tearsheet", "REPORT", async () => {

@@ -48,8 +48,8 @@ Checklist for adding a feature:
 
 `HELP` and `MENU` share four ordered display categories (`DISPLAY_CATEGORIES` in `shared/feature/defineFeature.ts`, resolved via `displayCategoryOf(manifest)`):
 
-- **Portfolio**: `PORT`, `BRIEF`, `CASH`, `REBAL`
-- **Research**: `SEC`, `THESIS`, `IDEA`, `DCF`, `COMP`, `ERN`, `OWN`, `NEWS`, `NOTES`, `CAL`, `POLY`, `EQS`, `MON`
+- **Portfolio**: `PORT`, `BRIEF`, `CASH`, `REBAL`, `MEET`, `IC`
+- **Research**: `SEC`, `HUB`, `LIB`, `VALS`, `DIFF`, `THESIS`, `IDEA`, `DCF`, `COMP`, `ERN`, `OWN`, `NEWS`, `NOTES`, `CAL`, `POLY`, `EQS`, `MON`
 - **Analytics**: `RISK`, `ATTR`, `PNL`, `REPORT`, `HEDGE`, `CORR`, `VOL`, `OPTS`, `MACRO`, `FX`, `COMM`, `CREDIT`, `BTST`
 - **Operations**: `TRADE`, `CORP`, `ALERT`, `AUDIT`, `USERS`
 
@@ -72,6 +72,12 @@ Read each feature's `manifest.ts` for exact sub-pages, options, and examples.
 | `ERN` | `EARN` | `analytics` | `Research` | `optional` | `view` | yes | Earnings surprises, post-earnings drift, earnings calendar, Piotroski/Altman/Beneish scores, notes. |
 | `FX` | `CURR` | `analytics` | `Analytics` | `optional` | `view` | no | G10/EM spot board, cross-rate matrix, history/vol, live G5 yield curves, CIP forwards, FX exposure. |
 | `HEDGE` | `HDG` | `analytics` | `Analytics` | `optional` | `view` | yes | Beta, R-squared, hedge ratios, correlation matrices, stress tests, Black-Scholes option payoffs. |
+| `LIB` | none | `analytics` | `Research` | `optional` | `view` | yes | Shared OneDrive and SharePoint links. |
+| `HUB` | none | `analytics` | `Research` | `required` | `view` | no | Thesis, research links, catalysts and PM discussions for one company. |
+| `VALS` | none | `analytics` | `Research` | `optional` | `view` | no | Most recently created thesis per ticker, target and price movement. |
+| `DIFF` | none | `analytics` | `Research` | `optional` | `view` | no | Compare separately saved thesis memos. |
+| `MEET` | `AGENDA` | `analytics` | `Portfolio` | `optional` | `view` | yes | Dated PM agenda, outcomes and escalations. |
+| `IC` | none | `analytics` | `Portfolio` | `none` | `view` | no | Printable committee report with exposures, limit checks and PM escalations. |
 | `IDEA` | `PIPE` | `analytics` | `Research` | `optional` | `view` | yes | Research pipeline funnel, stage transitions, soft-archive, and passed-idea shadow return tracker. |
 | `MACRO` | `MCR` | `analytics` | `Analytics` | `none` | `view` | yes | US Treasury yield curve, spreads, Fiscal Data, optional FRED series, FX monitor, regime notes. |
 | `MON` | `WATCH` | `analytics` | `Research` | `optional` | `view` | yes | Multi-horizon watchlists with sparklines, 52W range distance, treemap heatmaps, movers. |
@@ -94,6 +100,19 @@ Read each feature's `manifest.ts` for exact sub-pages, options, and examples.
 | `USERS` | none | `operations` | `Operations` | `none` | `admin` | core | User directory, role changes, deactivation, and optional Cloudflare Access allow list sync. |
 | `PORT` | none | `reference` | `Portfolio` | `optional` | `view` | core | Portfolio NAV, cash, short proceeds, exposure, allocations, benchmark chart, holdings, settings. |
 | `SEC` | none | `reference` | `Research` | `optional` | `view` | core | Ticker search, `DES`, `GP` price chart, `PRICE` daily closes, `FA` (as-reported + standard + `NOTES`, period options & Excel export), `FIL`, `ADD`/`EDIT`. |
+
+## From research to a committee report
+
+1. In OneDrive, copy a link for people with existing access. In `LIB NVDA`, select **Add link**, choose the document type, enter a title and paste the link. Use `LIB` with an empty ticker for a fund-wide folder. Research users and above can add or archive entries. All signed-in users can see the URLs. Archiving hides a link for everyone and leaves the original file and permissions intact.
+2. Open `HUB NVDA` to see the company's research and prior discussions. `VALS` uses the newest memo by creation time. Save a separate memo to preserve a comparison point for `DIFF`. Editing a memo in place replaces its previous contents.
+3. In `MEET NVDA`, pick the agreed meeting date. Users with trade access or higher can suggest a topic. PMs and admins record the outcome and rationale. Deferrals remain on the original agenda for reconsideration. Other outcomes are final. Trade approval stays in `TRADE`.
+4. Open `IC` to review all escalations alongside the fund's active risk limits and download a printable HTML report. Check unavailable metrics before circulating it. `THESIS IC` remains the separate memo log.
+
+Claudia stores the URL and descriptive fields in D1. It does not upload, sync or read the workbook. Use **Refresh** after another team member changes shared records. Apply migrations 0032 and 0033 before enabling these commands.
+
+### Deferred Excel integration
+
+Later, let analysts associate selected workbook cells or named ranges with valuation fields. Keep the workbook in OneDrive and let analysts choose when to publish a dated snapshot. Preserve the source link, author, currency and reporting period for each snapshot. This release has no workbook parsing, Excel add-in or MODEL command.
 
 ## Design philosophy, theme tokens, and UI rules
 

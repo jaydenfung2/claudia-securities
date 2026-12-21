@@ -30,7 +30,8 @@ export function useApi<T>(path: string | null): ApiResult<T> {
   const [tick, setTick] = useState(0);
   // Refetch when the connection comes back. Old data stays on screen meanwhile.
   const reconnects = useConnectivityStore((s) => s.reconnects);
-  const localVersion = useLocalDataStore((s) => s.version);
+  const local = path !== null && !!matchLocalRoute(path.split("?")[0]!);
+  const localVersion = useLocalDataStore((s) => local ? s.version : 0);
   const lastPath = useRef<string | null>(null);
   const lastDeps = useRef({ tick: 0, reconnects, version: localVersion });
 
@@ -47,7 +48,7 @@ export function useApi<T>(path: string | null): ApiResult<T> {
     // Only the local data version moved: refresh in the background.
     const background = samePath && prev.tick === tick && prev.reconnects === reconnects && prev.version !== localVersion;
     lastPath.current = path;
-    if (background && !matchLocalRoute(path.split("?")[0] as string)) return;
+
     if (!background) setState((s) => ({ ...s, data: samePath ? s.data : null, error: null, loading: true }));
     api
       .get<T>(path)
