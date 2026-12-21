@@ -39,6 +39,7 @@ export interface Trade {
   /** GBP per 1 unit of trade currency (0.01 for GBX, 1 for GBP). Null on legacy rows. */
   fxRate?: string | null;
   /** Settlement currency (e.g. GBP, USD). Null defaults to portfolio base currency. */
+  fxPolicy?: "topup" | "overdraft" | "funding" | null;
   settlementCurrency?: string | null;
   sizingMode?: string | null;
   execPriceSource?: string | null;
@@ -74,6 +75,7 @@ export interface TradeBody {
   settleDate?: string;
   note?: string;
   fxRate?: string;
+  fxPolicy?: "topup" | "overdraft";
   settlementCurrency?: string;
   sizingMode?: SizingMode;
   execPriceSource?: string;

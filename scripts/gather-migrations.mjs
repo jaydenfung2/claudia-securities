@@ -43,6 +43,7 @@ const LOCKED_KEYS = [
   "lib_lib_links.sql",
   "meet_meet_items.sql",
   "meet_meet_history.sql",
+  "core_fx_funding.sql",
 ];
 
 const sqlFiles = (dir) =>

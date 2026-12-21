@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { likelyInverted } from "../fxChecks";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { api, errorText, useApi, usePortfolio, type Position, type QuotesResponse, type TradeResult } from "@shared/api";
 import { noPermissionText, useHasRole } from "@shared/auth";
@@ -34,20 +35,43 @@ export default function FxTrade(_props: FeaturePageProps) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
 
-  const fetchRate = useCallback(async (ccy: string) => {
+  const [reference, setReference] = useState(0);
+  const [override, setOverride] = useState(false);
+  const [confirmedRate, setConfirmedRate] = useState(false);
+  const [rateNotice, setRateNotice] = useState("");
+  const requestId = useRef(0);
+  const rateEdited = useRef(false);
+  const fetchRate = useCallback(async (ccy: string, refresh = false) => {
+    const id = ++requestId.current;
+    rateEdited.current = false;
+    setRateNotice("");
     try {
-      const res = await api.get<QuotesResponse>(`/api/market/quotes?ids=${encodeURIComponent(`CASH:${ccy}`)}&base=${encodeURIComponent(baseCcy)}`);
+      const res = await api.get<QuotesResponse>(`/api/market/quotes?ids=${encodeURIComponent(`CASH:${ccy}`)}&base=${encodeURIComponent(baseCcy)}${refresh ? "&refresh=1" : ""}`);
       const r = res?.fx?.[ccy]?.rate ?? res?.quotes?.[`CASH:${ccy}`]?.price;
-      if (r && Number(r) > 0) setFxRate(r);
+      if (id !== requestId.current) return;
+      if (r && Number(r) > 0 && !res.fx?.[ccy]?.stale && !res.quotes?.[`CASH:${ccy}`]?.stale) {
+        setReference(Number(r));
+        if (!rateEdited.current) setFxRate(r);
+      } else setRateNotice("Live FX unavailable. Check the rate manually.");
     } catch {
-      // Allow manual entry.
+      if (id === requestId.current) setRateNotice("Live FX unavailable. Check the rate manually.");
     }
   }, [baseCcy]);
 
   useEffect(() => {
+    setReference(0);
+    setFxRate("");
+    setGbpAmount("");
+    setFxAmount("");
     void fetchRate(currency);
   }, [currency, fetchRate]);
 
+  useEffect(() => {
+    setConfirmedRate(false);
+    if (fxAmount) setGbpAmount(Number(fxRate) > 0 ? (Number(fxAmount) * Number(fxRate)).toFixed(2) : "");
+  }, [fxRate]);
+
+  useEffect(() => { setOverride(false); }, [currency, side, fxAmount, fxRate, tradeDate]);
   useWindowStatus({ source: "FX trade", rows: null, updatedAt: posRes.updatedAt });
 
   if (pError) return <ErrorState message="Could not load the portfolio." details={pError.message} onRetry={retry} />;
@@ -55,6 +79,8 @@ export default function FxTrade(_props: FeaturePageProps) {
 
   const cashBal = Number(posRes.data?.find((p) => p.exchange === "CASH" && p.symbol.toUpperCase() === currency)?.quantity ?? 0);
   const rateNum = Number(fxRate);
+  const insufficient = side === "sell" && Number(fxAmount) > Math.max(0, cashBal);
+  const inverted = likelyInverted(rateNum, reference);
   const inverse = rateNum > 0 ? (1 / rateNum).toFixed(4) : null;
 
   const onFxChange = (v: string) => {
@@ -79,6 +105,8 @@ export default function FxTrade(_props: FeaturePageProps) {
       setMsg({ kind: "error", text: `Enter a valid ${currency}/${baseCcy} FX rate.` });
       return;
     }
+    if (insufficient && !(canApprove && override)) return;
+    if (inverted && !confirmedRate) return;
     setBusy(true);
     setMsg(null);
     try {
@@ -98,6 +126,7 @@ export default function FxTrade(_props: FeaturePageProps) {
         fxRate: "1",
         settlementCurrency: baseCcy,
         execPriceSource: "fx_ticket",
+        ...(insufficient && override && canApprove ? { fxPolicy: "overdraft" } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
       setMsg({
@@ -144,8 +173,8 @@ export default function FxTrade(_props: FeaturePageProps) {
           <Select label="Currency" value={currency} onChange={setCurrency} options={CCY_OPTIONS} />
 
           <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
-            <NumberField label={`FX rate (${baseCcy} per 1 ${currency})`} value={fxRate} onChange={setFxRate} />
-            <Button type="button" onClick={() => void fetchRate(currency)}>Refresh FX</Button>
+            <NumberField label={`FX rate (${baseCcy} per 1 ${currency})`} value={fxRate} onChange={(v) => { rateEdited.current = true; setFxRate(v); }} />
+            <Button type="button" onClick={() => void fetchRate(currency, true)}>Refresh FX</Button>
             {inverse && <span className="muted" style={{ fontSize: 11, paddingBottom: 6 }}>1 {baseCcy} = {inverse} {currency}</span>}
           </div>
 
@@ -154,11 +183,20 @@ export default function FxTrade(_props: FeaturePageProps) {
             <NumberField label={`Value (${baseCcy})`} value={gbpAmount} onChange={onGbpChange} />
           </div>
 
+          {rateNotice && <span role="status">{rateNotice}</span>}
+          {inverted && <div role="alert">
+            Rate may be inverted. Expected about {reference} {baseCcy} per {currency}.
+            <Button type="button" onClick={() => setFxRate(String(reference))}>Use quoted rate</Button>
+            <label><input type="checkbox" checked={confirmedRate} onChange={(e) => setConfirmedRate(e.target.checked)} /> Keep entered rate</label>
+          </div>}
+          {insufficient && <div role="alert">Insufficient {currency} cash. Projected balance {(cashBal - Number(fxAmount)).toFixed(2)} {currency}.
+            {canApprove && <label><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> Authorise negative {currency} balance for this trade</label>}
+          </div>}
           <DateField label="Trade date" value={tradeDate} onChange={setTradeDate} max={todayUk()} />
           <TextField label="Note" value={note} onChange={setNote} maxLength={500} />
 
           <div className="ui-form-actions">
-            <Button type="submit" primary disabled={busy}>{canApprove ? "Book FX trade" : "Propose FX trade"}</Button>
+            <Button type="submit" primary disabled={busy || (inverted && !confirmedRate) || (insufficient && !(canApprove && override))}>{canApprove ? "Book FX trade" : "Propose FX trade"}</Button>
           </div>
           <FormMessage kind={msg?.kind ?? "info"}>{msg?.text ?? ""}</FormMessage>
         </form>

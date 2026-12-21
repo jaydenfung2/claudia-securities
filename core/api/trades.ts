@@ -29,6 +29,7 @@ export interface TradeListRow {
   supersedes: string | null;
   note: string | null;
   fx_rate: string | null;
+  fx_policy: "topup" | "overdraft" | "funding" | null;
   settlement_currency: string | null;
   sizing_mode: string | null;
   exec_price_source: string | null;
@@ -50,7 +51,7 @@ export interface TradeListRow {
 /** The Trade JSON shape used by every trade route. Append a WHERE clause. */
 export const TRADE_SELECT = `SELECT t.trade_id, t.portfolio_id, t.security_id, s.symbol, s.exchange, s.name, s.currency, t.side, t.quantity,
               t.price, t.fees, t.trade_date, t.settle_date, t.status, t.supersedes, t.note,
-              t.fx_rate, t.settlement_currency, t.sizing_mode, t.exec_price_source, t.linked_trade_id,
+              t.fx_rate, t.fx_policy, t.settlement_currency, t.sizing_mode, t.exec_price_source, t.linked_trade_id,
               t.created_by, u.username AS proposed_by_username, u.initials, t.created_at,
               t.approved_by, ua.username AS approved_by_username, t.approved_at,
               t.rejected_by, ur.username AS rejected_by_username, t.rejected_at, t.rejection_reason,
@@ -78,6 +79,7 @@ export const tradeJson = (r: TradeListRow) => ({
   supersedes: r.supersedes,
   note: r.note,
   fxRate: r.fx_rate,
+  fxPolicy: r.fx_policy,
   settlementCurrency: r.settlement_currency,
   sizingMode: r.sizing_mode,
   execPriceSource: r.exec_price_source,
@@ -219,6 +221,7 @@ const tradeFields = {
   settleDate: dateField.nullish(),
   note: z.string().trim().max(500).nullish(),
   fxRate: decimalField("positive").nullish(),
+  fxPolicy: z.enum(["topup", "overdraft"]).optional(),
   settlementCurrency: currencyField.nullish(),
   sizingMode: z.enum(["shares", "gbp_notional", "pct_nav", "pct_capital"]).nullish(),
   execPriceSource: z.string().trim().max(40).nullish(),
@@ -249,6 +252,7 @@ interface StoredTrade {
   supersedes: string | null;
   note: string | null;
   fx_rate: string | null;
+  fx_policy: "topup" | "overdraft" | "funding" | null;
   settlement_currency: string | null;
   sizing_mode: string | null;
   exec_price_source: string | null;
@@ -285,6 +289,7 @@ const auditShape = (t: StoredTrade) => ({
   supersedes: t.supersedes,
   note: t.note,
   fxRate: t.fx_rate,
+  fxPolicy: t.fx_policy,
   settlementCurrency: t.settlement_currency,
   sizingMode: t.sizing_mode,
   execPriceSource: t.exec_price_source,
@@ -360,6 +365,9 @@ function buildTrade(
   if (needsForeignCashLeg(sec, settlementCurrency, baseCurrency) && !fxRate) {
     throw new ApiError("bad_request", `fxRate is required when settling a ${secCcy} trade from ${secCcy} cash.`);
   }
+  if (f.fxPolicy === "topup" && (!needsForeignCashLeg(sec, settlementCurrency, baseCurrency) || !["buy", "cover"].includes(f.side))) {
+    throw new ApiError("bad_request", "Auto top-up requires a foreign cash purchase or cover.");
+  }
   const now = new Date().toISOString();
   return {
     trade_id: newId("tr"),
@@ -375,6 +383,7 @@ function buildTrade(
     supersedes,
     note: f.note || null,
     fx_rate: fxRate,
+    fx_policy: f.fxPolicy ?? null,
     settlement_currency: settlementCurrency,
     sizing_mode: f.sizingMode ?? null,
     exec_price_source: f.execPriceSource || null,
@@ -399,7 +408,7 @@ async function buildForeignCashLeg(
   createdBy: string,
   approvedBy: string,
   approvedAt: string,
-): Promise<{ leg: StoredTrade; createSecStmt: D1PreparedStatement | null; secAudit: { id: string; after: Record<string, unknown> } | null } | null> {
+): Promise<{ leg: StoredTrade; symbol: string; createSecStmt: D1PreparedStatement | null; secAudit: { id: string; after: Record<string, unknown> } | null } | null> {
   const secCcy = sec.currency.toUpperCase();
   if (!needsForeignCashLeg(sec, parent.settlement_currency, baseCurrency)) {
     return null;
@@ -458,8 +467,9 @@ async function buildForeignCashLeg(
     settle_date: parent.settle_date,
     status: "booked",
     supersedes: null,
-    note: `FX settlement for ${parent.side} ${sec.symbol}`,
+    note: `${secCcy} cash ${isOutflow ? "debit" : "credit"} — ${sec.symbol} ${parent.side}`,
     fx_rate: "1",
+    fx_policy: null,
     settlement_currency: baseCurrency,
     sizing_mode: null,
     exec_price_source: parent.exec_price_source,
@@ -473,7 +483,53 @@ async function buildForeignCashLeg(
     rejection_reason: null,
     version: 1,
   };
-  return { leg, createSecStmt, secAudit };
+  return { leg, symbol: sec.symbol, createSecStmt, secAudit };
+}
+
+/** Check net changes against the same snapshot as the position rebuild.
+ * A pre-existing deficit may improve or stay flat without a fresh override. */
+async function planCash(
+  db: D1Database, pid: string, removed: StoredTrade[], parent?: StoredTrade,
+  cash?: Awaited<ReturnType<typeof buildForeignCashLeg>>,
+): Promise<StoredTrade[]> {
+  const legs = cash ? [cash.leg] : [];
+  const changes = new Map<string, ReturnType<typeof parseDecimal>>();
+  function apply(t: StoredTrade, reverse: boolean) {
+    const current = changes.get(t.security_id) ?? parseDecimal("0");
+    const credit = t.side === "buy" || t.side === "cover";
+    changes.set(t.security_id, (credit !== reverse ? add : sub)(current, parseDecimal(t.quantity)));
+  }
+  for (const t of removed) apply(t, true);
+  if (parent) apply(parent, false);
+  for (const t of legs) apply(t, false);
+  const { results } = await db.prepare(
+    `SELECT s.security_id, s.symbol, p.quantity FROM securities s
+       LEFT JOIN positions p ON p.security_id = s.security_id AND p.portfolio_id = ?
+       WHERE s.exchange = 'CASH'`,
+  ).bind(pid).all<{ security_id: string; symbol: string; quantity: string | null }>();
+  // A currency first used by this trade is only inserted in the upcoming atomic batch.
+  if (cash?.secAudit) results.push({ security_id: cash.leg.security_id, symbol: parent!.settlement_currency!, quantity: null });
+  for (const row of results) {
+    const delta = changes.get(row.security_id);
+    if (!delta || sign(delta) >= 0) continue;
+    const balance = parseDecimal(row.quantity ?? "0");
+    const remaining = add(balance, delta);
+    if (sign(remaining) >= 0) continue;
+    if (parent?.fx_policy === "topup" && cash?.leg.security_id === row.security_id) {
+      // Fund only this purchase, never silently repay a historical overdraft.
+      const required = parseDecimal(cash.leg.quantity);
+      const gap = sub(parseDecimal("0"), remaining);
+      const amount = sign(sub(gap, required)) > 0 ? required : gap;
+      if (sign(add(remaining, amount)) >= 0 || sign(sub(add(remaining, amount), balance)) >= 0) {
+        legs.unshift({ ...cash.leg, trade_id: newId("tr"), side: "buy", quantity: formatDecimal(amount),
+          fx_policy: "funding", note: `${row.symbol} cash top-up — ${cash.symbol}` });
+        continue;
+      }
+    }
+    if (parent?.fx_policy === "overdraft" && (cash?.leg.security_id === row.security_id || parent.security_id === row.security_id)) continue;
+    throw new ApiError("bad_request", `Insufficient ${row.symbol} cash. This would leave ${formatDecimal(remaining)} ${row.symbol}. Fund the balance first or change settlement.`);
+  }
+  return legs;
 }
 
 /** Optional INSERT OR IGNORE fill logs into prices_daily and fx_daily (no audit rows). */
@@ -514,14 +570,14 @@ const insertTradeStatement = (db: D1Database, t: StoredTrade) =>
   db
     .prepare(
       `INSERT INTO trades (trade_id, portfolio_id, security_id, side, quantity, price, fees, trade_date, settle_date,
-                           status, supersedes, note, fx_rate, settlement_currency, sizing_mode, exec_price_source,
+                           status, supersedes, note, fx_rate, fx_policy, settlement_currency, sizing_mode, exec_price_source,
                            linked_trade_id, created_by, created_at, approved_by, approved_at,
                            rejected_by, rejected_at, rejection_reason, version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       t.trade_id, t.portfolio_id, t.security_id, t.side, t.quantity, t.price, t.fees, t.trade_date, t.settle_date,
-      t.status, t.supersedes, t.note, t.fx_rate, t.settlement_currency, t.sizing_mode, t.exec_price_source,
+      t.status, t.supersedes, t.note, t.fx_rate, t.fx_policy, t.settlement_currency, t.sizing_mode, t.exec_price_source,
       t.linked_trade_id, t.created_by, t.created_at, t.approved_by, t.approved_at,
       t.rejected_by, t.rejected_at, t.rejection_reason, t.version,
     );
@@ -587,6 +643,7 @@ tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
   const baseCurrency = await requirePortfolioBaseCurrency(db, pid);
   const sec = await requireActiveSecurity(db, body.securityId);
 
+  if (!canSignOff && body.fxPolicy === "overdraft") throw new ApiError("forbidden", "Only PMs and admins can authorise a negative FX balance.");
   if (!canSignOff) {
     const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "proposed");
     await db.batch([
@@ -601,9 +658,10 @@ tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
 
   const trade = await withGuardRetry(async () => {
     const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "booked");
-    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId, userId, t.approved_at!);
-    const extraInputs = cashLeg ? [toInput(t), toInput(cashLeg.leg)] : [toInput(t)];
     const fp = await fingerprint(db, pid);
+    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId, userId, t.approved_at!);
+    const legs = await planCash(db, pid, [], t, cashLeg);
+    const extraInputs = [toInput(t), ...legs.map(toInput)];
     const rebuild = await rebuildPositionStatements(db, pid, extraInputs);
     const batch: D1PreparedStatement[] = [snapshotGuard(db, pid, fp)];
     if (cashLeg?.createSecStmt && cashLeg.secAudit) {
@@ -616,7 +674,7 @@ tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
       );
     }
     batch.push(insertTradeStatement(db, t));
-    if (cashLeg) batch.push(insertTradeStatement(db, cashLeg.leg));
+    for (const leg of legs) batch.push(insertTradeStatement(db, leg));
     batch.push(
       ...rebuild,
       ...fillLogStatements(db, t, sec, baseCurrency),
@@ -625,11 +683,11 @@ tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
         after: auditShape(t), requestId: c.var.requestId,
       }),
     );
-    if (cashLeg) {
+    for (const leg of legs) {
       batch.push(
         auditStatement(db, {
-          userId, feature: "trade", action: "create", tableName: "trades", recordId: cashLeg.leg.trade_id,
-          after: auditShape(cashLeg.leg), requestId: c.var.requestId,
+          userId, feature: "trade", action: "create", tableName: "trades", recordId: leg.trade_id,
+          after: auditShape(leg), requestId: c.var.requestId,
         }),
       );
     }
@@ -657,10 +715,11 @@ tradesWriteApp.post("/:id/trades/:tradeId/approve", requireRole("pm"), async (c)
     const sec = await requireActiveSecurity(db, cur.security_id);
     const now = new Date().toISOString();
     const next: StoredTrade = { ...cur, status: "booked", approved_by: userId, approved_at: now, version: cur.version + 1 };
+    const fp = await fingerprint(db, pid);
     const cashLeg = await buildForeignCashLeg(db, next, sec, baseCurrency, cur.created_by, userId, now);
     const overrides = new Map<string, TradeStatus>([[cur.trade_id, "booked"]]);
-    const extraInputs = cashLeg ? [toInput(cashLeg.leg)] : [];
-    const fp = await fingerprint(db, pid);
+    const legs = await planCash(db, pid, [], next, cashLeg);
+    const extraInputs = [...legs.map(toInput)];
     const rebuild = await rebuildPositionStatements(db, pid, extraInputs, overrides);
     const batch: D1PreparedStatement[] = [
       snapshotGuard(db, pid, fp),
@@ -682,7 +741,7 @@ tradesWriteApp.post("/:id/trades/:tradeId/approve", requireRole("pm"), async (c)
         }),
       );
     }
-    if (cashLeg) batch.push(insertTradeStatement(db, cashLeg.leg));
+    for (const leg of legs) batch.push(insertTradeStatement(db, leg));
     batch.push(
       ...rebuild,
       ...fillLogStatements(db, next, sec, baseCurrency),
@@ -691,11 +750,11 @@ tradesWriteApp.post("/:id/trades/:tradeId/approve", requireRole("pm"), async (c)
         before: auditShape(cur), after: auditShape(next), requestId: c.var.requestId,
       }),
     );
-    if (cashLeg) {
+    for (const leg of legs) {
       batch.push(
         auditStatement(db, {
-          userId, feature: "trade", action: "create", tableName: "trades", recordId: cashLeg.leg.trade_id,
-          after: auditShape(cashLeg.leg), requestId: c.var.requestId,
+          userId, feature: "trade", action: "create", tableName: "trades", recordId: leg.trade_id,
+          after: auditShape(leg), requestId: c.var.requestId,
         }),
       );
     }
@@ -765,13 +824,15 @@ tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("pm"), async (c) =
   const trade = await withGuardRetry(async () => {
     const old = await loadTrade(db, pid, oldId);
     assertBooked(old, body.version);
+    if (old.linked_trade_id) throw new ApiError("bad_request", "Amend the parent trade instead.");
     const oldLinked = await loadLinkedBookedTrades(db, pid, old.trade_id);
     const t = buildTrade(body, pid, userId, old.trade_id, sec, baseCurrency, "booked");
+    const fp = await fingerprint(db, pid);
     const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId, userId, t.approved_at!);
     const overrides = new Map<string, TradeStatus>([[old.trade_id, "amended"]]);
     for (const l of oldLinked) overrides.set(l.trade_id, "amended");
-    const extraInputs = cashLeg ? [toInput(t), toInput(cashLeg.leg)] : [toInput(t)];
-    const fp = await fingerprint(db, pid);
+    const legs = await planCash(db, pid, [old, ...oldLinked], t, cashLeg);
+    const extraInputs = [toInput(t), ...legs.map(toInput)];
     const rebuild = await rebuildPositionStatements(db, pid, extraInputs, overrides);
     const oldAfter: StoredTrade = { ...old, status: "amended", version: old.version + 1 };
     const batch: D1PreparedStatement[] = [
@@ -799,7 +860,7 @@ tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("pm"), async (c) =
       );
     }
     batch.push(insertTradeStatement(db, t));
-    if (cashLeg) batch.push(insertTradeStatement(db, cashLeg.leg));
+    for (const leg of legs) batch.push(insertTradeStatement(db, leg));
     batch.push(
       ...rebuild,
       ...fillLogStatements(db, t, sec, baseCurrency),
@@ -822,11 +883,11 @@ tradesWriteApp.post("/:id/trades/:tradeId/amend", requireRole("pm"), async (c) =
         after: auditShape(t), requestId: c.var.requestId,
       }),
     );
-    if (cashLeg) {
+    for (const leg of legs) {
       batch.push(
         auditStatement(db, {
-          userId, feature: "trade", action: "create", tableName: "trades", recordId: cashLeg.leg.trade_id,
-          after: auditShape(cashLeg.leg), requestId: c.var.requestId,
+          userId, feature: "trade", action: "create", tableName: "trades", recordId: leg.trade_id,
+          after: auditShape(leg), requestId: c.var.requestId,
         }),
       );
     }
@@ -872,10 +933,12 @@ tradesWriteApp.post("/:id/trades/:tradeId/cancel", requireRole("trade"), async (
       throw new ApiError("forbidden", "Your role cannot do this. Needs pm.");
     }
     if (cur.version !== body.version) throw conflictError();
+    if (cur.linked_trade_id) throw new ApiError("bad_request", "Cancel the parent trade instead.");
     const linked = await loadLinkedBookedTrades(db, pid, cur.trade_id);
     const overrides = new Map<string, TradeStatus>([[cur.trade_id, "cancelled"]]);
     for (const l of linked) overrides.set(l.trade_id, "cancelled");
     const fp = await fingerprint(db, pid);
+    await planCash(db, pid, [cur, ...linked]);
     const rebuild = await rebuildPositionStatements(db, pid, [], overrides);
     const after: StoredTrade = { ...cur, status: "cancelled", version: cur.version + 1 };
     const batch: D1PreparedStatement[] = [

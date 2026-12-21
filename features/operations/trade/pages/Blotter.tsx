@@ -151,7 +151,7 @@ export default function Blotter({ ticker, options }: FeaturePageProps) {
             <Button onClick={() => { setCancelling(t.tradeId); setMessage(null); }}>Withdraw</Button>
           );
         }
-        if (t.status !== "booked" || !canApprove) return null;
+        if (t.status !== "booked" || t.linkedTradeId || !canApprove) return null;
         if (cancelling === t.tradeId) {
           return (
             <span>

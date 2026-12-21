@@ -88,6 +88,12 @@ describe("quotes", () => {
     expect(count("/quote")).toBe(2);
   });
 
+  it("bypasses fresh provider caches on explicit ticket refresh", async () => {
+    await get("/api/market/quotes", "ids=XNAS:NVDA");
+    await get("/api/market/quotes", "ids=XNAS:NVDA&refresh=1");
+    expect(count("/quote")).toBe(2);
+  });
+
   it("serves a stale quote when the network fails", async () => {
     await get("/api/market/quotes", "ids=XNAS:NVDA&base=USD");
     h.clock.now = new Date(h.clock.now.getTime() + 3 * 3600 * 1000);

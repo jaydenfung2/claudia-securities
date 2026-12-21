@@ -143,6 +143,8 @@ export function evaluatePortfolio(input: EvaluatePortfolioInput): PortfolioValua
     const notionalLocal = qty * pxLocal;
 
     const isLinkedSettlement = isCash && Boolean(t.linkedTradeId);
+    // Linked FX purchases fund the debit. Charge base cash exactly once, even if the debit sorts first.
+    if (isLinkedSettlement && t.fxPolicy === "funding") freeCashGbp -= notionalGbp;
     const settlesHome =
       !isLinkedSettlement &&
       (isCash ||

@@ -932,6 +932,7 @@ export default function SignOff({ ticker }: FeaturePageProps) {
                       <span className="tso-kv__label">Settlement ccy</span>
                       <span className="tso-kv__val">
                         {selectedItem.trade.settlementCurrency ?? inspector.base}
+                        {selectedItem.trade.fxPolicy === "topup" && ` + auto top-up from ${inspector.base}`}
                       </span>
                     </div>
                     <div className="tso-kv__item">

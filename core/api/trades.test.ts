@@ -329,6 +329,7 @@ describe("portfolio settings PATCH and trade FX settlement", () => {
       fees: "5",
       fxRate: "0.78",
       settlementCurrency: "USD",
+      fxPolicy: "overdraft",
       sizingMode: "gbp_notional",
       execPriceSource: "yahoo",
     });
@@ -355,9 +356,9 @@ describe("portfolio settings PATCH and trade FX settlement", () => {
   });
 
   it("replaces the linked CASH:USD leg on amend", async () => {
-    const first = (await book({ quantity: "2", price: "100", fxRate: "0.78", settlementCurrency: "USD" })).json.trade;
+    const first = (await book({ quantity: "2", price: "100", fxRate: "0.78", settlementCurrency: "USD", fxPolicy: "overdraft" })).json.trade;
     const amendRes = await call("POST", `${PF}/trades/${first.tradeId}/amend`, {
-      body: buy({ version: 1, quantity: "3", price: "110", fxRate: "0.80", settlementCurrency: "USD" }),
+      body: buy({ version: 1, quantity: "3", price: "110", fxRate: "0.80", settlementCurrency: "USD", fxPolicy: "overdraft" }),
     });
     expect(amendRes.status).toBe(201);
     const positions = (await call("GET", `${PF}/positions`)).json;
@@ -370,7 +371,7 @@ describe("trade proposal and PM sign-off workflow", () => {
   it("trade role proposes without moving positions, PM approves and books linked FX leg with usernames", async () => {
     const prop = await call("POST", `${PF}/trades`, {
       as: "trade",
-      body: buy({ quantity: "2", price: "100", fees: "5", fxRate: "0.78", settlementCurrency: "USD" }),
+      body: buy({ quantity: "2", price: "100", fees: "5", fxRate: "0.78", settlementCurrency: "USD", fxPolicy: "topup" }),
     });
     expect(prop.status).toBe(201);
     expect(prop.json.trade).toMatchObject({
@@ -399,7 +400,7 @@ describe("trade proposal and PM sign-off workflow", () => {
     expect(typeof appRes.json.trade.approvedAt).toBe("string");
     const positions = (await call("GET", `${PF}/positions`)).json;
     expect(positions.find((p: { symbol: string }) => p.symbol === "MSFT")).toMatchObject({ quantity: "2", avgCost: "100", realisedPnl: "-5" });
-    expect(positions.find((p: { symbol: string }) => p.symbol === "USD")).toMatchObject({ quantity: "-205", avgCost: "0.78" });
+    expect(rows("SELECT quantity FROM trades WHERE fx_policy = 'funding'")).toEqual([{ quantity: "205" }]);
     expect(count("prices_daily")).toBe(1);
 
     // Trader cannot amend or cancel a booked trade.
@@ -428,5 +429,43 @@ describe("trade proposal and PM sign-off workflow", () => {
     expect(w.status).toBe(200);
     expect(w.json.trade).toMatchObject({ status: "cancelled", proposedBy: "trader", version: 2 });
     expect((await call("GET", `${PF}/positions`)).json).toEqual([]);
+  });
+});
+
+describe("FX funding controls", () => {
+  const order = { quantity: "0.045274", price: "141.22", fxRate: "0.78181", settlementCurrency: "USD" };
+  it("blocks an unfunded debit and trader overrides, including at approval", async () => {
+    expect((await book(order)).status).toBe(400);
+    expect(count("trades")).toBe(0);
+    expect((await call("POST", PF + "/trades", { as: "trade", body: buy({ ...order, fxPolicy: "overdraft" }) })).status).toBe(403);
+    const prop = await call("POST", PF + "/trades", { as: "trade", body: buy(order) });
+    expect((await call("POST", PF + "/trades/" + prop.json.trade.tradeId + "/approve", { body: { version: 1 } })).status).toBe(400);
+    expect(rows("SELECT status FROM trades")).toEqual([{ status: "proposed" }]);
+  });
+  it("preserves a pre-existing deficit and prevents independent edits of automatic legs", async () => {
+    await book({ ...order, fxPolicy: "overdraft" });
+    const r = await book({ ...order, fxPolicy: "topup" });
+    expect(r.status).toBe(201);
+    expect(rows("SELECT quantity FROM positions WHERE security_id = 'sec_cash_usd'")).toEqual([{ quantity: "-6.39359428" }]);
+    const funding = rows("SELECT trade_id FROM trades WHERE fx_policy = 'funding'")[0]!;
+    const path = PF + "/trades/" + funding.trade_id;
+    expect((await call("POST", path + "/cancel", { body: { version: 1 } })).status).toBe(400);
+    expect((await call("POST", path + "/amend", { body: buy({ version: 1 }) })).status).toBe(400);
+  });
+
+  it("funds just the missing amount and reverses both legs together", async () => {
+    ctx.raw.exec("INSERT INTO securities (security_id,symbol,exchange,name,asset_class,currency) VALUES ('usd','USD','CASH','USD Cash','cash','GBP')");
+    const deposit = await book({ securityId: "usd", quantity: "1", price: "0.78" });
+    expect((await book({ securityId: "usd", side: "sell", quantity: "2" })).status).toBe(400);
+    const r = await book({ ...order, fxPolicy: "topup" });
+    expect(r.status).toBe(201);
+    expect(rows("SELECT quantity FROM trades WHERE fx_policy = 'funding'")).toEqual([{ quantity: "5.39359428" }]);
+    const cancel = (id: string) => call("POST", PF + "/trades/" + id + "/cancel", { body: { version: 1 } });
+    expect((await cancel(deposit.json.trade.tradeId)).status).toBe(400);
+    const amend = await call("POST", PF + "/trades/" + r.json.trade.tradeId + "/amend", { body: buy({ ...order, fxPolicy: "topup", version: 1, fees: "1" }) });
+    expect(amend.status).toBe(201);
+    expect(rows("SELECT quantity FROM trades WHERE fx_policy = 'funding' AND status = 'booked'")).toEqual([{ quantity: "6.39359428" }]);
+    expect((await cancel(amend.json.trade.tradeId)).status).toBe(200);
+    expect(rows("SELECT quantity FROM positions WHERE security_id = 'usd'")).toEqual([{ quantity: "1" }]);
   });
 });

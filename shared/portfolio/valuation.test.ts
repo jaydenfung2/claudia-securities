@@ -89,6 +89,13 @@ describe("evaluatePortfolio", () => {
       trades: [fxBuy, eqBuy, cashLeg],
       fx: { USD: { rate: "0.80", asOf: "2026-12-03T00:00:00Z", source: "yahoo", stale: false } },
     });
+    const partial = evaluatePortfolio({
+      startingCapital: 10000,
+      trades: [{ ...fxBuy, quantity: "50" }, eqBuy, cashLeg,
+        { ...cashLeg, tradeId: "c3", side: "buy", quantity: "150", fxPolicy: "funding" }],
+    });
+    expect(partial.freeCashGbp).toBeCloseTo(10000 - 50 * 0.78 - 150 * 0.8);
+    expect(partial.foreignCashGbp).toBeCloseTo(0);
     expect(v.cashPositions).toHaveLength(1);
     expect(v.cashPositions[0]?.quantity).toBe(800);
     expect(v.foreignCashGbp).toBeCloseTo(640, 2);

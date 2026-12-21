@@ -74,6 +74,7 @@ const quoteJson = (q: ProviderQuote, stale: boolean, source: "twelvedata" | "yah
 });
 
 async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
+  const refresh = query.get("refresh") === "1";
   const ids = [...new Set((query.get("ids") ?? "").split(",").map((s) => s.trim()).filter((s) => s !== ""))];
   if (ids.length < 1 || ids.length > 100) throw new ApiError(400, "bad_request", "ids must list 1 to 100 security ids.");
   const rawBase = (query.get("base") ?? "GBP").trim();
@@ -97,6 +98,8 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
   const secs: SecRow[] = [];
   for (const { id, listing } of resolved) {
     if (listing) secs.push({ security_id: id, price_id: listing.securityId, symbol: listing.symbol, exchange: listing.exchange, currency: listing.currency });
+    // FX tickets need a reference rate before the first cash holding has been created.
+    else if (/^CASH:[A-Z]{3}$/.test(id)) secs.push({ security_id: id, price_id: null, symbol: id.slice(5), exchange: "CASH", currency: base });
   }
   const byId = new Map(secs.map((s) => [s.security_id, s]));
 
@@ -138,7 +141,7 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
   const tdStamps = await Promise.all(tdLookupSecs.map((sec) => getStamped<ProviderQuote>(cache, quoteKey(sec))));
   tdLookupSecs.forEach((sec, idx) => {
     const stamped = tdStamps[idx] ?? null;
-    if (stamped && isFresh(stamped, nowMs)) quotes[sec.security_id] = quoteJson(stamped.value, false, "twelvedata");
+    if (!refresh && stamped && isFresh(stamped, nowMs)) quotes[sec.security_id] = quoteJson(stamped.value, false, "twelvedata");
     else misses.push({ sec, stale: stamped });
   });
 
@@ -184,7 +187,7 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
       if (!sec) return;
       const yKey = yahooQuoteKey(sec);
       const stamped = await getStamped<ProviderQuote>(cache, yKey);
-      if (stamped && isFresh(stamped, nowMs)) {
+      if (!refresh && stamped && isFresh(stamped, nowMs)) {
         quotes[id] = quoteJson(stamped.value, false, "yahoo");
         fallback.delete(id);
         return;
@@ -235,7 +238,7 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
     const fxStamps = await Promise.all(fxNeeded.map((ccy) => getStamped<ProviderFxRate>(cache, fxKey(ccy))));
     fxNeeded.forEach((ccy, idx) => {
       const stamped = fxStamps[idx] ?? null;
-      if (stamped && isFresh(stamped, nowMs)) fx[ccy] = { ...stamped.value, source: "twelvedata", stale: false };
+      if (!refresh && stamped && isFresh(stamped, nowMs)) fx[ccy] = { ...stamped.value, source: "twelvedata", stale: false };
       else fxMisses.push({ ccy, stale: stamped });
     });
   }
@@ -269,7 +272,7 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
     fxYahooNeeded.map(async (ccy) => {
       const yKey = yahooFxKey(ccy);
       const stamped = await getStamped<ProviderFxRate>(cache, yKey);
-      if (stamped && isFresh(stamped, nowMs)) {
+      if (!refresh && stamped && isFresh(stamped, nowMs)) {
         fx[ccy] = { ...stamped.value, source: "yahoo", stale: false };
         return;
       }

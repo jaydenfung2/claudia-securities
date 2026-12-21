@@ -145,6 +145,40 @@ describe("TRADE book page", () => {
     expect(post?.body).toMatchObject({ settlementCurrency: "USD" });
   });
 
+  it("refreshes a manually edited price and blocks an unfunded purchase until top-up is selected", async () => {
+    const { calls } = mockFetch(bookRoutes([
+      ["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: trade(), position: position() } })],
+    ]));
+    render(<Book {...props({ ticker: "MSFT" })} />);
+    const price = await screen.findByLabelText("Price (USD)") as HTMLInputElement;
+    await waitFor(() => expect(price.value).toBe("400"));
+    await userEvent.clear(price);
+    await userEvent.type(price, "399");
+    await userEvent.click(screen.getByRole("button", { name: "Get live quote" }));
+    await waitFor(() => expect(price.value).toBe("400"));
+    await userEvent.type(screen.getByLabelText("Quantity"), "1");
+    await userEvent.click(screen.getByRole("button", { name: /Use USD balance/ }));
+    expect(screen.getByText(/Insufficient USD cash/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Book" }));
+    expect(calls.some(c => c.method === "POST")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: /Use USD .*auto top-up/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Book" }));
+    await waitFor(() => expect(calls.find(c => c.method === "POST")?.body).toMatchObject({ settlementCurrency: "USD", fxPolicy: "topup" }));
+  });
+
+  it("retains a manual price when a refresh returns only stale data", async () => {
+    const stale = quoteResp();
+    stale.quotes.s1.stale = true;
+    mockFetch(bookRoutes([["GET /api/market/quotes", stale]]));
+    render(<Book {...props({ ticker: "MSFT" })} />);
+    await screen.findByText(/Live quote unavailable/);
+    const price = screen.getByLabelText("Price (USD)") as HTMLInputElement;
+    await userEvent.type(price, "391");
+    await userEvent.click(screen.getByRole("button", { name: "Get live quote" }));
+    await screen.findByText(/Live quote unavailable/);
+    expect(price.value).toBe("391");
+  });
+
   it("checks the form before sending", async () => {
     const { calls } = mockFetch(bookRoutes());
     render(<Book {...props({ ticker: "MSFT" })} />);
@@ -178,6 +212,11 @@ describe("TRADE FX page", () => {
     ]);
     render(<FxTrade {...props()} />);
     await waitFor(() => expect((screen.getByLabelText("FX rate (GBP per 1 USD)") as HTMLInputElement).value).toBe("0.78"));
+    const rate = screen.getByLabelText("FX rate (GBP per 1 USD)");
+    await userEvent.clear(rate);
+    await userEvent.type(rate, "1.279");
+    expect(screen.getByText(/Rate may be inverted/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Use quoted rate" }));
     await userEvent.type(screen.getByLabelText("Amount (USD)"), "1000");
     await waitFor(() => expect((screen.getByLabelText("Value (GBP)") as HTMLInputElement).value).toBe("780.00"));
     await userEvent.click(screen.getByRole("button", { name: "Book FX trade" }));

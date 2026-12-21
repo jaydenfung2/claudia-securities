@@ -1,3 +1,4 @@
+import { likelyInverted } from "./fxChecks";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   api,
@@ -91,8 +92,8 @@ export function TradeForm({
   const [gbpNotionalInput, setGbpNotionalInput] = useState("");
   const [pctNavInput, setPctNavInput] = useState("");
   const [pctCapInput, setPctCapInput] = useState("");
-  const [settlementMode, setSettlementMode] = useState<"home" | "fx">(
-    amending?.settlementCurrency && amending.settlementCurrency !== baseCurrency ? "fx" : "home",
+  const [settlementMode, setSettlementMode] = useState<"home" | "fx" | "topup">(
+    amending?.fxPolicy === "topup" ? "topup" : amending?.settlementCurrency && amending.settlementCurrency !== baseCurrency ? "fx" : "home",
   );
   const [fees, setFees] = useState(amending && amending.fees !== "0" ? amending.fees : "");
   const [tradeDate, setTradeDate] = useState(amending?.tradeDate ?? todayUk());
@@ -105,6 +106,12 @@ export function TradeForm({
   const [riskLimits, setRiskLimits] = useState<RiskLimitLite[]>([]);
   const [positionsSnap, setPositionsSnap] = useState<Position[]>([]);
   const [tradesSnap, setTradesSnap] = useState<Trade[]>([]);
+  const [quoteInfo, setQuoteInfo] = useState("");
+  const [referenceFx, setReferenceFx] = useState(0);
+  const [overdraft, setOverdraft] = useState(false);
+  const lookup = useRef(0);
+  const manualPrice = useRef(false);
+  const manualFx = useRef(false);
   const touchedSecurity = useRef(false);
   const lastFetchedId = useRef<string | null>(null);
 
@@ -173,24 +180,36 @@ export function TradeForm({
     async (sec: SecurityHit, force = false) => {
       if (!force && lastFetchedId.current === sec.securityId) return;
       lastFetchedId.current = sec.securityId;
+      setOverdraft(false);
+      const request = ++lookup.current;
+      manualPrice.current = false;
+      manualFx.current = false;
+      setQuoteInfo("");
       setQuoteLoading(true);
       try {
         const res = await api.get<QuotesResponse>(
-          `/api/market/quotes?ids=${encodeURIComponent(sec.securityId)}&base=${encodeURIComponent(baseCurrency)}`,
+          `/api/market/quotes?ids=${encodeURIComponent(sec.securityId)}&base=${encodeURIComponent(baseCurrency)}${force ? "&refresh=1" : ""}`,
         );
+        if (request !== lookup.current) return;
         const q = res?.quotes?.[sec.securityId];
-        if (q && Number(q.price) > 0) {
+        if (!q || !(Number(q.price) > 0) || q.currency.toUpperCase() !== sec.currency.toUpperCase() || q.stale || q.source === "manual") {
+          setQuoteInfo("Live quote unavailable. Price unchanged. Enter a price or retry.");
+        } else if (!manualPrice.current) {
+          setQuoteInfo(`${q.marketOpen === false ? "Market closed · " : ""}As of ${new Date(q.asOf).toLocaleString("en-GB", { timeZone: "Europe/London" })} UK`);
           setPrice(q.price);
           setExecPriceSource(q.source);
         }
         const c = sec.currency.toUpperCase();
         if (c === baseCurrency.toUpperCase()) setFxRate("1");
         else if (c === "GBX" && baseCurrency.toUpperCase() === "GBP") setFxRate("0.01");
-        else if (res?.fx?.[c]?.rate) setFxRate(res.fx[c]!.rate);
+        else if (res?.fx?.[c]?.rate) {
+          setReferenceFx(Number(res.fx[c]!.rate));
+          if (!manualFx.current && !res.fx[c]!.stale) setFxRate(res.fx[c]!.rate);
+        }
       } catch {
-        // Leave existing values editable on quote lookup error.
+        if (request === lookup.current) setQuoteInfo("Quote lookup failed. Price unchanged. Enter a price or retry.");
       } finally {
-        setQuoteLoading(false);
+        if (request === lookup.current) setQuoteLoading(false);
       }
     },
     [baseCurrency],
@@ -205,6 +224,7 @@ export function TradeForm({
   }, [security, amending, baseCurrency, fetchLiveQuote]);
 
   const syncFromSizing = (mode: SizingMode, raw: string) => {
+    setOverdraft(false);
     setPending(null);
     setSizingMode(mode);
     if (mode === "shares") setQuantity(raw);
@@ -251,6 +271,16 @@ export function TradeForm({
     if (sizingMode !== "pct_capital") setPctCapInput(cleanDec(res.pctCapital, 2));
   }, [price, fxNum, sizingMode, portfolioSnap.totalNavGbp, portfolioSnap.startingCapitalGbp]);
 
+  const outflow = side === "buy" || side === "cover";
+  const fromFx = isForeign && settlementMode !== "home" && outflow;
+  const topup = fromFx && settlementMode === "topup";
+  const required = (Number(quantity) * Number(price) + Number(fees)) || 0;
+  const available = heldForeignCash - tradesSnap.reduce((sum, t) =>
+    amending && t.linkedTradeId === amending.tradeId && t.status === "booked" && t.symbol === secCcy
+      ? sum + (t.side === "buy" ? 1 : -1) * Number(t.quantity) : sum, 0);
+  const gap = Math.max(0, required - Math.max(0, available));
+  const shortfall = fromFx && gap > 1e-9 && !topup;
+  const inverted = isForeign && likelyInverted(fxNum, referenceFx);
   const fingerprint = JSON.stringify([side, security?.securityId, quantity, price, fxRate, settlementMode, fees, tradeDate, settleDate, note]);
 
   const impact = useMemo(() => {
@@ -264,9 +294,9 @@ export function TradeForm({
     const basic = computePreTradeImpact(curPos, side, qtyNum, pxNum * effFx, Math.max(portfolioSnap.grossExposureGbp, portfolioSnap.totalNavGbp), riskLimits);
     if (!basic) return null;
     const feesGbp = (Number(fees) || 0) * effFx;
-    const useFxCash = isForeign && settlementMode === "fx";
+    const useFxCash = isForeign && settlementMode !== "home";
     const postFreeCash = useFxCash
-      ? portfolioSnap.freeCashGbp
+      ? portfolioSnap.freeCashGbp - (topup ? gap * effFx : 0)
       : side === "buy"
         ? portfolioSnap.freeCashGbp - gbpNotional - feesGbp
         : side === "sell"
@@ -294,7 +324,7 @@ export function TradeForm({
       postNetPct: (postNet / nav) * 100,
       postWeightNavPct: (Math.abs(newVal) / nav) * 100,
     };
-  }, [security, quantity, price, fxNum, positionsSnap, side, fees, isForeign, settlementMode, portfolioSnap, riskLimits]);
+  }, [security, quantity, price, fxNum, positionsSnap, side, fees, isForeign, settlementMode, portfolioSnap, riskLimits, gap, topup]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -304,6 +334,7 @@ export function TradeForm({
     if (!(Number(quantity) > 0)) return fail("Enter a quantity above zero.");
     if (price === "" || price === "." || !Number.isFinite(Number(price))) return fail("Enter a price.");
     if (isForeign && !(Number(fxRate) > 0)) return fail(`Enter a valid ${secCcy} to ${baseCurrency} FX rate.`);
+    if (shortfall && !(canApprove && overdraft)) return fail("Insufficient foreign cash. Choose conversion or auto top-up.");
     if (tradeDate === "") return fail("Enter a trade date.");
     if (tradeDate > todayUk()) return fail("Trade date cannot be in the future.");
     if (settleDate !== "" && settleDate < tradeDate) return fail("Settle date cannot be before the trade date.");
@@ -334,7 +365,8 @@ export function TradeForm({
         price,
         tradeDate,
         fxRate: effectiveFx,
-        settlementCurrency: isForeign && settlementMode === "fx" ? secCcy : baseCurrency,
+        settlementCurrency: isForeign && settlementMode !== "home" ? secCcy : baseCurrency,
+        ...(topup ? { fxPolicy: "topup" as const } : shortfall && overdraft && canApprove ? { fxPolicy: "overdraft" as const } : {}),
         sizingMode,
         execPriceSource: execPriceSource || "manual",
         ...(fees !== "" ? { fees } : {}),
@@ -349,6 +381,8 @@ export function TradeForm({
       setPending(null);
       setMessage({ kind: "success", text: confirmationText(verb, result.trade, result.position) });
       if (!amending) {
+        setOverdraft(false);
+        void api.get<Position[]>(`/api/portfolio/${encodeURIComponent(portfolioId)}/positions?all=1`).then(setPositionsSnap).catch(() => undefined);
         setQuantity("");
         setGbpNotionalInput("");
         setPctNavInput("");
@@ -372,6 +406,7 @@ export function TradeForm({
 
   const edited = <T,>(set: (v: T) => void) => (v: T) => {
     setPending(null);
+    setOverdraft(false);
     set(v);
   };
 
@@ -387,7 +422,7 @@ export function TradeForm({
             type="button"
             className={side === s.value ? "rs-on" : ""}
             aria-pressed={side === s.value}
-            onClick={() => edited(setSide)(s.value)}
+            onClick={() => { if (settlementMode === "topup") setSettlementMode("home"); edited(setSide)(s.value); }}
           >
             {s.label}
           </Button>
@@ -399,6 +434,13 @@ export function TradeForm({
         onChange={(s) => {
           touchedSecurity.current = true;
           lastFetchedId.current = null;
+          ++lookup.current;
+          setQuoteLoading(false);
+          setQuoteInfo("");
+          setReferenceFx(0);
+          setPrice("");
+          setExecPriceSource("manual");
+          setFxRate("");
           setSettlementMode("home");
           edited(setSecurity)(s);
         }}
@@ -411,15 +453,16 @@ export function TradeForm({
           label={`Price (${secCcy})`}
           value={price}
           onChange={(v) => {
+            manualPrice.current = true;
+            setQuoteInfo("");
             setExecPriceSource("manual");
             edited(setPrice)(v);
           }}
         />
-        {security && (
-          <Button type="button" disabled={quoteLoading} onClick={() => void fetchLiveQuote(security, true)}>
-            {quoteLoading ? "Loading…" : "Refresh quote"}
-          </Button>
-        )}
+        <Button type="button" disabled={!security || quoteLoading} onClick={() => security && void fetchLiveQuote(security, true)}>
+          {quoteLoading ? "Fetching quote…" : "Get live quote"}
+        </Button>
+        {quoteInfo && <span role="status" className="muted">{quoteInfo}</span>}
         <span className="muted" style={{ fontSize: 11, paddingBottom: 6 }}>
           Source: <strong>{execPriceSource}</strong>
         </span>
@@ -430,8 +473,9 @@ export function TradeForm({
           <NumberField
             label={`FX rate (${baseCurrency} per 1 ${secCcy})`}
             value={fxRate}
-            onChange={edited(setFxRate)}
+            onChange={(v) => { manualFx.current = true; edited(setFxRate)(v); }}
           />
+          {inverted && <span role="alert">Rate may be inverted. Expected about {referenceFx} {baseCurrency} per {secCcy}.</span>}
           {inverseFx && (
             <span className="muted" style={{ fontSize: 11, paddingBottom: 6 }}>
               1 {baseCurrency} = {inverseFx} {secCcy}
@@ -461,6 +505,15 @@ export function TradeForm({
               ? `Use ${secCcy} balance (${heldForeignCash.toFixed(2)})`
               : `Hold proceeds in ${secCcy}`}
           </Button>
+          {outflow && <Button type="button" className={topup ? "rs-on" : ""} aria-pressed={topup}
+            onClick={() => edited(setSettlementMode)("topup")}>Use {secCcy} + auto top-up</Button>}
+        </div>
+      )}
+      {topup && <div role="status">Use {Math.min(required, Math.max(0, available)).toFixed(2)} {secCcy} and buy {gap.toFixed(2)} {secCcy} for ≈ {(gap * fxNum).toFixed(2)} {baseCurrency} at booking.</div>}
+      {shortfall && (
+        <div role="alert">
+          Insufficient {secCcy} cash. Short by {gap.toFixed(2)} {secCcy}. Convert from {baseCurrency} or select auto top-up.
+          {canApprove && <label><input type="checkbox" checked={overdraft} onChange={(e) => setOverdraft(e.target.checked)} /> Authorise negative {secCcy} balance for this trade</label>}
         </div>
       )}
 
