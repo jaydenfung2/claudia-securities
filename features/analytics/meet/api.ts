@@ -151,7 +151,7 @@ meetApp.post("/archive", requireRole("admin"), async (c) => {
   const audit = db.prepare(`INSERT INTO audit_log (at, user_id, feature, action, table_name, record_id, before, after, request_id)
     SELECT ?, ?, 'meet', ?, 'meet_items', ?, ?, ?, ? WHERE changes() > 0`)
     .bind(at, c.var.user.userId, "archive_" + scope, scope === "item" ? items[0]!.id : date,
-      snapshot, JSON.stringify({ archivedAt: at }), c.var.requestId);
+      snapshot, JSON.stringify({ archivedAt: at }), c.var.requestId ?? null);
   const [result] = await db.batch([update, audit]);
   if (!result || result.meta.changes !== items.length) throw conflictError();
   return c.json({ ok: true });
