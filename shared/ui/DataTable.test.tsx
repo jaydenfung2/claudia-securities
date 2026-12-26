@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { buildCsv, DataTable, type Column } from "./DataTable";
+import { buildCsv, buildMarkdown, buildTsv, DataTable, sanitizeCsvText, type Column } from "./DataTable";
 
 afterEach(cleanup);
 
@@ -96,5 +96,36 @@ describe("DataTable", () => {
     expect(csv).toBe('Name,Qty\r\n"ACME, ""Inc""",42');
     render(<DataTable label="Positions" columns={columns} rows={rows} rowKey={(r) => r.id} exportCsv />);
     expect(screen.getByRole("button", { name: "Export CSV" })).toBeTruthy();
+  });
+
+  it("normalizes non-ASCII typography to ASCII, honors csvHeader and csvExclude across exports", () => {
+    expect(sanitizeCsvText("FX → GBP · Val (£) ← £10 – 5 — 2 − 1")).toBe("FX -> GBP | Val (GBP) <- GBP10 - 5 - 2 - 1");
+    const exportCols: Column<{ id: string; fx: string; val: string; act: string }>[] = [
+      { key: "fx", header: "FX (→GBP)", render: (r) => r.fx, csvValue: (r) => r.fx },
+      { key: "val", header: "Value (£)", csvHeader: "Value (GBP)", numeric: true, render: (r) => r.val, csvValue: (r) => r.val },
+      { key: "act", header: "Actions", csvExclude: true, render: () => "Edit" },
+    ];
+    const data = [{ id: "1", fx: "–", val: "−£12.50 · ok", act: "Edit" }];
+    expect(buildCsv(exportCols, data)).toBe("FX (->GBP),Value (GBP)\r\n-,-GBP12.50 | ok");
+    expect(buildTsv(exportCols, data)).toBe("FX (→GBP)\tValue (£)\n–\t−£12.50 · ok");
+    expect(buildMarkdown(exportCols, data)).toBe("| FX (→GBP) | Value (£) |\n| --- | ---: |\n| – | −£12.50 · ok |");
+  });
+
+  it("passes sorted rows to custom onExportCsv handler", async () => {
+    const onExportCsv = vi.fn();
+    render(
+      <DataTable
+        label="Positions"
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => r.id}
+        initialSort={{ key: "qty", dir: "desc" }}
+        exportCsv="positions"
+        onExportCsv={onExportCsv}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    expect(onExportCsv).toHaveBeenCalledTimes(1);
+    expect(onExportCsv.mock.calls[0]?.[0].map((r: Row) => r.sym)).toEqual(["AAPL", "MSFT", "VOD"]);
   });
 });

@@ -1,7 +1,8 @@
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { TickerTrades } from "./TickerTrades";
 import { useApi, usePortfolio, type Trade } from "@shared/api";
-import { EmptyState, ErrorState, LoadingRows, useWindowStatus } from "@shared/ui";
+import { downloadCsv, EmptyState, ErrorState, LoadingRows, useWindowStatus } from "@shared/ui";
+import { buildTradesCsv, fetchAllPortfolioTrades } from "../portExport";
 import { TradesTable } from "../TradesTable";
 
 function BookTrades() {
@@ -13,9 +14,15 @@ function BookTrades() {
   if (error && !data) return <ErrorState message="Could not load trades." details={error.message} onRetry={reload} />;
   if (!data) return <LoadingRows />;
   if (data.length === 0) return <EmptyState>No trades yet. Book one with TRADE.</EmptyState>;
+  const handleExportTrades = () => {
+    if (!portfolio) return;
+    void fetchAllPortfolioTrades(portfolio.portfolioId, data).then((all) => {
+      downloadCsv("port-trades", buildTradesCsv(all));
+    });
+  };
   return (
     <div className="page">
-      <TradesTable label="Trades" trades={data} />
+      <TradesTable label="Trades" trades={data} onExportCsv={handleExportTrades} />
     </div>
   );
 }

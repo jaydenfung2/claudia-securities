@@ -13,6 +13,10 @@ export interface Column<T> {
   sortValue?: (row: T) => SortValue;
   /** Optional raw value used when exporting CSV/TSV/Markdown. Defaults to sortValue when present. */
   csvValue?: (row: T) => string | number | null | undefined;
+  /** Optional ASCII-safe header used when exporting CSV. Defaults to header. */
+  csvHeader?: string;
+  /** Omit this column (e.g. action buttons) from CSV/TSV/Markdown exports. */
+  csvExclude?: boolean;
   width?: string;
 }
 
@@ -43,6 +47,8 @@ export interface DataTableProps<T> {
   rowClassName?: (row: T) => string | undefined;
   /** Show compact Export CSV, Copy TSV, and Copy MD buttons. Pass a string to set the downloaded filename stem. */
   exportCsv?: boolean | string;
+  /** Optional custom CSV export handler invoked with the currently filtered and sorted rows. */
+  onExportCsv?: (sortedRows: T[]) => void;
   /** Show a compact inline quick-filter input above the table. */
   filterable?: boolean;
 }
@@ -50,6 +56,17 @@ export interface DataTableProps<T> {
 function rawCellValue<T>(col: Column<T>, row: T): string {
   const raw = col.csvValue ? col.csvValue(row) : col.sortValue ? col.sortValue(row) : "";
   return raw === null || raw === undefined ? "" : String(raw);
+}
+
+/** Normalizes display typography into pure ASCII so CSV exports open cleanly in Excel and web parsers. */
+export function sanitizeCsvText(value: string): string {
+  return value
+    .replace(/\u2192/g, "->")
+    .replace(/\u2190/g, "<-")
+    .replace(/\(\u00A3\)/g, "(GBP)")
+    .replace(/\u00A3/g, "GBP")
+    .replace(/[\u2212\u2013\u2014]/g, "-")
+    .replace(/\u00B7/g, "|");
 }
 
 function escapeCsvCell(value: unknown): string {
@@ -67,22 +84,45 @@ function escapeMdCell(value: string): string {
 }
 
 export function buildCsv<T>(columns: Column<T>[], rows: T[]): string {
-  const header = columns.map((c) => escapeCsvCell(c.header)).join(",");
-  const lines = rows.map((row) => columns.map((c) => escapeCsvCell(rawCellValue(c, row))).join(","));
+  const exportCols = columns.filter((c) => !c.csvExclude);
+  const header = exportCols.map((c) => escapeCsvCell(sanitizeCsvText(c.csvHeader ?? c.header))).join(",");
+  const lines = rows.map((row) => exportCols.map((c) => escapeCsvCell(sanitizeCsvText(rawCellValue(c, row)))).join(","));
   return [header, ...lines].join("\r\n");
 }
 
 export function buildTsv<T>(columns: Column<T>[], rows: T[]): string {
-  const header = columns.map((c) => escapeTsvCell(c.header)).join("\t");
-  const lines = rows.map((row) => columns.map((c) => escapeTsvCell(rawCellValue(c, row))).join("\t"));
+  const exportCols = columns.filter((c) => !c.csvExclude);
+  const header = exportCols.map((c) => escapeTsvCell(c.header)).join("\t");
+  const lines = rows.map((row) => exportCols.map((c) => escapeTsvCell(rawCellValue(c, row))).join("\t"));
   return [header, ...lines].join("\n");
 }
 
 export function buildMarkdown<T>(columns: Column<T>[], rows: T[]): string {
-  const header = `| ${columns.map((c) => escapeMdCell(c.header)).join(" | ")} |`;
-  const sep = `| ${columns.map((c) => (c.numeric ? "---:" : "---")).join(" | ")} |`;
-  const lines = rows.map((row) => `| ${columns.map((c) => escapeMdCell(rawCellValue(c, row))).join(" | ")} |`);
+  const exportCols = columns.filter((c) => !c.csvExclude);
+  const header = `| ${exportCols.map((c) => escapeMdCell(c.header)).join(" | ")} |`;
+  const sep = `| ${exportCols.map((c) => (c.numeric ? "---:" : "---")).join(" | ")} |`;
+  const lines = rows.map((row) => `| ${exportCols.map((c) => escapeMdCell(rawCellValue(c, row))).join(" | ")} |`);
   return [header, sep, ...lines].join("\n");
+}
+
+/** Triggers a browser download for a UTF-8 CSV file with a sanitized filename stem. */
+export function downloadCsv(stem: string, csv: string): void {
+  const cleanStem =
+    stem
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "table";
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${cleanStem}.csv`;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function extractNodeText(node: ReactNode): string {
@@ -122,6 +162,7 @@ export function DataTable<T>({
   selectedKey,
   rowClassName,
   exportCsv,
+  onExportCsv,
   filterable,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<SortState | null>(initialSort ?? null);
@@ -175,19 +216,12 @@ export function DataTable<T>({
 
   const interactive = onRowClick !== undefined;
   const doExportCsv = () => {
-    const csv = buildCsv(columns, sorted);
-    const stem =
-      (typeof exportCsv === "string" && exportCsv.trim() ? exportCsv.trim() : label)
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "table";
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${stem}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (onExportCsv) {
+      onExportCsv(sorted);
+      return;
+    }
+    const stem = typeof exportCsv === "string" && exportCsv.trim() ? exportCsv.trim() : label;
+    downloadCsv(stem, buildCsv(columns, sorted));
   };
 
   const copyText = (kind: "tsv" | "md") => {

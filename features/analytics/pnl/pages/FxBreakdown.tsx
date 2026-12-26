@@ -124,14 +124,14 @@ export default function FxBreakdown({ ticker, options }: FeaturePageProps) {
     },
     {
       key: "fx0",
-      header: "FX0 (→GBP)",
+      header: "FX0 (to GBP)",
       numeric: true,
       sortValue: (r) => r.fx0ToGbp,
       render: (r) => formatPrice(r.fx0ToGbp, 4),
     },
     {
       key: "fx1",
-      header: "FX1 (→GBP)",
+      header: "FX1 (to GBP)",
       numeric: true,
       sortValue: (r) => r.fx1ToGbp,
       render: (r) => formatPrice(r.fx1ToGbp, 4),

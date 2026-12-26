@@ -151,8 +151,9 @@ export default function Exposure() {
     },
     {
       key: "fx",
-      header: "FX → GBP",
+      header: "FX to GBP",
       numeric: true,
+      csvValue: (r) => (r.fxToGbp !== null ? Number(r.fxToGbp.toFixed(4)) : ""),
       render: (r) => (r.fxToGbp !== null ? r.fxToGbp.toFixed(4) : <span className="rs-muted">—</span>),
     },
     {

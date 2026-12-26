@@ -7,6 +7,7 @@ import { buildHistoricalPortfolioCurve, effectiveBookedTrades, evaluatePortfolio
 import {
   Button,
   DataTable,
+  downloadCsv,
   EmptyState,
   ErrorState,
   LoadingRows,
@@ -19,6 +20,12 @@ import {
   type SortState,
 } from "@shared/ui";
 import { priceStatus, type PriceView } from "../holdings";
+import {
+  buildNavHistoryCsv,
+  buildPortfolioHoldingsCsv,
+  buildTradesCsv,
+  fetchAllPortfolioTrades,
+} from "../portExport";
 import { TickerView } from "./TickerView";
 import "../port.css";
 
@@ -98,6 +105,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
   const setSubpage = useSetSubpage();
   const openCommand = useOpenCommand();
   const [navRange, setNavRange] = useState<NavRange>("ALL");
+  const [exportingTrades, setExportingTrades] = useState(false);
 
   const pid = portfolio?.portfolioId ?? null;
   const startingCapital = portfolio?.startingCapital ?? "10000";
@@ -203,12 +211,15 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
     };
   }, [holdingKey, fxCcyKey, benchmarkSymbol]);
 
-  const { navCurve, benchCurve, benchReturnPct } = useMemo(() => {
+  const { fullCurve, navCurve, benchCurve, benchReturnPct } = useMemo(() => {
     const earliestTrade = bookedTrades[0]?.tradeDate ?? null;
     const start = inceptionDate ?? earliestTrade;
     const dateSet = new Set<string>();
     for (const bars of Object.values(posBars)) for (const b of bars) dateSet.add(b.date);
     for (const b of benchBars) dateSet.add(b.date);
+    if (dateSet.size === 0) {
+      for (const t of bookedTrades) dateSet.add(t.tradeDate);
+    }
     const dates = [...dateSet].filter((d) => !start || d >= start).sort();
     const fullCurve = buildHistoricalPortfolioCurve({
       startingCapital,
@@ -253,8 +264,28 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       bPts = benchFiltered.map((b) => ({ date: b.date, value: (b.close / base) * 100 }));
       bRet = (benchFiltered[benchFiltered.length - 1]!.close / base - 1) * 100;
     }
-    return { navCurve: navPts, benchCurve: bPts, benchReturnPct: bRet };
+    return { fullCurve, navCurve: navPts, benchCurve: bPts, benchReturnPct: bRet };
   }, [bookedTrades, trades, inceptionDate, startingCapital, portfolio?.baseCurrency, posBars, benchBars, fxBars, prices.fx, navRange]);
+
+  const handleExportHoldings = (orderedEquities?: ValuatedPosition[]) => {
+    downloadCsv("port-holdings", buildPortfolioHoldingsCsv(valuation, orderedEquities));
+  };
+
+  const handleExportNav = () => {
+    if (fullCurve.length === 0) return;
+    downloadCsv("port-nav-history", buildNavHistoryCsv(fullCurve, benchBars, benchmarkSymbol));
+  };
+
+  const handleExportTrades = async () => {
+    if (!pid || exportingTrades) return;
+    setExportingTrades(true);
+    try {
+      const allTrades = await fetchAllPortfolioTrades(pid, trades);
+      downloadCsv("port-trades", buildTradesCsv(allTrades));
+    } finally {
+      setExportingTrades(false);
+    }
+  };
 
   const view: PriceView = useMemo(
     () => ({ quotes: prices.quotes, missing: prices.missing, fx: prices.fx, loaded: prices.loaded || prices.error !== null }),
@@ -306,7 +337,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       },
       {
         key: "liveFxToGbp",
-        header: "FX (→GBP)",
+        header: "FX to GBP",
         numeric: true,
         sortValue: (p) => p.liveFxToGbp,
         render: (p) => (
@@ -321,11 +352,12 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
           </span>
         ),
       },
-      { key: "marketValueGbp", header: "Mkt Val (£)", numeric: true, sortValue: (p) => p.marketValueGbp, render: (p) => fmtGbp(p.marketValueGbp) },
+      { key: "marketValueGbp", header: "Mkt Val (£)", csvHeader: "Mkt Val (GBP)", numeric: true, sortValue: (p) => p.marketValueGbp, render: (p) => fmtGbp(p.marketValueGbp) },
       { key: "weightNavPct", header: "Wt % NAV", numeric: true, sortValue: (p) => p.weightNavPct, render: (p) => fmtPct(p.weightNavPct, 2) },
       {
         key: "unrealisedPnlGbp",
         header: "Unreal. (£)",
+        csvHeader: "Unreal. (GBP)",
         numeric: true,
         sortValue: (p) => p.unrealisedPnlGbp,
         render: (p) => <span className={pnlClass(p.unrealisedPnlGbp)}>{fmtGbp(p.unrealisedPnlGbp, true)}</span>,
@@ -340,6 +372,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       {
         key: "realisedPnlGbp",
         header: "Real. (£)",
+        csvHeader: "Real. (GBP)",
         numeric: true,
         sortValue: (p) => p.realisedPnlGbp,
         render: (p) => <span className={pnlClass(p.realisedPnlGbp)}>{fmtGbp(p.realisedPnlGbp, true)}</span>,
@@ -368,6 +401,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       {
         key: "actions",
         header: "Quick Trade",
+        csvExclude: true,
         render: (p) => {
           const isShort = p.side === "SHORT";
           const absQty = Math.abs(p.quantity);
@@ -438,10 +472,11 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       { key: "balance", header: "Balance", numeric: true, sortValue: (r) => r.balance, render: (r) => fmtNum(r.balance, 2) },
       { key: "avgFx", header: "AVCO FX", numeric: true, sortValue: (r) => r.avgFx, render: (r) => fmtNum(r.avgFx, 4) },
       { key: "liveFx", header: "Live FX", numeric: true, sortValue: (r) => r.liveFx, render: (r) => fmtNum(r.liveFx, 4) },
-      { key: "valueGbp", header: "Value (£)", numeric: true, sortValue: (r) => r.valueGbp, render: (r) => fmtGbp(r.valueGbp) },
+      { key: "valueGbp", header: "Value (£)", csvHeader: "Value (GBP)", numeric: true, sortValue: (r) => r.valueGbp, render: (r) => fmtGbp(r.valueGbp) },
       {
         key: "fxPnlGbp",
         header: "FX P&L (£)",
+        csvHeader: "FX P&L (GBP)",
         numeric: true,
         sortValue: (r) => r.fxPnlGbp,
         render: (r) => (r.fxPnlGbp === null ? "–" : <span className={pnlClass(r.fxPnlGbp)}>{fmtGbp(r.fxPnlGbp, true)}</span>),
@@ -482,6 +517,11 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
         <div className="rs-actions">
           <Button primary onClick={() => openCommand("TRADE")}>New Trade</Button>
           <Button onClick={() => openCommand("TRADE", { subpage: "FX" })}>Trade FX</Button>
+          <Button onClick={() => handleExportHoldings()}>Export Holdings CSV</Button>
+          <Button onClick={handleExportNav} disabled={fullCurve.length === 0}>Export NAV CSV</Button>
+          <Button onClick={() => void handleExportTrades()} disabled={exportingTrades || trades.length === 0}>
+            {exportingTrades ? "Exporting..." : "Export Trades CSV"}
+          </Button>
           <Button onClick={() => setSubpage("SETTINGS")}>Settings</Button>
           <Button onClick={() => openCommand("ATTR")}>Performance</Button>
         </div>
@@ -578,6 +618,9 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
                   {r}
                 </Button>
               ))}
+              <Button onClick={handleExportNav} disabled={fullCurve.length === 0} aria-label="Export full NAV history CSV">
+                Export CSV
+              </Button>
             </div>
           </div>
           {navCurve.length < 2 ? (
@@ -611,6 +654,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
           initialSort={sortFromOpt(sort)}
           onRowClick={(p) => setActiveTicker(p.symbol)}
           exportCsv="port-holdings"
+          onExportCsv={handleExportHoldings}
         />
       )}
 
@@ -623,6 +667,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
         columns={cashCols}
         rows={cashRows}
         rowKey={(r) => r.key}
+        exportCsv="port-cash-fx"
       />
     </div>
   );

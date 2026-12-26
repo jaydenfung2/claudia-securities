@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ActiveTickerContext, OpenCommandContext, WindowStatusContext, type WindowStatus } from "@shared/ui";
 import { mockFetch, PORTFOLIO, signIn } from "@shared/testing/mockFetch";
@@ -198,5 +198,120 @@ describe("PORT closed, trades, settings, and ticker view", () => {
     render(<Trades {...props()} />);
     await screen.findByText("VOD");
     expect(screen.getAllByRole("row").filter((r) => r.hasAttribute("data-row")).map((r) => within(r).getAllByRole("cell")[1]?.textContent)).toEqual(["VOD", "MSFT"]);
+  });
+
+  it("exports pure-ASCII holdings (with cash/FX), full NAV history, and trades CSVs from PORT", async () => {
+    const captured: { filename: string; text: string }[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const origClick = HTMLAnchorElement.prototype.click;
+    const blobs = new Map<string, Blob>();
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      const id = `blob:test-${blobs.size}`;
+      blobs.set(id, blob);
+      return id;
+    });
+    URL.revokeObjectURL = vi.fn();
+    HTMLAnchorElement.prototype.click = vi.fn(function (this: HTMLAnchorElement) {
+      const blob = blobs.get(this.href);
+      if (blob) {
+        void blob.text().then((text) => captured.push({ filename: this.download, text }));
+      }
+    });
+
+    try {
+      const tBuy = trade({ tradeDate: "2026-12-01" });
+      const tShort = trade({ tradeId: "t2", securityId: "s3", symbol: "TSLA", side: "short", quantity: "5", price: "50", fxRate: "0.8", tradeDate: "2026-12-02" });
+      const histBars = [
+        { date: "2026-12-01", open: 100, high: 100, low: 100, close: 100, volume: null },
+        { date: "2026-12-02", open: 105, high: 105, low: 105, close: 105, volume: null },
+        { date: "2026-12-10", open: 110, high: 110, low: 110, close: 110, volume: null },
+      ];
+      mockFetch([
+        ["GET /api/portfolio/p1/positions?all=1", [msft, pos({ securityId: "s3", symbol: "TSLA", quantity: "-5", avgCost: "50" })]],
+        ["GET /api/portfolio/p1/trades?limit=200", [tBuy, tShort]],
+        ["GET /api/market/quotes", { base: "GBP", quotes: { s1: quote("110"), s3: quote("45") }, missing: {}, fx: { USD: fx("0.8") }, budget: { usedToday: 0, dailyLimit: 800, noKey: false } }],
+        ["GET /api/market/history/", { listingId: "XNAS:MSFT", currency: "USD", bars: histBars, source: "yahoo", fetchedAt: null, stale: false, reason: null, retryAfterSeconds: null }],
+        ["GET /api/listings/resolve/", []],
+        ["GET /api/portfolio", [{ ...PORTFOLIO[0], startingCapital: "10000", benchmarkSymbol: "SPY", version: 1 }]],
+      ]);
+
+      render(<Holdings {...props()} />);
+      await screen.findByText("Holdings (2)");
+
+      // Switch NAV range to 1W and ensure NAV export still outputs the full history from 2026-12-01.
+      await userEvent.click(screen.getByRole("button", { name: "1W" }));
+      await userEvent.click(screen.getByRole("button", { name: "Export Holdings CSV" }));
+      await userEvent.click(screen.getByRole("button", { name: "Export NAV CSV" }));
+      await userEvent.click(screen.getByRole("button", { name: "Export Trades CSV" }));
+
+      await waitFor(() => expect(captured).toHaveLength(3));
+      // eslint-disable-next-line no-control-regex
+      const asciiRe = /^[\x00-\x7F]*$/;
+
+      const holdingsFile = captured.find((f) => f.filename === "port-holdings.csv")!;
+      expect(holdingsFile).toBeTruthy();
+      expect(asciiRe.test(holdingsFile.text)).toBe(true);
+      expect(holdingsFile.text).toContain("FX to GBP");
+      expect(holdingsFile.text).toContain("GBP Free Cash");
+      expect(holdingsFile.text).toContain("Short Proceeds (GBP, segregated)");
+
+      const navFile = captured.find((f) => f.filename === "port-nav-history.csv")!;
+      expect(navFile).toBeTruthy();
+      expect(asciiRe.test(navFile.text)).toBe(true);
+      expect(navFile.text).toContain("2026-12-01");
+      expect(navFile.text).toContain("2026-12-10");
+
+      const tradesFile = captured.find((f) => f.filename === "port-trades.csv")!;
+      expect(tradesFile).toBeTruthy();
+      expect(asciiRe.test(tradesFile.text)).toBe(true);
+      expect(tradesFile.text).toContain("FX to GBP");
+      expect(tradesFile.text).toContain("TSLA");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      HTMLAnchorElement.prototype.click = origClick;
+    }
+  });
+
+  it("renders Export CSV on PORT TRADES and downloads clean ASCII CSV", async () => {
+    const captured: { filename: string; text: string }[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const origClick = HTMLAnchorElement.prototype.click;
+    const blobs = new Map<string, Blob>();
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      const id = `blob:trades-${blobs.size}`;
+      blobs.set(id, blob);
+      return id;
+    });
+    URL.revokeObjectURL = vi.fn();
+    HTMLAnchorElement.prototype.click = vi.fn(function (this: HTMLAnchorElement) {
+      const blob = blobs.get(this.href);
+      if (blob) {
+        void blob.text().then((text) => captured.push({ filename: this.download, text }));
+      }
+    });
+
+    try {
+      mockFetch([
+        ["GET /api/portfolio/p1/trades", [trade({ tradeId: "t2", symbol: "VOD", currency: "GBP", fxRate: null }), trade({})]],
+        ["GET /api/portfolio", PORTFOLIO],
+      ]);
+      render(<Trades {...props()} />);
+      await screen.findByText("VOD");
+      await userEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+      await waitFor(() => expect(captured).toHaveLength(1));
+      expect(captured[0]?.filename).toBe("port-trades.csv");
+      // eslint-disable-next-line no-control-regex
+      expect(/^[\x00-\x7F]*$/.test(captured[0]?.text ?? "")).toBe(true);
+      expect(captured[0]?.text).toContain("FX to GBP");
+      expect(captured[0]?.text).toContain("VOD");
+      expect(captured[0]?.text).toContain("MSFT");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      HTMLAnchorElement.prototype.click = origClick;
+    }
   });
 });

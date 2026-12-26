@@ -78,7 +78,7 @@ export default function Sweep(_props: FeaturePageProps) {
       },
       {
         key: "spotFxToBase",
-        header: `Spot FX (→${baseCcy})`,
+        header: `Spot FX to ${baseCcy}`,
         numeric: true,
         sortValue: (s) => s.spotFxToBase,
         render: (s) => (

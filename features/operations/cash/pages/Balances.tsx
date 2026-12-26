@@ -118,7 +118,7 @@ export default function Balances({ options }: FeaturePageProps) {
       },
       {
         key: "fxToBase",
-        header: `FX (→${baseCcy})`,
+        header: `FX to ${baseCcy}`,
         numeric: true,
         sortValue: (r) => r.fxToBase,
         render: (r) => (

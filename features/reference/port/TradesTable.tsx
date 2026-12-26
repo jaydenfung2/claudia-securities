@@ -15,7 +15,7 @@ const columns: Column<Trade>[] = [
   { key: "side", header: "Side", render: (t) => t.side, sortValue: (t) => t.side },
   { key: "quantity", header: "Quantity", numeric: true, render: (t) => <Amount kind="qty" value={t.quantity} />, sortValue: (t) => Number(t.quantity) },
   { key: "price", header: "Price", numeric: true, render: (t) => <Amount kind="price" value={t.price} />, sortValue: (t) => Number(t.price) },
-  { key: "fxRate", header: "FX (→GBP)", numeric: true, render: (t) => (t.fxRate ? Number(t.fxRate).toFixed(4) : "–"), sortValue: (t) => (t.fxRate ? Number(t.fxRate) : null) },
+  { key: "fxRate", header: "FX to GBP", numeric: true, render: (t) => (t.fxRate ? Number(t.fxRate).toFixed(4) : "–"), sortValue: (t) => (t.fxRate ? Number(t.fxRate) : null) },
   {
     key: "gbpNotional",
     header: "GBP Value",
@@ -32,7 +32,7 @@ const columns: Column<Trade>[] = [
     },
   },
   { key: "fees", header: "Fees", numeric: true, render: (t) => <Amount kind="money" value={t.fees} />, sortValue: (t) => Number(t.fees) },
-  { key: "currency", header: "Ccy", render: (t) => t.currency },
+  { key: "currency", header: "Ccy", render: (t) => t.currency, sortValue: (t) => t.currency },
   { key: "status", header: "Status", render: (t) => t.status, sortValue: (t) => t.status },
   { key: "proposedBy", header: "Proposed by", render: (t) => t.proposedBy ?? t.createdBy, sortValue: (t) => t.proposedBy ?? t.createdBy },
   {
@@ -44,12 +44,26 @@ const columns: Column<Trade>[] = [
       </span>
     ),
     sortValue: (t) => signedOffText(t),
+    csvValue: (t) => {
+      if (t.approvedBy) return t.approvedBy;
+      if (t.status === "rejected") return t.rejectedBy ? `Rejected (${t.rejectedBy})` : "Rejected";
+      if (t.status === "proposed") return "Pending";
+      return "";
+    },
   },
   { key: "createdAt", header: "Booked", render: (t) => formatTimestamp(t.createdAt), sortValue: (t) => t.createdAt },
 ];
 
 /** Read-only trades, newest first (the API order). Cancelled and amended rows are muted. */
-export function TradesTable({ trades, label }: { trades: Trade[]; label: string }) {
+export function TradesTable({
+  trades,
+  label,
+  onExportCsv,
+}: {
+  trades: Trade[];
+  label: string;
+  onExportCsv?: (sortedRows: Trade[]) => void;
+}) {
   return (
     <DataTable
       label={label}
@@ -57,6 +71,8 @@ export function TradesTable({ trades, label }: { trades: Trade[]; label: string 
       rows={trades}
       rowKey={(t) => t.tradeId}
       rowClassName={(t) => (t.status === "booked" ? undefined : "muted")}
+      exportCsv="port-trades"
+      onExportCsv={onExportCsv}
     />
   );
 }
