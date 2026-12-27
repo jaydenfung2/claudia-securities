@@ -1,48 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, priceKeyOf, type FundamentalsResponse, type HistoryResponse, type Listing } from "@shared/api";
-import { fetchCboeQuote, usePrices, type FallbackQuote } from "@shared/market";
-import { getPlatform } from "@shared/platform";
+import { fetchCboeQuote, fetchTreasuryCsvRows, usePrices, type FallbackQuote } from "@shared/market";
 import { computeBeta, defaultAssumptionsFromFundamentals, priceSeriesToReturns } from "./dcfMath";
 import type { DcfAssumptions, SavedDcfModel } from "./types";
 
 const DEFAULT_RISK_FREE_PCT = 4.25;
 
-/** Parses the latest 10-Year US Treasury yield from the Treasury daily yield curve CSV. */
-function parseLatest10YearYield(csv: string): number | null {
-  const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim() !== "");
-  if (lines.length < 2) return null;
-  const headers = lines[0]!.split(",").map((h) => h.replace(/^"|"$/g, "").trim().toLowerCase());
-  const dateIdx = headers.findIndex((h) => h === "date");
-  const tenIdx = headers.findIndex((h) => h === "10 yr");
-  if (dateIdx < 0 || tenIdx < 0) return null;
-
-  let bestDate = "";
-  let bestRate: number | null = null;
-  for (let i = 1; i < lines.length; i++) {
-    const cells = lines[i]!.split(",").map((c) => c.replace(/^"|"$/g, "").trim());
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(cells[dateIdx] ?? "");
-    const rate = Number(cells[tenIdx]);
-    if (!m || !Number.isFinite(rate) || rate <= 0) continue;
-    const iso = `${m[3]}-${m[1]}-${m[2]}`;
-    if (iso > bestDate) {
-      bestDate = iso;
-      bestRate = rate;
-    }
-  }
-  return bestRate;
-}
-
 async function fetchRiskFreeRate10Y(): Promise<{ rate: number; live: boolean }> {
-  const year = new Date().getUTCFullYear();
   try {
-    const platform = getPlatform();
-    for (const y of [year, year - 1]) {
-      const path = `/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${y}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${y}&page&_format=csv`;
-      const res = await platform.external("treasury", path);
-      if (res.status >= 200 && res.status < 300) {
-        const parsed = parseLatest10YearYield(res.body);
-        if (parsed !== null) return { rate: parsed, live: true };
-      }
+    const rows = await fetchTreasuryCsvRows();
+    const tenYr = rows.find((r) => r.rates["10Y"] !== undefined)?.rates["10Y"];
+    if (tenYr !== undefined && Number.isFinite(tenYr) && tenYr > 0) {
+      return { rate: tenYr, live: true };
     }
   } catch {
     // Graceful fallback when Treasury endpoint is unreachable.

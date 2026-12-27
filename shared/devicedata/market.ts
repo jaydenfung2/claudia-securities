@@ -158,14 +158,16 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
           );
           return { value: r.results, credits: r.credits };
         }, "quotes");
+        const cacheWrites: Promise<void>[] = [];
         for (const m of batch) {
           const r = results.get(m.sec.security_id);
           if (r && !(r instanceof ProviderError)) {
             quotes[m.sec.security_id] = quoteJson(r, false, "twelvedata");
             const fresh = r.marketOpen === false ? CLOSED_FRESH_SECONDS : openFreshSeconds(batchSize, cfg.dailyLimit);
-            await putStamped(cache, quoteKey(m.sec), r, fresh, nowMs);
+            cacheWrites.push(putStamped(cache, quoteKey(m.sec), r, fresh, nowMs));
           } else failed.set(m.sec.security_id, "provider_error");
         }
+        await Promise.all(cacheWrites);
       } catch (e) {
         const reason: NoQuoteReason = isLimit(e) ? "budget" : "provider_error";
         for (const m of batch) failed.set(m.sec.security_id, reason);
@@ -257,13 +259,15 @@ async function quotes(query: URLSearchParams): Promise<QuotesResponse> {
         // Falls through to stale copies / Yahoo fallback.
       }
     }
+    const fxWrites: Promise<void>[] = [];
     for (const m of fxMisses) {
       const r = got.get(m.ccy);
       if (r) {
         fx[m.ccy] = { ...r, source: "twelvedata", stale: false };
-        await putStamped(cache, fxKey(m.ccy), r, openFreshSeconds(batchSize, cfg.dailyLimit), nowMs);
+        fxWrites.push(putStamped(cache, fxKey(m.ccy), r, openFreshSeconds(batchSize, cfg.dailyLimit), nowMs));
       } else if (m.stale) fx[m.ccy] = { ...m.stale.value, source: "twelvedata", stale: true };
     }
+    await Promise.all(fxWrites);
   }
 
   // Yahoo FX fallback for any still-missing currencies (including no Twelve Data key).

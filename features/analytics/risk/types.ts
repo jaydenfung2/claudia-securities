@@ -79,6 +79,8 @@ export interface RiskSummary {
   maxWeightPct: number;
   hhi: number;
   historical1d: VarCvar;
+  /** Always 95% 1-day historical VaR/CVaR so limit checks stay consistent when viewing 99%. */
+  historical1d95: VarCvar;
   historical10d: VarCvar;
   parametric1d: VarCvar;
   parametric10d: VarCvar;

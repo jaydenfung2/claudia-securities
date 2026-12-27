@@ -80,27 +80,47 @@ function parseUtc(iso: string): Date {
   return d;
 }
 
-function parts(iso: string, opts: Intl.DateTimeFormatOptions): Record<string, string> {
+const DATE_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TZ,
+  hourCycle: "h23",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const TIME_HM_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TZ,
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const TIME_HMS_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TZ,
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const UK_YMD_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function parts(d: Date, f: Intl.DateTimeFormat): Record<string, string> {
   const out: Record<string, string> = {};
-  const f = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hourCycle: "h23", ...opts });
-  for (const p of f.formatToParts(parseUtc(iso))) out[p.type] = p.value;
+  for (const p of f.formatToParts(d)) out[p.type] = p.value;
   return out;
 }
 
-const DATE_OPTS: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
-
 function datePart(iso: string): string {
-  const p = parts(iso, DATE_OPTS);
+  const p = parts(parseUtc(iso), DATE_FMT);
   // en-GB gives "Sept" for September; normalise to three letters.
   return `${p["day"]} ${(p["month"] ?? "").slice(0, 3)} ${p["year"]}`;
 }
 
 function timePart(iso: string, seconds: boolean): string {
-  const p = parts(iso, {
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(seconds ? { second: "2-digit" } : {}),
-  });
+  const p = parts(parseUtc(iso), seconds ? TIME_HMS_FMT : TIME_HM_FMT);
   return seconds ? `${p["hour"]}:${p["minute"]}:${p["second"]}` : `${p["hour"]}:${p["minute"]}`;
 }
 
@@ -118,9 +138,7 @@ export function formatTimestamp(isoUtc: string): string {
 
 /** Today's date in the UK as YYYY-MM-DD (the form for trade dates). */
 export function todayUk(now: Date = new Date()): string {
-  const p = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" })
-    .formatToParts(now)
-    .reduce<Record<string, string>>((acc, x) => ({ ...acc, [x.type]: x.value }), {});
+  const p = parts(now, UK_YMD_FMT);
   return `${p["year"]}-${p["month"]}-${p["day"]}`;
 }
 

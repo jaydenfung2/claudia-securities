@@ -18,3 +18,6 @@ scripts/sec-live/fixtures/
 # Desktop app: bundled screens assembled by scripts/desktop/prepare.mjs
 desktop/.bundle
 .e2e-artifacts/
+
+# Graphify knowledge graph output
+graphify-out/

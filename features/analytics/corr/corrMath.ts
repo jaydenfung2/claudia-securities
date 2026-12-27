@@ -130,25 +130,20 @@ export function singleLinkageClusterOrder(corr: readonly (readonly number[])[]):
     Array.from({ length: n }, (_, j) => (i === j ? 0 : correlationDistance(corr[i]?.[j] ?? 0))),
   );
 
-  // Maintain active clusters as ordered lists of original leaf indices.
+  // Maintain active clusters and their minimum pairwise distances (O(N^2) total).
   const clusters: number[][] = Array.from({ length: n }, (_, i) => [i]);
+  const cDist: number[][] = dist.map((row) => row.slice());
 
   while (clusters.length > 1) {
     let bestA = 0;
     let bestB = 1;
     let bestDist = Infinity;
 
-    for (let a = 0; a < clusters.length; a++) {
-      const ca = clusters[a]!;
-      for (let b = a + 1; b < clusters.length; b++) {
-        const cb = clusters[b]!;
-        let minD = Infinity;
-        for (const i of ca) {
-          for (const j of cb) {
-            const d = dist[i]![j]!;
-            if (d < minD) minD = d;
-          }
-        }
+    const m = clusters.length;
+    for (let a = 0; a < m; a++) {
+      const rowA = cDist[a]!;
+      for (let b = a + 1; b < m; b++) {
+        const minD = rowA[b]!;
         if (minD < bestDist) {
           bestDist = minD;
           bestA = a;
@@ -157,9 +152,21 @@ export function singleLinkageClusterOrder(corr: readonly (readonly number[])[]):
       }
     }
 
-    const merged = [...clusters[bestA]!, ...clusters[bestB]!];
-    clusters[bestA] = merged;
+    clusters[bestA]!.push(...clusters[bestB]!);
+    const rowA = cDist[bestA]!;
+    const rowB = cDist[bestB]!;
+    for (let c = 0; c < m; c++) {
+      if (c === bestA || c === bestB) continue;
+      const updated = Math.min(rowA[c]!, rowB[c]!);
+      rowA[c] = updated;
+      cDist[c]![bestA] = updated;
+    }
+
     clusters.splice(bestB, 1);
+    cDist.splice(bestB, 1);
+    for (let c = 0; c < cDist.length; c++) {
+      cDist[c]!.splice(bestB, 1);
+    }
   }
 
   return clusters[0]!;
@@ -276,7 +283,7 @@ export function detectCorrelationBreaks(
   return { rows, shortCorr, longCorr };
 }
 
-/** Computes rolling average pairwise correlation across aligned dates. */
+/** Computes rolling average pairwise correlation across aligned dates in O(N * K^2). */
 export function rollingAvgPairwiseCorrelation(
   dates: readonly string[],
   returnsByAsset: readonly (readonly number[])[],
@@ -285,12 +292,50 @@ export function rollingAvgPairwiseCorrelation(
   const k = returnsByAsset.length;
   const n = dates.length;
   if (k < 2 || n < window || window < 3) return [];
-  const out: { date: string; avgCorr: number }[] = [];
-  for (let end = window; end <= n; end++) {
-    const start = end - window;
-    const slice = returnsByAsset.map((arr) => arr.slice(start, end));
-    const corr = correlationMatrix(slice);
-    out.push({ date: dates[end - 1]!, avgCorr: averagePairwiseCorrelation(corr) });
+
+  const sum = new Float64Array(k);
+  const sumSq = new Float64Array(k);
+  const sumProd = new Float64Array(k * k);
+  const pairCount = (k * (k - 1)) / 2;
+  const invW = 1 / window;
+
+  const updateWindow = (t: number, sign: 1 | -1) => {
+    for (let i = 0; i < k; i++) {
+      const xi = returnsByAsset[i]?.[t] ?? 0;
+      sum[i]! += sign * xi;
+      sumSq[i]! += sign * xi * xi;
+      const base = i * k;
+      for (let j = i + 1; j < k; j++) {
+        const xj = returnsByAsset[j]?.[t] ?? 0;
+        sumProd[base + j]! += sign * xi * xj;
+      }
+    }
+  };
+
+  for (let t = 0; t < window; t++) updateWindow(t, 1);
+
+  const computeAvg = (): number => {
+    let total = 0;
+    for (let i = 0; i < k; i++) {
+      const si = sum[i]!;
+      const varI = Math.max(0, sumSq[i]! - si * si * invW);
+      const base = i * k;
+      for (let j = i + 1; j < k; j++) {
+        const sj = sum[j]!;
+        const varJ = Math.max(0, sumSq[j]! - sj * sj * invW);
+        const denom = Math.sqrt(varI * varJ);
+        const r = denom < 1e-18 ? 0 : clampCorr((sumProd[base + j]! - si * sj * invW) / denom);
+        total += r;
+      }
+    }
+    return total / pairCount;
+  };
+
+  const out: { date: string; avgCorr: number }[] = [{ date: dates[window - 1]!, avgCorr: computeAvg() }];
+  for (let end = window + 1; end <= n; end++) {
+    updateWindow(end - 1, 1);
+    updateWindow(end - 1 - window, -1);
+    out.push({ date: dates[end - 1]!, avgCorr: computeAvg() });
   }
   return out;
 }

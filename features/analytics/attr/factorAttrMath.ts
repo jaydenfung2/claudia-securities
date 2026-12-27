@@ -482,28 +482,79 @@ export function computeFactorAttribution(input: FactorAttrInput): FactorAttribut
       shareOfTotalPct: Math.abs(totalReturnPct) > 1e-6 ? (alphaPct / totalReturnPct) * 100 : null,
     });
 
-    // Build daily cumulative linked attribution curve across the period.
-    for (let end = 1; end <= periodIdx.length; end++) {
-      const subR = pReturns.slice(0, end);
-      const subF = fContribs.map((col) => col.slice(0, end));
-      const snap = carinoLink(subR, subF);
+    // Build daily cumulative linked attribution curve across the period in O(T * F).
+    const fCount = model.factors.length;
+    const kinds = model.factors.map((f) => f.kind);
+    const weightedF = new Float64Array(fCount);
+    const arithF = new Float64Array(fCount);
+    let weightedAlpha = 0;
+    let arithAlpha = 0;
+    let arithTotal = 0;
+    let compoundProd = 1;
+    let canLink = true;
+
+    for (let t = 0; t < periodIdx.length; t++) {
+      const r = pReturns[t] ?? 0;
+      arithTotal += r;
+      let sumF = 0;
+      for (let k = 0; k < fCount; k++) {
+        const c = fContribs[k]?.[t] ?? 0;
+        arithF[k]! += c;
+        sumF += c;
+      }
+      arithAlpha += r - sumF;
+
+      if (canLink) {
+        if (!Number.isFinite(r) || r <= -0.999999) {
+          canLink = false;
+        } else {
+          compoundProd *= 1 + r;
+          const kt = Math.abs(r) < 1e-10 ? 1 : Math.log1p(r) / r;
+          for (let k = 0; k < fCount; k++) {
+            weightedF[k]! += kt * (fContribs[k]?.[t] ?? 0);
+          }
+          weightedAlpha += kt * (r - sumF);
+        }
+      }
+
       let mktP = 0;
       let indP = 0;
       let macP = 0;
-      for (let k = 0; k < model.factors.length; k++) {
-        const kind = model.factors[k]!.kind;
-        const val = snap.factorContribsPct[k] ?? 0;
-        if (kind === "market") mktP += val;
-        else if (kind === "industry") indP += val;
-        else macP += val;
+      let totalPct: number;
+      let alphaPctStep: number;
+
+      if (canLink) {
+        const totalReturn = compoundProd - 1;
+        const bigK = Math.abs(totalReturn) < 1e-10 ? 1 : Math.log1p(totalReturn) / totalReturn;
+        const scale = 100 / bigK;
+        totalPct = totalReturn * 100;
+        alphaPctStep = weightedAlpha * scale;
+        for (let k = 0; k < fCount; k++) {
+          const val = weightedF[k]! * scale;
+          const kind = kinds[k]!;
+          if (kind === "market") mktP += val;
+          else if (kind === "industry") indP += val;
+          else macP += val;
+        }
+      } else {
+        totalPct = arithTotal * 100;
+        alphaPctStep = arithAlpha * 100;
+        for (let k = 0; k < fCount; k++) {
+          const val = arithF[k]! * 100;
+          const kind = kinds[k]!;
+          if (kind === "market") mktP += val;
+          else if (kind === "industry") indP += val;
+          else macP += val;
+        }
       }
+
       cumulativeSeries.push({
-        date: model.dates[periodIdx[end - 1]!]!,
-        totalPct: snap.totalReturnPct,
+        date: model.dates[periodIdx[t]!]!,
+        totalPct,
         marketPct: mktP,
         industryPct: indP,
         macroPct: macP,
-        alphaPct: snap.alphaPct,
+        alphaPct: alphaPctStep,
       });
     }
   }

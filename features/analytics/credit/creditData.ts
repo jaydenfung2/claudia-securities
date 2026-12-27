@@ -1,4 +1,5 @@
 import type { Bar } from "@shared/api";
+import { clearYahooChartCache, fetchTreasuryCsvRows, fetchYahooChart, parseTreasuryYieldCsv } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 
 export interface CreditEtfDef {
@@ -151,26 +152,21 @@ export function computeHorizonStats(bars: readonly Bar[]): HorizonStats | null {
   };
 }
 
-const TTL_MS = 10 * 60_000;
-const yahooCache = new Map<string, { at: number; parsed: YahooChartParsed }>();
-
 export function clearCreditCache(): void {
-  yahooCache.clear();
+  clearYahooChartCache();
 }
 
-/** Fetches Yahoo Finance daily bars through the platform external bridge. */
+/** Fetches Yahoo Finance daily bars through the shared cached chart helper. */
 export async function fetchCreditYahoo(symbol: string, range = "2y"): Promise<YahooChartParsed | null> {
-  const key = `${symbol.toUpperCase()}|${range}`;
-  const hit = yahooCache.get(key);
-  if (hit && Date.now() - hit.at <= TTL_MS) return hit.parsed;
-  const res = await getPlatform().external(
-    "yahoo",
-    `/v8/finance/chart/${encodeURIComponent(symbol)}?range=${encodeURIComponent(range)}&interval=1d`,
-  );
-  if (res.status < 200 || res.status >= 300) return null;
-  const parsed = parseYahooChart(JSON.parse(res.body));
-  if (parsed && parsed.bars.length > 0) yahooCache.set(key, { at: Date.now(), parsed });
-  return parsed;
+  const chart = await fetchYahooChart(symbol, { range, ttlMs: 10 * 60_000 });
+  if (!chart || chart.bars.length === 0) return null;
+  return {
+    symbol: chart.symbol || symbol,
+    currency: chart.currency ?? "USD",
+    bars: chart.bars,
+    regularMarketPrice: chart.regularMarketPrice,
+    previousClose: chart.previousClose,
+  };
 }
 
 export interface FredOasItem {
@@ -235,45 +231,24 @@ export interface TreasuryFrontRow {
   rates: Partial<Record<"1M" | "3M" | "6M" | "1Y" | "2Y", number>>;
 }
 
+const FRONT_END_LABELS = new Set<string>(FRONT_END_TENORS.map((t) => t.label));
+
 /** Parses US Treasury daily yield curve CSV (front-end 1M..2Y, newest first). */
 export function parseTreasuryFrontCsv(csv: string): TreasuryFrontRow[] {
-  const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim() !== "");
-  if (lines.length < 2) return [];
-  const headers = lines[0]!.split(",").map((h) => h.replace(/^"|"$/g, "").trim());
-  const dateIdx = headers.findIndex((h) => h.toLowerCase() === "date");
-  if (dateIdx < 0) return [];
-  const colMap = FRONT_END_TENORS.map((t) => ({
-    label: t.label,
-    idx: headers.findIndex((h) => h.toLowerCase() === t.col.toLowerCase()),
-  })).filter((c) => c.idx >= 0);
-
-  const out: TreasuryFrontRow[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const cells = lines[i]!.split(",").map((c) => c.replace(/^"|"$/g, "").trim());
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(cells[dateIdx] ?? "");
-    if (!m) continue;
-    const date = `${m[3]}-${m[1]}-${m[2]}`;
-    const rates: TreasuryFrontRow["rates"] = {};
-    for (const c of colMap) {
-      const n = Number(cells[c.idx]);
-      if (Number.isFinite(n) && n > 0) rates[c.label] = n;
-    }
-    if (Object.keys(rates).length > 0) out.push({ date, rates });
-  }
-  return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  return parseTreasuryYieldCsv(csv, FRONT_END_LABELS);
 }
 
 export async function fetchFrontEndTreasury(year = new Date().getUTCFullYear()): Promise<TreasuryFrontRow[]> {
-  const platform = getPlatform();
-  for (const y of [year, year - 1]) {
-    const path = `/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${y}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${y}&page&_format=csv`;
-    const res = await platform.external("treasury", path);
-    if (res.status >= 200 && res.status < 300) {
-      const rows = parseTreasuryFrontCsv(res.body);
-      if (rows.length > 0) return rows;
-    }
-  }
-  return [];
+  const rows = await fetchTreasuryCsvRows(year);
+  return rows.flatMap((r) => {
+    const rates: TreasuryFrontRow["rates"] = {};
+    if (r.rates["1M"] !== undefined) rates["1M"] = r.rates["1M"];
+    if (r.rates["3M"] !== undefined) rates["3M"] = r.rates["3M"];
+    if (r.rates["6M"] !== undefined) rates["6M"] = r.rates["6M"];
+    if (r.rates["1Y"] !== undefined) rates["1Y"] = r.rates["1Y"];
+    if (r.rates["2Y"] !== undefined) rates["2Y"] = r.rates["2Y"];
+    return Object.keys(rates).length > 0 ? [{ date: r.date, rates }] : [];
+  });
 }
 
 export type CentralBank = "Fed" | "ECB" | "BoE" | "Other";

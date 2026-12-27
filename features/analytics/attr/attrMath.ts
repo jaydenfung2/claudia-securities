@@ -1,3 +1,4 @@
+import { mean } from "@shared/math/linalg";
 import type {
   BrinsonInput,
   BrinsonResult,
@@ -21,13 +22,6 @@ function sortCurve(curve: readonly CurvePoint[]): CurvePoint[] {
   return [...curve]
     .filter((p) => Number.isFinite(p.value) && Number.isFinite(parseDayMs(p.date)))
     .sort((a, b) => a.date.localeCompare(b.date));
-}
-
-function mean(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  let sum = 0;
-  for (const v of values) sum += v;
-  return sum / values.length;
 }
 
 function sampleStd(values: readonly number[]): number {

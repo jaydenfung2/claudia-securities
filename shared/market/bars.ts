@@ -126,6 +126,26 @@ export function sma(values: number[], n: number): (number | null)[] {
 }
 
 /**
+ * Binary-searches sorted bars (oldest first) for the last close at or before `date`.
+ * Returns null if no bar exists on or before `date`.
+ */
+export function lastCloseAtOrBefore(bars: readonly Bar[], date: string): number | null {
+  let lo = 0;
+  let hi = bars.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((bars[mid]?.date ?? "") <= date) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? bars[ans]!.close : null;
+}
+
+/**
  * Convert OHLC with the FX close of the same date, or the latest earlier one. Bars before the
  * first rate are dropped. "divide" for GBX -> GBP style pair direction, "multiply" otherwise.
  */

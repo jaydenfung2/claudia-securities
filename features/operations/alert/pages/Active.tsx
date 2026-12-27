@@ -262,15 +262,17 @@ export default function Active({ ticker, options }: FeaturePageProps) {
 
       const nowIso = new Date().toISOString();
       const triggered = evaluateAllRules(activeRules, snapsBySymbol, lastByRuleId, nowIso);
-      for (const t of triggered) {
-        await api.post("/api/alert/events", {
-          ruleId: t.ruleId,
-          symbol: t.symbol,
-          message: t.message,
-          triggeredValue: t.value,
-          triggeredAt: nowIso,
-        });
-      }
+      await Promise.all(
+        triggered.map((t) =>
+          api.post("/api/alert/events", {
+            ruleId: t.ruleId,
+            symbol: t.symbol,
+            message: t.message,
+            triggeredValue: t.value,
+            triggeredAt: nowIso,
+          }),
+        ),
+      );
 
       setMsg({
         kind: triggered.length > 0 ? "success" : "info",

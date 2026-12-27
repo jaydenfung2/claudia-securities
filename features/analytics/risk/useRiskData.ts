@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Listing, type Position, type Trade } from "@shared/api";
-import { fetchCboeQuote, usePrices } from "@shared/market";
+import { fetchCboeQuote, fetchYahooChart, usePrices } from "@shared/market";
 import { fetchAssetProfile, type YahooAssetProfile } from "@shared/market/yahooQuoteSummary";
-import { getPlatform } from "@shared/platform";
 import { evaluatePortfolio } from "@shared/portfolio/valuation";
-import { parseYahooChartSeries } from "./factorMath";
 import type { DailyClosePoint, RiskLimit, RiskPositionInput } from "./types";
 
 const HISTORY_TTL_MS = 10 * 60_000;
 const historyCache = new Map<string, { at: number; bars: Bar[] }>();
-const yahooSeriesCache = new Map<string, { at: number; points: DailyClosePoint[] }>();
 const resolveCache = new Map<string, { at: number; listingId: string | null }>();
 
 async function fetchBars(listingId: string): Promise<Bar[]> {
@@ -39,22 +36,8 @@ async function resolveListingId(symbol: string): Promise<string | null> {
 }
 
 async function fetchYahooDailySeries(symbol: string, range: string): Promise<DailyClosePoint[]> {
-  const key = `${symbol.trim().toUpperCase()}|${range}`;
-  const hit = yahooSeriesCache.get(key);
-  if (hit && Date.now() - hit.at <= HISTORY_TTL_MS) return hit.points;
-  try {
-    const path = `/v8/finance/chart/${encodeURIComponent(symbol.trim())}?range=${encodeURIComponent(range)}&interval=1d`;
-    const res = await getPlatform().external("yahoo", path);
-    if (res.status < 200 || res.status >= 300) {
-      yahooSeriesCache.set(key, { at: Date.now(), points: [] });
-      return [];
-    }
-    const points = parseYahooChartSeries(JSON.parse(res.body));
-    yahooSeriesCache.set(key, { at: Date.now(), points });
-    return points;
-  } catch {
-    return [];
-  }
+  const chart = await fetchYahooChart(symbol, { range, ttlMs: HISTORY_TTL_MS, cacheEmpty: true });
+  return chart?.points ?? [];
 }
 
 function yahooRangeForDays(lookbackDays: number): string {

@@ -10,7 +10,8 @@ import {
   type Trade,
 } from "@shared/api";
 import { formatDay, formatPct, formatPrice, formatTime, formatTimestamp, todayUk } from "@shared/format";
-import { getPlatform, openExternalUrl } from "@shared/platform";
+import { fetchYahooChart } from "@shared/market";
+import { openExternalUrl } from "@shared/platform";
 import {
   Button,
   DataTable,
@@ -32,7 +33,6 @@ import {
   extractPendingProposals,
   filterTodaysEvents,
   filterUnackedAlerts,
-  parseYahooChartBars,
   pickUsHoldings,
   settleSection,
   sortMovers,
@@ -70,18 +70,8 @@ async function fetchFxOne(spec: BriefFxSpec): Promise<FxMoveRow> {
       // Fall through to Yahoo Finance via platform bridge.
     }
   }
-  try {
-    const res = await getPlatform().external(
-      "yahoo",
-      `/v8/finance/chart/${encodeURIComponent(spec.yahooSymbol)}?range=5d&interval=1d`,
-    );
-    if (res.status >= 200 && res.status < 300) {
-      const bars = parseYahooChartBars(res.body);
-      if (bars.length > 0) return computeFxMove(spec, bars, "yahoo", false);
-    }
-  } catch {
-    // Gracefully return empty row for this pair.
-  }
+  const chart = await fetchYahooChart(spec.yahooSymbol, { range: "5d" });
+  if (chart && chart.bars.length > 0) return computeFxMove(spec, chart.bars, "yahoo", false);
   return computeFxMove(spec, [], null, false);
 }
 

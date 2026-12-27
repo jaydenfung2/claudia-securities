@@ -73,11 +73,74 @@ async function requirePortfolio(id: string): Promise<SyncPortfolio> {
   return row;
 }
 
+interface IndexedSecurities {
+  all: SyncSecurity[];
+  active: SyncSecurity[];
+  bySymbol: Map<string, SyncSecurity[]>;
+  idByPair: Map<string, string>;
+}
+
+let portfoliosCacheState: { storeVersion: number; data: Promise<SyncPortfolio[]> } | null = null;
+let securitiesCacheState: { storeVersion: number; data: Promise<IndexedSecurities> } | null = null;
+let usersCacheState: { storeVersion: number; data: Promise<SyncUser[]> } | null = null;
+
+function portfoliosCache(): Promise<SyncPortfolio[]> {
+  const storeVersion = getStoreVersion("portfolios");
+  if (!portfoliosCacheState || portfoliosCacheState.storeVersion !== storeVersion) {
+    const data = dbGetAll<SyncPortfolio>("portfolios").then((rows) => rows.sort((a, b) => cmp(a.name, b.name)));
+    portfoliosCacheState = { storeVersion, data };
+    data.catch(() => {
+      if (portfoliosCacheState?.data === data) portfoliosCacheState = null;
+    });
+  }
+  return portfoliosCacheState.data;
+}
+
+function securitiesIndex(): Promise<IndexedSecurities> {
+  const storeVersion = getStoreVersion("securities");
+  if (!securitiesCacheState || securitiesCacheState.storeVersion !== storeVersion) {
+    const data = dbGetAll<SyncSecurity>("securities").then((rows) => {
+      const all = rows.sort(bySymbolExchange);
+      const active: SyncSecurity[] = [];
+      const bySymbol = new Map<string, SyncSecurity[]>();
+      const idByPair = new Map<string, string>();
+      for (const s of all) {
+        if (s.active) active.push(s);
+        idByPair.set(`${s.exchange}:${s.symbol}`, s.securityId);
+        const list = bySymbol.get(s.symbol);
+        if (list) list.push(s);
+        else bySymbol.set(s.symbol, [s]);
+      }
+      return { all, active, bySymbol, idByPair };
+    });
+    securitiesCacheState = { storeVersion, data };
+    data.catch(() => {
+      if (securitiesCacheState?.data === data) securitiesCacheState = null;
+    });
+  }
+  return securitiesCacheState.data;
+}
+
+function usersCache(): Promise<SyncUser[]> {
+  const storeVersion = getStoreVersion("users");
+  if (!usersCacheState || usersCacheState.storeVersion !== storeVersion) {
+    const lower = (s: string) => s.toLowerCase();
+    const data = dbGetAll<SyncUser>("users").then((rows) =>
+      rows.sort((a, b) => Number(b.active) - Number(a.active) || cmp(lower(a.username), lower(b.username))),
+    );
+    usersCacheState = { storeVersion, data };
+    data.catch(() => {
+      if (usersCacheState?.data === data) usersCacheState = null;
+    });
+  }
+  return usersCacheState.data;
+}
+
 // ---------------------------------------------------------------- portfolio
 
 async function listPortfolios(): Promise<unknown> {
   await sharedData();
-  return (await dbGetAll<SyncPortfolio>("portfolios")).sort((a, b) => cmp(a.name, b.name));
+  return [...(await portfoliosCache())];
 }
 
 async function listPositions(req: LocalRequest): Promise<unknown> {
@@ -172,11 +235,8 @@ async function listSecurities(req: LocalRequest): Promise<unknown> {
   }
   const offset = rawOffset ? Number(rawOffset) : 0;
   const includeInactive = req.query.get("includeInactive") === "1";
-  return (await dbGetAll<SyncSecurity>("securities"))
-    .filter((s) => includeInactive || s.active)
-    .sort(bySymbolExchange)
-    .slice(offset, offset + limit)
-    .map(detail);
+  const { all, active } = await securitiesIndex();
+  return (includeInactive ? all : active).slice(offset, offset + limit).map(detail);
 }
 
 async function searchSecurities(req: LocalRequest): Promise<unknown> {
@@ -185,7 +245,7 @@ async function searchSecurities(req: LocalRequest): Promise<unknown> {
   const limit = parseLimit(req.query.get("limit"), 10, 25);
   if (q === "") return [];
   const upper = q.toUpperCase();
-  const active = (await dbGetAll<SyncSecurity>("securities")).filter((s) => s.active);
+  const { active } = await securitiesIndex();
   const rows = active
     .filter((s) => s.symbol.startsWith(upper))
     .sort((a, b) => Number(b.symbol === upper) - Number(a.symbol === upper) || a.symbol.length - b.symbol.length || bySymbolExchange(a, b))
@@ -221,8 +281,9 @@ async function resolveSecurity(req: LocalRequest): Promise<unknown> {
   await sharedData();
   const { symbol, exchange } = splitSymbol(req.params["symbol"] as string);
   if (symbol === "" || symbol.length > 20 || exchange === "") throw notFound("No such security.");
-  const rows = (await dbGetAll<SyncSecurity>("securities"))
-    .filter((s) => s.symbol === symbol && (exchange === null || s.exchange === exchange))
+  const rows = ((await securitiesIndex()).bySymbol.get(symbol) ?? [])
+    .filter((s) => exchange === null || s.exchange === exchange)
+    .slice()
     .sort((a, b) => Number(b.active) - Number(a.active) || cmp(a.exchange, b.exchange));
   if (rows.length === 0) throw notFound("No such security.");
   return rows.map(detail);
@@ -244,14 +305,16 @@ const toListing = (r: { securityId: string | null; symbol: string; exchange: str
 
 /** Matching listings for a symbol (any exchange when `exchange` is null): securities first, directory rows only for pairs not in securities. */
 async function lookupListings(symbol: string, exchange: string | null): Promise<Listing[]> {
-  const [secs, dirs] = await Promise.all([
-    dbGetAll<SyncSecurity>("securities"),
+  const [secIdx, dirs] = await Promise.all([
+    securitiesIndex(),
     exchange !== null
       ? dbGet<DirectoryRow>("directory", `${exchange}:${symbol}`).then((d) => (d ? [d] : []))
       : directoryIndex().then((idx) => idx.allBySymbol.get(symbol) ?? []),
   ]);
-  const match = (r: { symbol: string; exchange: string }) => r.symbol === symbol && (exchange === null || r.exchange === exchange);
-  const out = secs.filter(match).map((r) => toListing(r, "securities"));
+  const secs = secIdx.bySymbol.get(symbol) ?? [];
+  const out = secs
+    .filter((r) => exchange === null || r.exchange === exchange)
+    .map((r) => toListing(r, "securities"));
   const seen = new Set(out.map((l) => l.listingId));
   for (const r of dirs) {
     const l = toListing({ ...r, securityId: null }, "directory");
@@ -327,6 +390,9 @@ function directoryIndex(): Promise<IndexedDirectory> {
 /** Drops the cached search index (after a wipe or a rebuild done elsewhere). */
 export function resetDirectoryCache(): void {
   dirCache = null;
+  portfoliosCacheState = null;
+  securitiesCacheState = null;
+  usersCacheState = null;
 }
 
 async function searchDirectory(req: LocalRequest): Promise<unknown> {
@@ -357,8 +423,7 @@ async function searchDirectory(req: LocalRequest): Promise<unknown> {
       rows.push(row);
     }
   }
-  const secs = await dbGetAll<SyncSecurity>("securities");
-  const secId = new Map(secs.map((s) => [`${s.exchange}:${s.symbol}`, s.securityId]));
+  const secId = (await securitiesIndex()).idByPair;
   return rows.map(
     (r): DirectoryHit => ({
       directoryId: r.directoryId,
@@ -378,8 +443,7 @@ async function listUsers(): Promise<unknown> {
   const me = getLocalMe();
   if (me && me.role !== "admin") throw new ApiError(403, "forbidden", "Your role cannot do this. Needs admin.");
   await sharedData();
-  const lower = (s: string) => s.toLowerCase();
-  const users = (await dbGetAll<SyncUser>("users")).sort((a, b) => Number(b.active) - Number(a.active) || cmp(lower(a.username), lower(b.username)));
+  const users = [...(await usersCache())];
   return { users };
 }
 

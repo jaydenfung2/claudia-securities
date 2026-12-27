@@ -71,15 +71,6 @@ export default function Overview({ options }: FeaturePageProps) {
     [data.positions, data.returnSeries, confidence, data.navGbp],
   );
 
-  // Evaluate limits against 95% 1D historical VaR so var_95_pct limits stay consistent even when viewing 99%.
-  const summary95 = useMemo(
-    () =>
-      confidence === 95
-        ? summary
-        : computePortfolioRisk(data.positions, data.returnSeries, 95, data.navGbp),
-    [confidence, summary, data.positions, data.returnSeries, data.navGbp],
-  );
-
   const liqRows = useMemo(
     () => computeLiquidity(data.positions, data.adv20BySymbol, data.navGbp),
     [data.positions, data.adv20BySymbol, data.navGbp],
@@ -92,15 +83,16 @@ export default function Overview({ options }: FeaturePageProps) {
     return vals.length > 0 ? Math.max(...vals) : null;
   }, [liqRows]);
 
+  // Evaluate limits against 95% 1D historical VaR so var_95_pct limits stay consistent even when viewing 99%.
   const limitMetrics: LimitMetrics = useMemo(
     () => ({
       max_weight_pct: data.positions.length > 0 ? summary.maxWeightPct : null,
-      var_95_pct: summary95.observations >= 2 ? summary95.historical1d.varPct : null,
+      var_95_pct: summary.historical1d95.varPct !== undefined && summary.observations >= 2 ? summary.historical1d95.varPct : null,
       max_drawdown_pct: summary.observations >= 2 ? summary.maxDrawdownPct : null,
       gross_exposure_pct: data.positions.length > 0 ? summary.grossExposurePct : null,
       days_to_liquidate: maxDaysToLiq,
     }),
-    [data.positions.length, summary, summary95, maxDaysToLiq],
+    [data.positions.length, summary, maxDaysToLiq],
   );
 
   const breaches = useMemo(

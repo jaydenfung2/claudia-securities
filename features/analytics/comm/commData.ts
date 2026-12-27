@@ -1,4 +1,5 @@
 import type { Bar } from "@shared/api";
+import { clearYahooChartCache, fetchYahooChart } from "@shared/market";
 import { ols } from "@shared/math/linalg";
 import { getPlatform } from "@shared/platform";
 
@@ -478,26 +479,21 @@ export function aggregatePortfolioCommodityExposure(
   };
 }
 
-const TTL_MS = 10 * 60_000;
-const cache = new Map<string, { at: number; value: ParsedYahooSeries }>();
-
 export function clearCommCache(): void {
-  cache.clear();
+  clearYahooChartCache();
 }
 
-/** Fetches Yahoo Finance daily chart bars through the platform external bridge. */
+/** Fetches Yahoo Finance daily chart bars through the shared cached chart helper. */
 export async function fetchCommoditySeries(symbol: string, range = "2y"): Promise<ParsedYahooSeries | null> {
-  const key = `${symbol.toUpperCase()}|${range}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at <= TTL_MS) return hit.value;
-  const res = await getPlatform().external(
-    "yahoo",
-    `/v8/finance/chart/${encodeURIComponent(symbol)}?range=${encodeURIComponent(range)}&interval=1d`,
-  );
-  if (res.status < 200 || res.status >= 300) return null;
-  const parsed = parseYahooChartBars(JSON.parse(res.body));
-  if (parsed && parsed.bars.length > 0) cache.set(key, { at: Date.now(), value: parsed });
-  return parsed;
+  const chart = await fetchYahooChart(symbol, { range, ttlMs: 10 * 60_000 });
+  if (!chart || chart.bars.length === 0) return null;
+  return {
+    symbol: chart.symbol || symbol,
+    currency: chart.currency ?? "USD",
+    bars: chart.bars,
+    week52LowMeta: chart.fiftyTwoWeekLow,
+    week52HighMeta: chart.fiftyTwoWeekHigh,
+  };
 }
 
 export interface BreakevenSnapshot {

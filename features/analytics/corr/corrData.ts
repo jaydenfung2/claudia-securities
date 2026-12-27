@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApi, usePortfolio, type Position } from "@shared/api";
-import { getPlatform } from "@shared/platform";
-import { parseYahooChart, type DailyPoint } from "./corrMath";
+import { clearYahooChartCache, fetchYahooChart, toYahooSymbol } from "@shared/market";
+import { type DailyPoint } from "./corrMath";
 
 export interface AnchorAsset {
   label: string;
@@ -16,45 +16,15 @@ export const MACRO_ANCHORS: readonly AnchorAsset[] = [
   { label: "GC=F", yahooSymbol: "GC=F", description: "Gold Futures" },
 ];
 
-const MIC_TO_YAHOO_SUFFIX: Readonly<Record<string, string>> = {
-  XLON: ".L",
-  XFRA: ".F",
-  XETR: ".DE",
-  XTSE: ".TO",
-  XHKG: ".HK",
-  XASX: ".AX",
-  XPAR: ".PA",
-  XAMS: ".AS",
-  XSWX: ".SW",
-  XTKS: ".T",
-};
-
-const US_MICS = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG"]);
-const CACHE_TTL_MS = 10 * 60_000;
 const MAX_HOLDINGS = 16;
 
-const seriesCache = new Map<string, { at: number; points: DailyPoint[] }>();
-
 function toYahooTicker(symbol: string, exchange: string): string {
-  const sym = symbol.trim().toUpperCase();
-  const mic = exchange.trim().toUpperCase();
-  if (US_MICS.has(mic)) return sym.replace(/\./g, "-");
-  const suffix = MIC_TO_YAHOO_SUFFIX[mic];
-  if (suffix && !sym.endsWith(suffix)) return `${sym}${suffix}`;
-  return sym;
+  return toYahooSymbol(symbol, exchange);
 }
 
 async function fetchYahooSeries(yahooSymbol: string, range = "2y"): Promise<DailyPoint[]> {
-  const key = `${yahooSymbol}|${range}`;
-  const hit = seriesCache.get(key);
-  if (hit && Date.now() - hit.at <= CACHE_TTL_MS) return hit.points;
-
-  const path = `/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?range=${encodeURIComponent(range)}&interval=1d`;
-  const res = await getPlatform().external("yahoo", path);
-  if (res.status < 200 || res.status >= 300) return [];
-  const points = parseYahooChart(JSON.parse(res.body));
-  if (points.length > 0) seriesCache.set(key, { at: Date.now(), points });
-  return points;
+  const chart = await fetchYahooChart(yahooSymbol, { range, ttlMs: 10 * 60_000 });
+  return chart?.points ?? [];
 }
 
 export interface CorrUniverseData {
@@ -122,7 +92,7 @@ export function useCorrUniverse(includeAnchors = true): CorrUniverseData {
   const [nonce, setNonce] = useState(0);
 
   const reload = useCallback(() => {
-    seriesCache.clear();
+    clearYahooChartCache();
     posRes.reload();
     setNonce((n) => n + 1);
   }, [posRes.reload]);

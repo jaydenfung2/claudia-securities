@@ -1,9 +1,8 @@
-import { fetchYahooQuoteSummary } from "@shared/market/yahooQuoteSummary";
+import { fetchYahooChart, fetchYahooQuoteSummary } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 import {
   computeAvgEarningsMove,
   parseCboeAtmStats,
-  parseYahooSeries,
   realisedVolSnapshot,
   vrpSpread,
   type CboeAtmStats,
@@ -12,7 +11,6 @@ import {
 } from "./volMath";
 
 const CACHE_TTL_MS = 10 * 60_000;
-const yahooHistoryCache = new Map<string, { at: number; points: DailyPoint[] }>();
 const cboeCache = new Map<string, { at: number; value: CboeAtmStats | null }>();
 
 const US_MICS = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG"]);
@@ -33,20 +31,10 @@ export function isUsEquity(symbol: string, exchange?: string): boolean {
   return /^[A-Z0-9.-]{1,10}$/.test(sym);
 }
 
-/** Fetches daily historical closes from Yahoo Finance through getPlatform().external("yahoo", ...). */
+/** Fetches daily historical closes from Yahoo Finance through the shared cached chart helper. */
 export async function fetchYahooHistoryPoints(symbol: string, range = "2y"): Promise<DailyPoint[]> {
-  const clean = symbol.trim().toUpperCase();
-  if (!clean) return [];
-  const key = `${clean}|${range}`;
-  const hit = yahooHistoryCache.get(key);
-  if (hit && Date.now() - hit.at <= CACHE_TTL_MS) return hit.points;
-
-  const path = `/v8/finance/chart/${encodeURIComponent(clean)}?range=${encodeURIComponent(range)}&interval=1d`;
-  const res = await getPlatform().external("yahoo", path);
-  if (res.status < 200 || res.status >= 300) return [];
-  const points = parseYahooSeries(JSON.parse(res.body));
-  if (points.length > 0) yahooHistoryCache.set(key, { at: Date.now(), points });
-  return points;
+  const chart = await fetchYahooChart(symbol, { range, ttlMs: CACHE_TTL_MS });
+  return chart?.points ?? [];
 }
 
 export interface VolIndicesSnapshot {

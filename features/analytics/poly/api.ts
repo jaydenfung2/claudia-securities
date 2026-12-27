@@ -1,8 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { newId, parseBody } from "../../../core/api/http";
-import { auditStatement, versionedUpdate, writeWithAudit } from "../../../worker/db/audit";
-import { ApiError } from "../../../worker/errors";
+import { mountCrudResource } from "../../../worker/db/crud";
 import type { AppEnv } from "../../../worker/types";
 
 export const POLY_ROLES = ["catalyst", "hedge", "macro", "thesis"] as const;
@@ -50,28 +48,7 @@ const SELECT = `SELECT l.link_id, l.ticker, l.event_slug, l.event_title, l.marke
                   FROM poly_links l
                   LEFT JOIN users u ON u.user_id = l.created_by`;
 
-const toJson = (r: PolyLinkRow): PolyLink => ({
-  linkId: r.link_id,
-  ticker: r.ticker,
-  eventSlug: r.event_slug,
-  eventTitle: r.event_title,
-  marketId: r.market_id,
-  question: r.question,
-  clobTokenId: r.clob_token_id,
-  role: r.role,
-  direction: r.direction,
-  note: r.note,
-  createdBy: r.initials ?? r.created_by,
-  createdAt: r.created_at,
-  version: r.version,
-});
-
-const tickerField = z
-  .string()
-  .trim()
-  .max(20)
-  .transform((s) => (s === "" ? null : s.toUpperCase()))
-  .nullish();
+const tickerField = z.string().trim().max(20).transform((s) => (s === "" ? null : s.toUpperCase())).nullish();
 
 const createSchema = z.strictObject({
   ticker: tickerField,
@@ -97,100 +74,68 @@ const patchSchema = z
 
 export const polyApp = new Hono<AppEnv>();
 
-// GET /api/poly/links?ticker=
-polyApp.get("/links", async (c) => {
-  const ticker = (c.req.query("ticker") ?? "").trim().toUpperCase();
-  const stmt = ticker
-    ? c.env.DB.prepare(`${SELECT} WHERE l.ticker = ? ORDER BY l.created_at DESC LIMIT 200`).bind(ticker)
-    : c.env.DB.prepare(`${SELECT} ORDER BY l.created_at DESC LIMIT 200`);
-  const { results } = await stmt.all<PolyLinkRow>();
-  return c.json({ links: results.map(toJson) });
-});
-
-// POST /api/poly/links
-polyApp.post("/links", async (c) => {
-  const body = await parseBody(c.req.raw, createSchema);
-  const db = c.env.DB;
-  const id = newId("ply");
-  const ticker = body.ticker ?? null;
-  const marketId = body.marketId || null;
-  const clobTokenId = body.clobTokenId || null;
-  const note = body.note || null;
-  const now = new Date().toISOString();
-
-  await writeWithAudit(db, {
-    statements: [
-      db
-        .prepare(
-          `INSERT INTO poly_links (link_id, ticker, event_slug, event_title, market_id, question, clob_token_id, role, direction, note, created_by, created_at, version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-        )
-        .bind(id, ticker, body.eventSlug, body.eventTitle, marketId, body.question, clobTokenId, body.role, body.direction, note, c.var.user.userId, now),
-    ],
-    audit: {
-      userId: c.var.user.userId,
-      feature: "poly",
-      action: "create",
-      tableName: "poly_links",
-      recordId: id,
-      after: { linkId: id, ticker, eventSlug: body.eventSlug, question: body.question, role: body.role, direction: body.direction, note },
-      requestId: c.var.requestId,
+mountCrudResource(polyApp, {
+  basePath: "/links",
+  listKey: "links",
+  itemKey: "link",
+  noun: "link",
+  feature: "poly",
+  table: "poly_links",
+  pkColumn: "link_id",
+  idPrefix: "ply",
+  selectSql: SELECT,
+  tableAlias: "l",
+  orderBy: "l.created_at DESC",
+  limit: 200,
+  listFilter: (c) => {
+    const ticker = (c.req.query("ticker") ?? "").trim().toUpperCase();
+    return ticker ? { whereSql: "l.ticker = ?", binds: [ticker] } : {};
+  },
+  toJson: (r: PolyLinkRow): PolyLink => ({
+    linkId: r.link_id,
+    ticker: r.ticker,
+    eventSlug: r.event_slug,
+    eventTitle: r.event_title,
+    marketId: r.market_id,
+    question: r.question,
+    clobTokenId: r.clob_token_id,
+    role: r.role,
+    direction: r.direction,
+    note: r.note,
+    createdBy: r.initials ?? r.created_by,
+    createdAt: r.created_at,
+    version: r.version,
+  }),
+  createSchema,
+  insertColumns: ["ticker", "event_slug", "event_title", "market_id", "question", "clob_token_id", "role", "direction", "note"],
+  toInsertValues: (body, { id }) => {
+    const ticker = body.ticker ?? null;
+    const note = body.note || null;
+    return {
+      values: [
+        ticker,
+        body.eventSlug,
+        body.eventTitle,
+        body.marketId || null,
+        body.question,
+        body.clobTokenId || null,
+        body.role,
+        body.direction,
+        note,
+      ],
+      auditAfter: { linkId: id, ticker, eventSlug: body.eventSlug, question: body.question, role: body.role, direction: body.direction, note },
+    };
+  },
+  patch: {
+    schema: patchSchema,
+    toSet: (body) => {
+      const set: Record<string, string | number | null> = {};
+      if (body.ticker !== undefined) set["ticker"] = body.ticker ?? null;
+      if (body.role !== undefined) set["role"] = body.role;
+      if (body.direction !== undefined) set["direction"] = body.direction;
+      if (body.note !== undefined) set["note"] = body.note || null;
+      return set;
     },
-  });
-  const row = await db.prepare(`${SELECT} WHERE l.link_id = ?`).bind(id).first<PolyLinkRow>();
-  if (!row) throw new ApiError("internal", "Link was not saved.");
-  return c.json({ link: toJson(row) }, 201);
-});
-
-// PATCH /api/poly/links/:id
-polyApp.patch("/links/:id", async (c) => {
-  const id = c.req.param("id");
-  const body = await parseBody(c.req.raw, patchSchema);
-  const db = c.env.DB;
-  const before = await db.prepare(`${SELECT} WHERE l.link_id = ?`).bind(id).first<PolyLinkRow>();
-  if (!before) throw new ApiError("not_found", "No such link.");
-
-  const set: Record<string, string | number | null> = {};
-  if (body.ticker !== undefined) set["ticker"] = body.ticker ?? null;
-  if (body.role !== undefined) set["role"] = body.role;
-  if (body.direction !== undefined) set["direction"] = body.direction;
-  if (body.note !== undefined) set["note"] = body.note || null;
-
-  await versionedUpdate(
-    db,
-    { table: "poly_links", pkColumn: "link_id", id, expectedVersion: body.version, set },
-    {
-      userId: c.var.user.userId,
-      feature: "poly",
-      action: "update",
-      tableName: "poly_links",
-      recordId: id,
-      before: toJson(before),
-      after: { ...toJson(before), ...set, version: body.version + 1 },
-      requestId: c.var.requestId,
-    },
-  );
-  const after = await db.prepare(`${SELECT} WHERE l.link_id = ?`).bind(id).first<PolyLinkRow>();
-  return c.json({ link: after ? toJson(after) : null });
-});
-
-// DELETE /api/poly/links/:id
-polyApp.delete("/links/:id", async (c) => {
-  const id = c.req.param("id");
-  const db = c.env.DB;
-  const before = await db.prepare(`${SELECT} WHERE l.link_id = ?`).bind(id).first<PolyLinkRow>();
-  if (!before) throw new ApiError("not_found", "No such link.");
-  await db.batch([
-    db.prepare("DELETE FROM poly_links WHERE link_id = ?").bind(id),
-    auditStatement(db, {
-      userId: c.var.user.userId,
-      feature: "poly",
-      action: "delete",
-      tableName: "poly_links",
-      recordId: id,
-      before: toJson(before),
-      requestId: c.var.requestId,
-    }),
-  ]);
-  return c.body(null, 204);
+    auditAfter: (before, body, set) => ({ ...before, ...set, version: body.version + 1 }),
+  },
 });

@@ -1,4 +1,6 @@
 import type { Bar } from "@shared/api";
+import { normCdf, normPdf } from "@shared/math/linalg";
+export { normCdf, normPdf };
 
 export interface ReturnPoint {
   date: string;
@@ -74,21 +76,6 @@ export function regressReturns(asset: readonly number[], bench: readonly number[
 }
 
 /** Standard normal CDF using Abramowitz & Stegun approximation (max error < 7.5e-8). */
-export function normCdf(x: number): number {
-  const sign = x < 0 ? -1 : 1;
-  const z = Math.abs(x) / Math.SQRT2;
-  const t = 1 / (1 + 0.3275911 * z);
-  const poly =
-    (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) *
-    Math.exp(-z * z);
-  return 0.5 * (1 + sign * (1 - poly));
-}
-
-/** Standard normal PDF. */
-export function normPdf(x: number): number {
-  return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
-}
-
 export interface BsResult {
   price: number;
   delta: number;

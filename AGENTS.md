@@ -24,6 +24,7 @@ TypeScript path aliases defined in `tsconfig.json` are `@shared/*`, `@shell/*`, 
 - Roles follow `view < research < trade < pm < admin`. The server derives `created_by` from the verified login, checks optimistic locking `version` (returning 409 on conflict), writes an `audit_log` row in the same D1 batch, and never deletes records (cancel, supersede, or deactivate instead). Offline writes are disabled and never queued.
 - Features register through `manifest.ts` using `defineFeature`. Mount any feature `api.ts` in `worker/index.ts`, add the folder to `CODEOWNERS`, append new SQL migration keys to `LOCKED_KEYS` in `scripts/gather-migrations.mjs` without reordering existing keys, and add smoke checks (plus D1 write and delete round-trips when stateful) in `scripts/verify-e2e.mjs`. Schema migrations only add columns.
 - Timestamps are stored as UTC ISO 8601 strings and displayed in UK time (`Europe/London`). Booked amounts use decimal strings or minor-unit integers rather than floats. London securities use `GBX` (pence, equal to 0.01 GBP).
+- Never use fake, hardcoded, mock, or synthetic market prices, expected returns, volatilities, FX rates, or portfolio figures in production screens or APIs. Always derive values from live market or D1 sources and show `LoadingRows` or `EmptyState` when live data is unavailable.
 
 ## Reference docs
 

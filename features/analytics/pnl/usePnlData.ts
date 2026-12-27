@@ -9,8 +9,7 @@ import {
   type Trade,
 } from "@shared/api";
 import { todayUk } from "@shared/format";
-import { fetchAssetProfile } from "@shared/market/yahooQuoteSummary";
-import { getPlatform } from "@shared/platform";
+import { fetchAssetProfile, fetchYahooChart, toYahooSymbol } from "@shared/market";
 import { effectiveBookedTrades, evaluatePortfolio } from "@shared/portfolio/valuation";
 import {
   computePnlDecomposition,
@@ -42,58 +41,8 @@ interface RawPnlSnapshot {
 const CACHE_TTL_MS = 2 * 60_000;
 let cachedSnap: { at: number; portfolioId: string; value: RawPnlSnapshot } | null = null;
 
-function parseYahooBars(body: string): Bar[] {
-  try {
-    const parsed = JSON.parse(body) as {
-      chart?: {
-        result?: Array<{
-          timestamp?: number[];
-          indicators?: {
-            quote?: Array<{
-              open?: Array<number | null>;
-              high?: Array<number | null>;
-              low?: Array<number | null>;
-              close?: Array<number | null>;
-              volume?: Array<number | null>;
-            }>;
-          };
-        }> | null;
-      };
-    };
-    const hit = parsed.chart?.result?.[0];
-    const ts = hit?.timestamp ?? [];
-    const q = hit?.indicators?.quote?.[0];
-    if (!q || ts.length === 0) return [];
-    const map = new Map<string, Bar>();
-    for (let i = 0; i < ts.length; i++) {
-      const t = ts[i];
-      const c = q.close?.[i];
-      if (typeof t !== "number" || !Number.isFinite(t) || typeof c !== "number" || !Number.isFinite(c) || c <= 0) continue;
-      const date = new Date(t * 1000).toISOString().slice(0, 10);
-      const o = typeof q.open?.[i] === "number" && Number.isFinite(q.open[i]) ? (q.open[i] as number) : c;
-      const h = typeof q.high?.[i] === "number" && Number.isFinite(q.high[i]) ? (q.high[i] as number) : Math.max(o, c);
-      const l = typeof q.low?.[i] === "number" && Number.isFinite(q.low[i]) ? (q.low[i] as number) : Math.min(o, c);
-      const v = typeof q.volume?.[i] === "number" && Number.isFinite(q.volume[i]) ? (q.volume[i] as number) : null;
-      map.set(date, { date, open: o, high: h, low: l, close: c, volume: v });
-    }
-    return [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
-  } catch {
-    return [];
-  }
-}
-
 function yahooProfileSymbol(symbol: string, exchange: string): string {
-  const s = symbol.trim().toUpperCase();
-  const ex = exchange.trim().toUpperCase();
-  if (ex === "XLON") return s.endsWith(".L") ? s : `${s}.L`;
-  if (ex === "XETR") return s.endsWith(".DE") ? s : `${s}.DE`;
-  if (ex === "XPAR") return s.endsWith(".PA") ? s : `${s}.PA`;
-  if (ex === "XAMS") return s.endsWith(".AS") ? s : `${s}.AS`;
-  if (ex === "XSWX") return s.endsWith(".SW") ? s : `${s}.SW`;
-  if (ex === "XTSE") return s.endsWith(".TO") ? s : `${s}.TO`;
-  if (ex === "XHKG") return s.endsWith(".HK") ? s : `${s}.HK`;
-  if (ex === "XTKS") return s.endsWith(".T") ? s : `${s}.T`;
-  return s.replace(/\./g, "-");
+  return toYahooSymbol(symbol, exchange);
 }
 
 async function fetchFxHistory(ccy: string): Promise<{ pair: string; bars: Bar[]; stale: boolean }> {
@@ -102,20 +51,10 @@ async function fetchFxHistory(ccy: string): Promise<{ pair: string; bars: Bar[];
     const res = await api.get<HistoryResponse>(`/api/market/history/${encodeURIComponent(`FX:${pair}`)}`);
     if (res.bars.length > 0) return { pair, bars: res.bars, stale: res.stale };
   } catch {
-    // Fallback to Yahoo via platform bridge.
+    // Fallback to Yahoo via shared cached helper.
   }
-  try {
-    const res = await getPlatform().external(
-      "yahoo",
-      `/v8/finance/chart/${encodeURIComponent(`${pair}=X`)}?range=1y&interval=1d`,
-    );
-    if (res.status >= 200 && res.status < 300) {
-      const bars = parseYahooBars(res.body);
-      if (bars.length > 0) return { pair, bars, stale: false };
-    }
-  } catch {
-    // Return empty; caller falls back to live quote FX.
-  }
+  const chart = await fetchYahooChart(`${pair}=X`, { range: "1y" });
+  if (chart && chart.bars.length > 0) return { pair, bars: chart.bars, stale: false };
   return { pair, bars: [], stale: false };
 }
 

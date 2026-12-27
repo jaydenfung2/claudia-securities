@@ -1,4 +1,5 @@
 import { api, type Bar, type Trade } from "@shared/api";
+import { lastCloseAtOrBefore } from "@shared/market";
 import type { HistoricalCurvePoint, PortfolioValuation, ValuatedPosition } from "@shared/portfolio/valuation";
 import { buildCsv, type Column } from "@shared/ui";
 
@@ -171,23 +172,6 @@ interface NavExportRow {
   netGbp: number;
   benchClose: number | null;
   benchIndex: number | null;
-}
-
-function lastCloseAtOrBefore(bars: readonly Bar[], date: string): number | null {
-  if (bars.length === 0) return null;
-  let lo = 0;
-  let hi = bars.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((bars[mid]?.date ?? "") <= date) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans >= 0 ? bars[ans]!.close : null;
 }
 
 /** Builds an Excel-safe ASCII CSV of the full chronological portfolio NAV history and aligned benchmark series. */

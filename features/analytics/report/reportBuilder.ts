@@ -641,8 +641,10 @@ function fmtOptNum(v: number | null, decimals = 2): string {
   return v !== null && Number.isFinite(v) ? v.toFixed(decimals) : "—";
 }
 
+const MONEY_FMT = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 function fmtMoneyVal(v: number, ccy: string): string {
-  return `${new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v)} ${ccy}`;
+  return `${MONEY_FMT.format(v)} ${ccy}`;
 }
 
 export function buildMarkdownTearsheet(data: TearsheetData): string {

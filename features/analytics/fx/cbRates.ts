@@ -1,4 +1,5 @@
 import { dbGet, dbPutMany, hasIndexedDb } from "@shared/local/db";
+import { fetchTreasuryCsvRows, parseTreasuryYieldCsv } from "@shared/market";
 import { getPlatform } from "@shared/platform";
 
 export const G5_CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CAD"] as const;
@@ -117,13 +118,6 @@ function parseIsoDate(raw: string): string | null {
   return null;
 }
 
-function parseUsDate(raw: string): string | null {
-  const s = raw.replace(/^"|"$/g, "").trim();
-  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
-  if (!m) return null;
-  return `${m[3]}-${m[1]}-${m[2]}`;
-}
-
 const MONTHS: Readonly<Record<string, string>> = {
   jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
   jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
@@ -178,70 +172,19 @@ async function writeCache(ccy: RateCurrency, value: SovereignCurveSnapshot): Pro
 
 // ----------------------------------------------------------------- 1. USD (US Treasury)
 
-const TREASURY_COLS = [
-  { col: "1 Mo", label: "1M" },
-  { col: "2 Mo", label: "2M" },
-  { col: "3 Mo", label: "3M" },
-  { col: "6 Mo", label: "6M" },
-  { col: "1 Yr", label: "1Y" },
-  { col: "2 Yr", label: "2Y" },
-  { col: "3 Yr", label: "3Y" },
-  { col: "5 Yr", label: "5Y" },
-  { col: "7 Yr", label: "7Y" },
-  { col: "10 Yr", label: "10Y" },
-  { col: "20 Yr", label: "20Y" },
-  { col: "30 Yr", label: "30Y" },
-] as const;
-
 /** Parses US Treasury daily yield curve CSV (newest-first). */
 export function parseUsdTreasuryCsv(csv: string): CurveObservation[] {
-  const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim() !== "");
-  if (lines.length < 2) return [];
-  const headers = splitCsvLine(lines[0]!);
-  const dateIdx = headers.findIndex((h) => h.toLowerCase() === "date");
-  if (dateIdx < 0) return [];
-  const colMap = TREASURY_COLS.map((t) => ({
-    label: t.label,
-    idx: headers.findIndex((h) => h.toLowerCase() === t.col.toLowerCase()),
-  })).filter((c) => c.idx >= 0);
-
-  const out: CurveObservation[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const cells = splitCsvLine(lines[i]!);
-    const iso = parseUsDate(cells[dateIdx] ?? "");
-    if (!iso) continue;
-    const rates: Partial<Record<string, number>> = {};
-    for (const c of colMap) {
-      const n = parseFinite(cells[c.idx]);
-      if (n !== null && n > 0) rates[c.label] = n;
-    }
-    if (Object.keys(rates).length > 0) out.push({ date: iso, rates });
-  }
-  return sortNewestFirst(out);
+  return parseTreasuryYieldCsv(csv);
 }
 
 async function fetchUsdCurve(): Promise<SovereignCurveSnapshot> {
-  const platform = getPlatform();
-  const year = new Date().getUTCFullYear();
   let rows: CurveObservation[] = [];
   let lastErr: string | null = null;
 
-  for (const y of [year, year - 1]) {
-    try {
-      const path = `/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${y}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${y}&page&_format=csv`;
-      const res = await platform.external("treasury", path);
-      if (res.status >= 200 && res.status < 300) {
-        const parsed = parseUsdTreasuryCsv(res.body);
-        if (parsed.length > 0) {
-          rows = parsed;
-          break;
-        }
-      } else {
-        lastErr = `US Treasury returned HTTP ${res.status}`;
-      }
-    } catch (e) {
-      lastErr = e instanceof Error ? e.message : "Network error reaching US Treasury";
-    }
+  try {
+    rows = await fetchTreasuryCsvRows();
+  } catch (e) {
+    lastErr = e instanceof Error ? e.message : "Network error reaching US Treasury";
   }
 
   const latest = rows[0] ?? null;

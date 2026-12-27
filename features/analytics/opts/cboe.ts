@@ -1,3 +1,4 @@
+import { normCdf, normPdf } from "@shared/math/linalg";
 import { getPlatform } from "@shared/platform";
 import type { OptionLeg } from "./types";
 
@@ -58,19 +59,6 @@ const numOrNull = (v: unknown): number | null => {
 };
 
 const num0 = (v: unknown): number => numOrNull(v) ?? 0;
-
-/** Standard normal CDF (Abramowitz & Stegun). */
-function normCdf(x: number): number {
-  const s = x < 0 ? -1 : 1;
-  const z = Math.abs(x) / Math.SQRT2;
-  const t = 1 / (1 + 0.3275911 * z);
-  const poly = (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-z * z);
-  return 0.5 * (1 + s * (1 - poly));
-}
-
-function normPdf(x: number): number {
-  return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
-}
 
 function bsLegPrice(kind: "call" | "put", spot: number, strike: number, years: number, iv: number, r = 0.045): number {
   if (years <= 0 || iv <= 0) return kind === "call" ? Math.max(0, spot - strike) : Math.max(0, strike - spot);

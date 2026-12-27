@@ -1,3 +1,4 @@
+import { mean } from "@shared/math/linalg";
 import type {
   BacktestConfig,
   BacktestResult,
@@ -46,13 +47,6 @@ function shouldRebalance(prevDate: string, currDate: string, freq: RebalFreq): b
   const cm = Number(currDate.slice(5, 7));
   if (freq === "quarterly") return cy !== py || Math.floor((cm - 1) / 3) !== Math.floor((pm - 1) / 3);
   return cy !== py || cm !== pm;
-}
-
-function mean(vals: readonly number[]): number {
-  if (vals.length === 0) return 0;
-  let sum = 0;
-  for (const v of vals) sum += v;
-  return sum / vals.length;
 }
 
 function stdSample(vals: readonly number[]): number {

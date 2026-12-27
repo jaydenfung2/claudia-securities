@@ -10,7 +10,7 @@ import {
   type Position,
   type Trade,
 } from "@shared/api";
-import { usePrices } from "@shared/market";
+import { lastCloseAtOrBefore, usePrices } from "@shared/market";
 import { buildHistoricalPortfolioCurve, evaluatePortfolio } from "@shared/portfolio/valuation";
 import type { AttrBenchmark, CurvePoint, ExposurePoint } from "./types";
 
@@ -164,22 +164,6 @@ export interface AttrData {
   longBase: number;
   shortBase: number;
   range: RangeKey;
-}
-
-function lastCloseAtOrBefore(bars: readonly Bar[], date: string): number | null {
-  let lo = 0;
-  let hi = bars.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((bars[mid]?.date ?? "") <= date) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans >= 0 ? bars[ans]!.close : null;
 }
 
 function rangeReturnFromBars(bars: readonly Bar[], range: RangeKey): number {

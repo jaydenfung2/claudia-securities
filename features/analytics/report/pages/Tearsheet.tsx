@@ -12,8 +12,7 @@ import {
 } from "@shared/api";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatMoneyShort, formatPct, formatTimestamp, todayUk } from "@shared/format";
-import { fetchAssetProfile, usePrices } from "@shared/market";
-import { getPlatform } from "@shared/platform";
+import { fetchAssetProfile, fetchYahooChart, lastCloseAtOrBefore, toYahooSymbol, usePrices } from "@shared/market";
 import {
   buildHistoricalPortfolioCurve,
   effectiveBookedTrades,
@@ -62,82 +61,6 @@ interface RawNotesDoc {
   createdBy: string;
 }
 
-function parseYahooBars(raw: unknown): Bar[] {
-  const result = (
-    raw as {
-      chart?: {
-        result?: Array<{
-          timestamp?: number[];
-          indicators?: {
-            quote?: Array<{ open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; close?: (number | null)[]; volume?: (number | null)[] }>;
-          };
-        }>;
-      };
-    } | null
-  )?.chart?.result?.[0];
-  const ts = result?.timestamp ?? [];
-  const q = result?.indicators?.quote?.[0];
-  const closes = q?.close ?? [];
-  const out: Bar[] = [];
-  for (let i = 0; i < ts.length; i++) {
-    const t = ts[i];
-    const c = closes[i];
-    if (typeof t !== "number" || typeof c !== "number" || !Number.isFinite(c) || c <= 0) continue;
-    const date = new Date(t * 1000).toISOString().slice(0, 10);
-    out.push({
-      date,
-      open: typeof q?.open?.[i] === "number" ? q.open[i]! : c,
-      high: typeof q?.high?.[i] === "number" ? q.high[i]! : c,
-      low: typeof q?.low?.[i] === "number" ? q.low[i]! : c,
-      close: c,
-      volume: typeof q?.volume?.[i] === "number" ? q.volume[i]! : null,
-    });
-  }
-  return out;
-}
-
-const MIC_TO_YAHOO_SUFFIX: Readonly<Record<string, string>> = {
-  XLON: ".L",
-  XFRA: ".F",
-  XETR: ".DE",
-  XTSE: ".TO",
-  XHKG: ".HK",
-  XASX: ".AX",
-  XPAR: ".PA",
-  XAMS: ".AS",
-  XSWX: ".SW",
-  XTKS: ".T",
-};
-
-const US_MICS = new Set(["XNAS", "XNYS", "ARCX", "XASE", "BATS", "IEXG"]);
-
-function toYahooSymbolLocal(symbol: string, mic: string): string {
-  const sym = symbol.trim().toUpperCase();
-  const upperMic = mic.trim().toUpperCase();
-  if (US_MICS.has(upperMic)) return sym.replace(/\./g, "-");
-  const suffix = MIC_TO_YAHOO_SUFFIX[upperMic];
-  if (suffix) {
-    return sym.endsWith(suffix) ? sym : `${sym}${suffix}`;
-  }
-  return sym;
-}
-
-function lastCloseAtOrBefore(bars: readonly Bar[], date: string): number | null {
-  let lo = 0;
-  let hi = bars.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((bars[mid]?.date ?? "") <= date) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans >= 0 ? bars[ans]!.close : null;
-}
-
 async function fetchListingBars(exchange: string, symbol: string): Promise<Bar[]> {
   const ex = exchange.trim().toUpperCase();
   const sym = symbol.trim().toUpperCase();
@@ -150,17 +73,8 @@ async function fetchListingBars(exchange: string, symbol: string): Promise<Bar[]
       // Fall through to Yahoo chart fallback.
     }
   }
-  const yahooSym = ex ? toYahooSymbolLocal(sym, ex) : sym;
-  try {
-    const res = await getPlatform().external(
-      "yahoo",
-      `/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=2y&interval=1d`,
-    );
-    if (res.status < 200 || res.status >= 300) return [];
-    return parseYahooBars(JSON.parse(res.body));
-  } catch {
-    return [];
-  }
+  const yahooSym = ex ? toYahooSymbol(sym, ex) : sym;
+  return (await fetchYahooChart(yahooSym, { range: "2y" }))?.bars ?? [];
 }
 
 async function fetchBenchmarkOrFactorBars(symbol: string): Promise<Bar[]> {
@@ -176,16 +90,7 @@ async function fetchBenchmarkOrFactorBars(symbol: string): Promise<Bar[]> {
   } catch {
     // Fall through to Yahoo chart fallback.
   }
-  try {
-    const res = await getPlatform().external(
-      "yahoo",
-      `/v8/finance/chart/${encodeURIComponent(clean)}?range=2y&interval=1d`,
-    );
-    if (res.status < 200 || res.status >= 300) return [];
-    return parseYahooBars(JSON.parse(res.body));
-  } catch {
-    return [];
-  }
+  return (await fetchYahooChart(clean, { range: "2y" }))?.bars ?? [];
 }
 
 /** Fetches direct FX bars expressed as GBP per 1 unit of `ccy` (e.g. USDGBP). */
@@ -203,19 +108,8 @@ async function fetchFxPairBars(ccy: string): Promise<{ pair: string; bars: Bar[]
   } catch {
     // Fall through to Yahoo direct pair fallback.
   }
-  try {
-    const res = await getPlatform().external(
-      "yahoo",
-      `/v8/finance/chart/${encodeURIComponent(`${pair}=X`)}?range=2y&interval=1d`,
-    );
-    if (res.status >= 200 && res.status < 300) {
-      const sorted = parseYahooBars(JSON.parse(res.body)).sort((a, b) => a.date.localeCompare(b.date));
-      return { pair, bars: sorted };
-    }
-  } catch {
-    // Fallback to live FX rate in caller.
-  }
-  return { pair, bars: [] };
+  const chart = await fetchYahooChart(`${pair}=X`, { range: "2y" });
+  return { pair, bars: chart?.bars ?? [] };
 }
 
 export default function Tearsheet({ options }: FeaturePageProps) {
@@ -344,7 +238,7 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         Promise.all(
           openNonCash.slice(0, 20).map(async (p) => {
             try {
-              const prof = await fetchAssetProfile(toYahooSymbolLocal(p.symbol, p.exchange));
+              const prof = await fetchAssetProfile(toYahooSymbol(p.symbol, p.exchange));
               return [p.symbol.toUpperCase(), prof?.sector ?? undefined, prof?.industry ?? undefined] as const;
             } catch {
               return [p.symbol.toUpperCase(), undefined, undefined] as const;

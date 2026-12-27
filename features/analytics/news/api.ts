@@ -1,8 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { newId, parseBody } from "../../../core/api/http";
-import { auditStatement, writeWithAudit } from "../../../worker/db/audit";
-import { ApiError } from "../../../worker/errors";
+import { mountCrudResource } from "../../../worker/db/crud";
 import type { AppEnv } from "../../../worker/types";
 
 export const PIN_SENTIMENTS = ["bull", "bear", "catalyst", "risk", "info"] as const;
@@ -42,27 +40,8 @@ const SELECT = `SELECT p.pin_id, p.ticker, p.title, p.url, p.source, p.published
                   FROM news_pins p
                   LEFT JOIN users u ON u.user_id = p.created_by`;
 
-const toJson = (r: PinRow): NewsPin => ({
-  pinId: r.pin_id,
-  ticker: r.ticker,
-  title: r.title,
-  url: r.url,
-  source: r.source,
-  publishedAt: r.published_at,
-  sentiment: r.sentiment,
-  note: r.note,
-  createdBy: r.initials ?? r.created_by,
-  createdAt: r.created_at,
-  version: r.version,
-});
-
 const createSchema = z.strictObject({
-  ticker: z
-    .string()
-    .trim()
-    .max(20)
-    .transform((s) => (s === "" ? null : s.toUpperCase()))
-    .nullish(),
+  ticker: z.string().trim().max(20).transform((s) => (s === "" ? null : s.toUpperCase())).nullish(),
   title: z.string().trim().min(1).max(400),
   url: z
     .string()
@@ -78,67 +57,43 @@ const createSchema = z.strictObject({
 
 export const newsApp = new Hono<AppEnv>();
 
-// GET /api/news/pins?ticker=
-newsApp.get("/pins", async (c) => {
-  const ticker = (c.req.query("ticker") ?? "").trim().toUpperCase();
-  const stmt = ticker
-    ? c.env.DB.prepare(`${SELECT} WHERE p.ticker = ? ORDER BY p.created_at DESC LIMIT 200`).bind(ticker)
-    : c.env.DB.prepare(`${SELECT} ORDER BY p.created_at DESC LIMIT 200`);
-  const { results } = await stmt.all<PinRow>();
-  return c.json({ pins: results.map(toJson) });
-});
-
-// POST /api/news/pins
-newsApp.post("/pins", async (c) => {
-  const body = await parseBody(c.req.raw, createSchema);
-  const db = c.env.DB;
-  const id = newId("nws");
-  const now = new Date().toISOString();
-  const ticker = body.ticker ?? null;
-  const url = body.url ?? null;
-  const pub = body.publishedAt || null;
-  const note = body.note || null;
-  await writeWithAudit(db, {
-    statements: [
-      db
-        .prepare(
-          `INSERT INTO news_pins (pin_id, ticker, title, url, source, published_at, sentiment, note, created_by, created_at, version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-        )
-        .bind(id, ticker, body.title, url, body.source, pub, body.sentiment, note, c.var.user.userId, now),
-    ],
-    audit: {
-      userId: c.var.user.userId,
-      feature: "news",
-      action: "create",
-      tableName: "news_pins",
-      recordId: id,
-      after: { pinId: id, ticker, title: body.title, source: body.source, sentiment: body.sentiment },
-      requestId: c.var.requestId,
-    },
-  });
-  const row = await db.prepare(`${SELECT} WHERE p.pin_id = ?`).bind(id).first<PinRow>();
-  if (!row) throw new ApiError("internal", "Pin was not saved.");
-  return c.json({ pin: toJson(row) }, 201);
-});
-
-// DELETE /api/news/pins/:id
-newsApp.delete("/pins/:id", async (c) => {
-  const id = c.req.param("id");
-  const db = c.env.DB;
-  const before = await db.prepare(`${SELECT} WHERE p.pin_id = ?`).bind(id).first<PinRow>();
-  if (!before) throw new ApiError("not_found", "No such pin.");
-  await db.batch([
-    db.prepare("DELETE FROM news_pins WHERE pin_id = ?").bind(id),
-    auditStatement(db, {
-      userId: c.var.user.userId,
-      feature: "news",
-      action: "delete",
-      tableName: "news_pins",
-      recordId: id,
-      before: toJson(before),
-      requestId: c.var.requestId,
-    }),
-  ]);
-  return c.body(null, 204);
+mountCrudResource(newsApp, {
+  basePath: "/pins",
+  listKey: "pins",
+  itemKey: "pin",
+  noun: "pin",
+  feature: "news",
+  table: "news_pins",
+  pkColumn: "pin_id",
+  idPrefix: "nws",
+  selectSql: SELECT,
+  tableAlias: "p",
+  orderBy: "p.created_at DESC",
+  limit: 200,
+  listFilter: (c) => {
+    const ticker = (c.req.query("ticker") ?? "").trim().toUpperCase();
+    return ticker ? { whereSql: "p.ticker = ?", binds: [ticker] } : {};
+  },
+  toJson: (r: PinRow): NewsPin => ({
+    pinId: r.pin_id,
+    ticker: r.ticker,
+    title: r.title,
+    url: r.url,
+    source: r.source,
+    publishedAt: r.published_at,
+    sentiment: r.sentiment,
+    note: r.note,
+    createdBy: r.initials ?? r.created_by,
+    createdAt: r.created_at,
+    version: r.version,
+  }),
+  createSchema,
+  insertColumns: ["ticker", "title", "url", "source", "published_at", "sentiment", "note"],
+  toInsertValues: (body, { id }) => {
+    const ticker = body.ticker ?? null;
+    return {
+      values: [ticker, body.title, body.url ?? null, body.source, body.publishedAt || null, body.sentiment, body.note || null],
+      auditAfter: { pinId: id, ticker, title: body.title, source: body.source, sentiment: body.sentiment },
+    };
+  },
 });

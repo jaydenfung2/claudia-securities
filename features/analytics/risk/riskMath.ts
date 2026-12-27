@@ -1,3 +1,5 @@
+import { mean, normPdf } from "@shared/math/linalg";
+export { normPdf };
 import type {
   DailyClosePoint,
   LimitBreach,
@@ -119,18 +121,6 @@ export const STRESS_SCENARIOS: StressScenario[] = [
 function normalizeConfidence(confidence: number): number {
   const c = confidence > 1 ? confidence / 100 : confidence;
   return Math.min(0.9999, Math.max(0.5001, Number.isFinite(c) ? c : 0.95));
-}
-
-function mean(vals: readonly number[]): number {
-  if (vals.length === 0) return 0;
-  let s = 0;
-  for (let i = 0; i < vals.length; i++) s += vals[i] ?? 0;
-  return s / vals.length;
-}
-
-/** Standard normal PDF. */
-export function normPdf(x: number): number {
-  return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
 }
 
 /** Inverse standard normal CDF (Peter Acklam rational approximation, max error < 1.15e-9). */
@@ -373,7 +363,9 @@ export function parametricVarCvar(
 }
 
 /**
- * Deterministic Monte Carlo VaR and CVaR using Mulberry32 + Box-Muller normals and Cholesky factor.
+ * Deterministic Monte Carlo VaR and CVaR using Mulberry32 + paired Box-Muller normals.
+ * Computes portfolio daily variance directly via w^T Σ w in O(m^2) instead of O(m^3) Cholesky
+ * per-draw multiplication (mathematically identical distribution: N(0, w^T Σ w)).
  * `cov` must be a daily covariance matrix aligned with `weights`.
  */
 export function monteCarloVarCvar(
@@ -387,33 +379,28 @@ export function monteCarloVarCvar(
   const count = Math.max(0, Math.floor(draws));
   if (m === 0 || cov.length !== m || count === 0) return { varPct: 0, cvarPct: 0 };
 
-  const l = cholesky(cov);
-  if (l.length !== m) return { varPct: 0, cvarPct: 0 };
-
-  // Precompute a = L^T * w so each draw w^T (L z) = a^T z.
-  const a: number[] = Array.from({ length: m }, () => 0);
-  for (let k = 0; k < m; k++) {
-    let sum = 0;
-    for (let i = k; i < m; i++) {
-      sum += (l[i]?.[k] ?? 0) * (weights[i] ?? 0);
-    }
-    a[k] = sum;
+  let portVar = 0;
+  for (let i = 0; i < m; i++) {
+    const wi = weights[i] ?? 0;
+    const row = cov[i];
+    if (!row || wi === 0) continue;
+    let s = 0;
+    for (let j = 0; j < m; j++) s += (row[j] ?? 0) * (weights[j] ?? 0);
+    portVar += wi * s;
   }
+  const sigma = Math.sqrt(Math.max(0, portVar));
+  if (sigma === 0) return { varPct: 0, cvarPct: 0 };
 
   const rand = mulberry32(seed);
-  const nextNormal = (): number => {
+  const simReturns: number[] = new Array<number>(count);
+  let d = 0;
+  while (d < count) {
     const u1 = Math.max(1e-12, rand());
     const u2 = rand();
-    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  };
-
-  const simReturns: number[] = new Array<number>(count);
-  for (let d = 0; d < count; d++) {
-    let r = 0;
-    for (let k = 0; k < m; k++) {
-      r += (a[k] ?? 0) * nextNormal();
-    }
-    simReturns[d] = r;
+    const r = sigma * Math.sqrt(-2 * Math.log(u1));
+    const theta = 2 * Math.PI * u2;
+    simReturns[d++] = r * Math.cos(theta);
+    if (d < count) simReturns[d++] = r * Math.sin(theta);
   }
 
   return historicalVarCvar(simReturns, confidence, 1);
@@ -538,6 +525,7 @@ export function computePortfolioRisk(
 
   const maxDrawdownPct = computeMaxDrawdownPct(portReturns);
   const historical1d = historicalVarCvar(portReturns, conf, 1);
+  const historical1d95 = conf === 95 ? historical1d : historicalVarCvar(portReturns, 95, 1);
   const historical10d = historicalVarCvar(portReturns, conf, 10);
   const parametric1d = parametricVarCvar(annualVolPct, conf, 1);
   const parametric10d = parametricVarCvar(annualVolPct, conf, 10);
@@ -625,6 +613,7 @@ export function computePortfolioRisk(
     maxWeightPct,
     hhi,
     historical1d,
+    historical1d95,
     historical10d,
     parametric1d,
     parametric10d,

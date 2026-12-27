@@ -54,10 +54,14 @@ function monthKey(year: number, month: number): string {
   return `${year}-${String(month + 1).padStart(2, "0")}`;
 }
 
+const MONTH_TITLE_FMT = new Intl.DateTimeFormat("en-GB", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 function monthTitle(year: number, month: number): string {
-  return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(
-    new Date(Date.UTC(year, month, 1)),
-  );
+  return MONTH_TITLE_FMT.format(new Date(Date.UTC(year, month, 1)));
 }
 
 function shiftMonth(year: number, month: number, delta: number): { year: number; month: number } {
