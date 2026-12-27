@@ -199,11 +199,15 @@ if (withDesktop) {
     console.error(err instanceof Error ? err.message : String(err));
     shutdown(1);
   }
-  console.log("\n==> Starting Tauri desktop dev app");
-  desktop = spawn(process.execPath, [tauriBin, "dev"], {
-    cwd: join(root, "desktop"),
-    stdio: "inherit",
-  });
+  console.log("\n==> Starting Tauri desktop dev app (experimental profile & icon)");
+  desktop = spawn(
+    process.execPath,
+    [tauriBin, "dev", "--config", join(root, "desktop", "src-tauri", "tauri.experimental.conf.json")],
+    {
+      cwd: join(root, "desktop"),
+      stdio: "inherit",
+    },
+  );
   desktop.on("exit", (code) => {
     if (!shuttingDown) shutdown(code ?? 0);
   });

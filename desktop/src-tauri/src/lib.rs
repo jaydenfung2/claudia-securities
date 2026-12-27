@@ -170,13 +170,20 @@ fn open_settings(app: &AppHandle) {
     }
 }
 
+fn product_name(app: &AppHandle) -> &str {
+    app.config()
+        .product_name
+        .as_deref()
+        .unwrap_or("Claudia Securities")
+}
+
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let settings = MenuItem::with_id(app, MENU_SETTINGS, "Settings...", true, None::<&str>)?;
     let sign_in = MenuItem::with_id(app, MENU_SIGN_IN, "Sign in", true, None::<&str>)?;
     let sign_out = MenuItem::with_id(app, MENU_SIGN_OUT, "Sign out", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, MENU_UPDATES, "Check for updates", true, None::<&str>)?;
 
-    let app_menu = Submenu::new(app, "Claudia Securities", true)?;
+    let app_menu = Submenu::new(app, product_name(app), true)?;
     if cfg!(target_os = "macos") {
         app_menu.append(&PredefinedMenuItem::about(app, None, None)?)?;
         app_menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -274,7 +281,7 @@ fn open_popout_window(
         return Ok(());
     }
     let clean_title = if title.trim().is_empty() {
-        "Claudia Securities".to_string()
+        product_name(&app).to_string()
     } else {
         title.trim().chars().take(120).collect()
     };
@@ -301,7 +308,7 @@ fn open_popout_window(
 fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let nav_app = app.clone();
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Claudia Securities")
+        .title(product_name(app))
         .inner_size(1440.0, 900.0)
         .min_inner_size(1000.0, 640.0)
         .disable_drag_drop_handler()
@@ -339,7 +346,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let loaded = settings::read(&handle);
             *handle.state::<SettingsState>().0.lock().unwrap() = loaded;
-            app.manage(NativeState::load()?);
+            app.manage(NativeState::load_for(app.config().identifier.clone())?);
             let menu = build_menu(&handle)?;
             app.set_menu(menu)?;
             create_main_window(&handle)?;

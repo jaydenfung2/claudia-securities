@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { desktopDir, keyFile, promptHidden, pubkeyFile, srcTauri, tauri } from "./_util.mjs";
 
 const native = process.argv.includes("--native");
+const experimental = process.argv.includes("--experimental");
 const bundles = { darwin: "app,dmg", win32: "nsis", linux: "deb" }[process.platform];
 if (!bundles) {
   console.error(`Unsupported platform ${process.platform}.`);
@@ -17,6 +18,9 @@ if (!bundles) {
 }
 
 const args = ["build", "--bundles", bundles];
+if (experimental) {
+  args.push("--config", join(srcTauri, "tauri.experimental.conf.json"));
+}
 let targetDir = "release";
 
 if (process.platform === "darwin" && !native) {
@@ -40,7 +44,9 @@ if (process.platform === "darwin" && !native) {
 // With the private key available as well, the build also makes signed update files.
 let signing = false;
 const env = { ...process.env };
-if (existsSync(pubkeyFile)) {
+if (experimental) {
+  console.log("Building experimental desktop app (separate ID, green EXP icon, updater disabled).");
+} else if (existsSync(pubkeyFile)) {
   const pubkey = readFileSync(pubkeyFile, "utf8").trim();
   const config = { plugins: { updater: { pubkey } } };
   const haveKey = Boolean(env.TAURI_SIGNING_PRIVATE_KEY) || existsSync(keyFile);
@@ -61,7 +67,9 @@ if (existsSync(pubkeyFile)) {
       "Run npm run app:keys once (owner only) to set that up.",
   );
 }
-console.log(signing ? "Signing update files with the update key." : "Building without update files (no update key found).");
+if (!experimental) {
+  console.log(signing ? "Signing update files with the update key." : "Building without update files (no update key found).");
+}
 
 const result = tauri(args, { cwd: desktopDir, env });
 if (result.status !== 0) process.exit(result.status ?? 1);
@@ -69,7 +77,9 @@ if (result.status !== 0) process.exit(result.status ?? 1);
 console.log(`\nDone. Outputs are under ${join(srcTauri, "target", targetDir, "bundle")}`);
 console.log("  mac: macos/ (the .app) and dmg/   windows: nsis/   linux: deb/");
 if (process.platform === "linux") console.log("Linux builds are for local testing only.");
-else {
+else if (experimental) {
+  console.log("This experimental build installs side-by-side as 'Claudia Securities Experimental' without overwriting main.");
+} else {
   if (native) console.log("This build is for this Mac's chip only. Use it for testing, or upload it as a single-chip build.");
   console.log("Next: npm run app:upload");
 }

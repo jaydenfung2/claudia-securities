@@ -1,2 +1,3 @@
 # Exclude Tauri app icons from semantic image extraction
 desktop/src-tauri/icons/
+desktop/src-tauri/icons-experimental/

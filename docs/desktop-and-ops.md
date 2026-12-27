@@ -31,7 +31,8 @@ Installers are not signed with paid Apple or Microsoft certificates. On macOS, o
 Start the local stack with one command.
 
 - `npm run local:start` creates `.dev.vars` from `.dev.vars.example` if missing, gathers and applies local D1 migrations, seeds `core/seed/demo-seed.sql` when the database is empty, and starts Vite with the local Worker on `http://localhost:5173`. Pass `-- --seed=local` or `-- --seed=none` to pick a different seed mode.
-- `npm run local:desktop` runs the same bootstrap, waits until `/api/health` responds, and launches Tauri (`tauri dev`) automatically in the same terminal.
+- `npm run local:desktop` runs the same bootstrap, waits until `/api/health` responds, and launches Tauri (`tauri dev`) automatically in the same terminal using the side-by-side experimental overlay (`desktop/src-tauri/tauri.experimental.conf.json`, green `EXP` icon, separate identifier/settings/data).
+- `npm run app:build:experimental` builds a standalone **Claudia Securities Experimental** installer (`com.jaydenfung.claudiasecurities.experimental`, updater disabled) that installs alongside production **Claudia Securities** so both can run concurrently.
 - `npm run local:reset` wipes local `.wrangler/state`, reapplies migrations, and re-seeds clean demo data.
 
 Manual steps remain available when needed.

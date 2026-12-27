@@ -1,0 +1,19 @@
+{
+  "productName": "Claudia Securities Experimental",
+  "identifier": "com.jaydenfung.claudiasecurities.experimental",
+  "bundle": {
+    "icon": [
+      "icons-experimental/32x32.png",
+      "icons-experimental/128x128.png",
+      "icons-experimental/128x128@2x.png",
+      "icons-experimental/icon.icns",
+      "icons-experimental/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": []
+    }
+  }
+}

@@ -29,6 +29,7 @@ const SIGNIN_LABEL: &str = "signin";
 
 /// Runtime state for the network layer.
 pub struct NativeState {
+    keychain_service: String,
     server_client: reqwest::Client,
     external_client: reqwest::Client,
     token: Mutex<Option<String>>,
@@ -40,8 +41,17 @@ pub struct NativeState {
 }
 
 impl NativeState {
-    /// Loads saved secrets from the keychain (blocking; call from setup).
+    /// Loads saved secrets from the default keychain service (used by tests).
+    #[allow(dead_code)]
     pub fn load() -> Result<Self, String> {
+        Self::load_for(secrets::DEFAULT_SERVICE)
+    }
+
+    /// Loads saved secrets scoped to the given app identifier (blocking; call from setup).
+    /// API keys fall back to the default service on read so side-by-side experimental builds
+    /// inherit configured keys, while `ACCESS_TOKEN` stays strictly isolated per app identifier.
+    pub fn load_for(service: impl Into<String>) -> Result<Self, String> {
+        let keychain_service = service.into();
         let server_client = reqwest::Client::builder()
             .redirect(Policy::none())
             .timeout(TIMEOUT)
@@ -63,12 +73,22 @@ impl NativeState {
             .timeout(TIMEOUT)
             .build()
             .map_err(|e| e.to_string())?;
+        let load_api_key = |name: &str| {
+            secrets::get_for(&keychain_service, name).or_else(|| {
+                if keychain_service != secrets::DEFAULT_SERVICE {
+                    secrets::get_for(secrets::DEFAULT_SERVICE, name)
+                } else {
+                    None
+                }
+            })
+        };
         Ok(Self {
             server_client,
             external_client,
-            token: Mutex::new(secrets::get(secrets::ACCESS_TOKEN).filter(|t| valid_token(t))),
-            twelve_data_key: Mutex::new(secrets::get(secrets::TWELVE_DATA_KEY)),
-            fred_key: Mutex::new(secrets::get(secrets::FRED_KEY)),
+            token: Mutex::new(secrets::get_for(&keychain_service, secrets::ACCESS_TOKEN).filter(|t| valid_token(t))),
+            twelve_data_key: Mutex::new(load_api_key(secrets::TWELVE_DATA_KEY)),
+            fred_key: Mutex::new(load_api_key(secrets::FRED_KEY)),
+            keychain_service,
             contact_email: Mutex::new(None),
             yahoo_session: Mutex::new(None),
             yahoo_session_lock: tauri::async_runtime::Mutex::new(()),
@@ -92,13 +112,13 @@ impl NativeState {
         if !valid_api_key(key) {
             return Err("That does not look like a Twelve Data key.".into());
         }
-        secrets::set(secrets::TWELVE_DATA_KEY, key)?;
+        secrets::set_for(&self.keychain_service, secrets::TWELVE_DATA_KEY, key)?;
         *self.twelve_data_key.lock().unwrap() = Some(key.to_string());
         Ok(())
     }
 
     pub fn clear_twelve_data_key(&self) -> Result<(), String> {
-        secrets::delete(secrets::TWELVE_DATA_KEY)?;
+        secrets::delete_for(&self.keychain_service, secrets::TWELVE_DATA_KEY)?;
         *self.twelve_data_key.lock().unwrap() = None;
         Ok(())
     }
@@ -108,19 +128,19 @@ impl NativeState {
         if !valid_api_key(key) {
             return Err("That does not look like a FRED key.".into());
         }
-        secrets::set(secrets::FRED_KEY, key)?;
+        secrets::set_for(&self.keychain_service, secrets::FRED_KEY, key)?;
         *self.fred_key.lock().unwrap() = Some(key.to_string());
         Ok(())
     }
 
     pub fn clear_fred_key(&self) -> Result<(), String> {
-        secrets::delete(secrets::FRED_KEY)?;
+        secrets::delete_for(&self.keychain_service, secrets::FRED_KEY)?;
         *self.fred_key.lock().unwrap() = None;
         Ok(())
     }
 
     fn store_token(&self, token: &str) {
-        if let Err(e) = secrets::set(secrets::ACCESS_TOKEN, token) {
+        if let Err(e) = secrets::set_for(&self.keychain_service, secrets::ACCESS_TOKEN, token) {
             eprintln!("sign-in: {e} The sign-in will last until the app closes.");
         }
         *self.token.lock().unwrap() = Some(token.to_string());
@@ -128,7 +148,7 @@ impl NativeState {
 
     fn clear_token(&self) {
         *self.token.lock().unwrap() = None;
-        if let Err(e) = secrets::delete(secrets::ACCESS_TOKEN) {
+        if let Err(e) = secrets::delete_for(&self.keychain_service, secrets::ACCESS_TOKEN) {
             eprintln!("sign-out: {e}");
         }
     }
