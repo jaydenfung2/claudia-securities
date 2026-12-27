@@ -1,6 +1,9 @@
 # Deploys the terminal to Cloudflare.
 #   main          -> production   (Worker pm-terminal,         database pm-prod)
-#   experimental  -> experimental (Worker pm-terminal-preview, database pm-preview)
+#   experimental  -> local-first integration branch (zero GitHub Actions runs on push)
+#   pm-terminal-preview (database pm-preview) is kept dormant in Cloudflare and is not
+#   actively used; it remains reachable only via manual workflow_dispatch or local
+#   `npm run deploy:experimental` if ever needed.
 #
 # Needs two GitHub secrets, added once the Cloudflare account exists:
 #   CLOUDFLARE_API_TOKEN   token with Workers Scripts edit, D1 edit and R2 edit for this account only
@@ -10,7 +13,7 @@ name: Deploy
 
 on:
   push:
-    branches: [main, experimental]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:

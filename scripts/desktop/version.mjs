@@ -33,4 +33,4 @@ edit(join(root, "package.json"), /("version"\s*:\s*")[^"]+(")/, `$1${next}$2`);
 // package-lock.json: the root "version" and packages[""].version (the first two "version" keys).
 let count = 0;
 edit(join(root, "package-lock.json"), /("version"\s*:\s*")[^"]+(")/g, (m, p1, p2) => (count++ < 2 ? `${p1}${next}${p2}` : m));
-console.log("\nCommit and push these changes, then build.");
+console.log("\nCommit these changes, merge to main, then run `npm run app:tag -- --push` (or build locally with `npm run app:build`).");

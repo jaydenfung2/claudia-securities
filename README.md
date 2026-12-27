@@ -5,9 +5,16 @@ A command-driven, Bloomberg-style portfolio management terminal built as a Tauri
 ## Run locally
 
 1. Run `npm install`.
-2. Run `cp .dev.vars.example .dev.vars` (enables local dev sign-in on localhost only).
-3. Run `npm run db:migrate:local && npm run db:seed:local`.
-4. Run `npm run dev`, open the URL Vite prints, and type `HELP`.
+2. Run `npm run local:start` (creates `.dev.vars` if missing, applies local D1 migrations, seeds demo data on an empty database, and starts Vite on `http://localhost:5173`).
+3. Open the URL Vite prints and type `HELP`.
+
+Other local helpers are `npm run local:desktop` (starts the server and launches Tauri dev in one terminal) and `npm run local:reset` (wipes `.wrangler/state`, reapplies migrations, and re-seeds demo data).
+
+## Development and release flow
+
+- Branch `feat/*` or `fix/*`, merge to `experimental`, and test locally with `npm run local:start` or `npm run local:desktop` (zero GitHub Actions runs). The hosted `pm-terminal-preview` Worker is kept dormant and unused.
+- Merge `experimental` into `main` to automatically deploy the production Cloudflare Worker (`deploy.yml`).
+- Batch desktop releases and either build locally (`npm run app:build`) or bump with `npm run app:version -- X.Y.Z` and run `npm run app:tag -- --push` on `main` to trigger `.github/workflows/desktop-release.yml` via a `vX.Y.Z` tag.
 
 ## Optional dev keys
 

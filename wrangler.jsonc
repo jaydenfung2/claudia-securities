@@ -28,6 +28,10 @@
     "MIN_APP_VERSION": "0.0.0"
   },
   "env": {
+    // DORMANT: pm-terminal-preview (database pm-preview) is currently unused because
+    // experimental development and testing run locally (`npm run local:start`).
+    // Kept configured as an optional manual fallback via `npm run deploy:experimental`
+    // or manual `workflow_dispatch` in `.github/workflows/deploy.yml`.
     "preview": {
       "name": "pm-terminal-preview",
       "placement": { "mode": "smart" },

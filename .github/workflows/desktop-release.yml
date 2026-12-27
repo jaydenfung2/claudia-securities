@@ -1,13 +1,15 @@
 # Builds, signs and publishes the desktop app (Mac universal and Windows).
+#   push tag vX.Y.Z                  -> stable release (version X.Y.Z, both servers)
+#   workflow_dispatch on main        -> stable release (version X.Y.Z, selected platforms)
 #   workflow_dispatch on experimental -> beta release (version X.Y.Z-beta.<run number>, experimental server only)
-#   push to main                      -> stable release (version X.Y.Z, both servers), only when X.Y.Z is new
-# Pushes to experimental do NOT auto-build desktop binaries to save GitHub Actions macOS/Windows minutes;
-# build locally (npm run app:build) or trigger this workflow manually via workflow_dispatch when ready.
-# Bump the version with npm run app:version -- X.Y.Z on experimental. Once X.Y.Z is stable, later pushes
-# skip with a notice until the version is bumped again. The workflow only runs when app code changes.
+# Branch pushes to main and experimental NEVER trigger desktop builds automatically.
+# Bump the version with npm run app:version -- X.Y.Z, merge to main, and run
+# npm run app:tag -- --push (or build locally with npm run app:build to spend zero CI minutes).
+# Manual workflow_dispatch accepts a `platforms` input (both, mac, windows) so you only pay
+# CI minutes for an OS you cannot build locally.
 #
 # Cost: the macOS build is the expensive part (macOS minutes are billed at 10 times the Linux rate).
-# That is why the paths filter is narrow and a skipped plan never starts the build.
+# That is why builds only run on explicit vX.Y.Z tags or manual dispatch, and a skipped plan never starts a build.
 #
 # Secrets:
 #   TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD  the update signing key, build job only
@@ -19,21 +21,19 @@ name: Desktop release
 
 on:
   push:
-    branches: [main]
-    paths:
-      - "shell/**"
-      - "features/**"
-      - "core/**"
-      - "shared/**"
-      - "desktop/**"
-      - "scripts/desktop/**"
-      - "package.json"
-      - "package-lock.json"
-      - "vite.config.ts"
-      - "tsconfig.json"
-      - ".github/workflows/desktop-release.yml"
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
+      platforms:
+        description: Platforms to build (both, mac, windows)
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - mac
+          - windows
       notes:
         description: Release notes (default is the latest commit message)
         required: false
@@ -55,15 +55,54 @@ jobs:
       channel: ${{ steps.channel.outputs.channel }}
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
+      matrix: ${{ steps.channel.outputs.matrix }}
     steps:
-      - name: Pick channel
+      - name: Pick channel and platforms
         id: channel
+        env:
+          INPUT_PLATFORMS: ${{ github.event.inputs.platforms }}
         run: |
-          case "$GITHUB_REF_NAME" in
-            main) echo "channel=stable" >> "$GITHUB_OUTPUT" ;;
-            experimental) echo "channel=beta" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::Desktop releases only run from main or experimental, not $GITHUB_REF_NAME."; exit 1 ;;
-          esac
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME must match vX.Y.Z (for example v4.2.0)."
+              exit 1
+            fi
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
+            PLATFORMS=both
+          else
+            case "$GITHUB_REF_NAME" in
+              main) echo "channel=stable" >> "$GITHUB_OUTPUT" ;;
+              experimental) echo "channel=beta" >> "$GITHUB_OUTPUT" ;;
+              *) echo "::error::Desktop releases only run from vX.Y.Z tags, main, or experimental, not $GITHUB_REF_NAME."; exit 1 ;;
+            esac
+            PLATFORMS="${INPUT_PLATFORMS:-both}"
+          fi
+          node -e '
+            const fs = require("fs");
+            const targets = {
+              mac: {
+                name: "mac",
+                os: "macos-latest",
+                args: "--target universal-apple-darwin --bundles app,dmg",
+                rust_targets: "aarch64-apple-darwin,x86_64-apple-darwin",
+                bundle_dir: "desktop/src-tauri/target/universal-apple-darwin/release/bundle",
+              },
+              windows: {
+                name: "windows",
+                os: "windows-latest",
+                args: "--bundles nsis",
+                rust_targets: "",
+                bundle_dir: "desktop/src-tauri/target/release/bundle",
+              },
+            };
+            const p = process.argv[1];
+            const include = p === "both" ? [targets.mac, targets.windows] : targets[p] ? [targets[p]] : null;
+            if (!include) {
+              console.error(`::error::Unknown platforms input "${p}". Use both, mac, or windows.`);
+              process.exit(1);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
+          ' "$PLATFORMS"
 
       # actions/checkout cannot fetch SHA-256 repositories, so check out by hand.
       - name: Checkout (SHA-256 repository)
@@ -75,6 +114,19 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "$GITHUB_REF"
           git checkout --detach FETCH_HEAD
+
+      - name: Verify tag matches app version
+        if: github.ref_type == 'tag'
+        run: |
+          node -e '
+            const fs = require("fs");
+            const expected = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const actual = JSON.parse(fs.readFileSync("desktop/src-tauri/tauri.conf.json", "utf8")).version;
+            if (actual !== expected) {
+              console.error(`::error::Tag ${process.env.GITHUB_REF_NAME} does not match desktop/src-tauri/tauri.conf.json version (${actual}). Run npm run app:version -- ${expected} before tagging.`);
+              process.exit(1);
+            }
+          '
 
       - uses: actions/setup-node@v4
         with:
@@ -101,18 +153,7 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: mac
-            os: macos-latest
-            args: --target universal-apple-darwin --bundles app,dmg
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundle_dir: desktop/src-tauri/target/universal-apple-darwin/release/bundle
-          - name: windows
-            os: windows-latest
-            args: --bundles nsis
-            rust_targets: ""
-            bundle_dir: desktop/src-tauri/target/release/bundle
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     env:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

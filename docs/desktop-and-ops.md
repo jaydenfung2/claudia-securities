@@ -28,6 +28,14 @@ Installers are not signed with paid Apple or Microsoft certificates. On macOS, o
 
 ## Local development
 
+Start the local stack with one command.
+
+- `npm run local:start` creates `.dev.vars` from `.dev.vars.example` if missing, gathers and applies local D1 migrations, seeds `core/seed/demo-seed.sql` when the database is empty, and starts Vite with the local Worker on `http://localhost:5173`. Pass `-- --seed=local` or `-- --seed=none` to pick a different seed mode.
+- `npm run local:desktop` runs the same bootstrap, waits until `/api/health` responds, and launches Tauri (`tauri dev`) automatically in the same terminal.
+- `npm run local:reset` wipes local `.wrangler/state`, reapplies migrations, and re-seeds clean demo data.
+
+Manual steps remain available when needed.
+
 1. Install dependencies with `npm install`.
 2. Copy `.dev.vars.example` to `.dev.vars`. Set `TWELVE_DATA_API_KEY`, optional `FRED_API_KEY`, and `DEV_USER_EMAIL` (never commit `.dev.vars`).
 3. Migrate and seed local D1 with `npm run db:migrate:local && npm run db:seed:local` (or `npm run db:seed:demo`).
@@ -36,32 +44,30 @@ Installers are not signed with paid Apple or Microsoft certificates. On macOS, o
 
 ## Cloudflare environments and deployment
 
-`wrangler.jsonc` configures two environments, both using Smart Placement:
+`wrangler.jsonc` configures two environments, both using Smart Placement.
 
 - Production (`main`) deploys `pm-terminal` with D1 `pm-prod` and R2 `pm-desktop`.
-- Preview and experimental (`experimental`) deploys `pm-terminal-preview` with D1 `pm-preview` and R2 `pm-desktop`.
+- Preview (`preview`) keeps `pm-terminal-preview` with D1 `pm-preview` and R2 `pm-desktop` configured as a dormant fallback. We are not actively using `pm-terminal-preview` because `experimental` development and testing run locally.
 
-Each Worker hostname requires two self-hosted Cloudflare Access applications (do not use one-click Worker protection, which cannot bypass specific paths):
+Each Worker hostname requires two self-hosted Cloudflare Access applications (do not use one-click Worker protection, which cannot bypass specific paths).
 
 1. Main application protecting the hostname with One-time PIN email allowlist policy.
 2. Bypass application matching `/desktop/update/*` and `/desktop/files/*` with action Bypass for Everyone.
 
-Seed the first admin once after creating a hosted database with `npm run db:seed:prod` or `npm run db:seed:preview`. Operational scripts are `npm run deploy:check`, `npm run db:migrate:prod`, `npm run db:migrate:preview`, `npm run deploy`, and `npm run deploy:experimental`. `.github/workflows/deploy.yml` runs deploys from GitHub Actions because the repo uses SHA-256 git objects.
+Seed the first admin once after creating a hosted database with `npm run db:seed:prod` or `npm run db:seed:preview`. Operational scripts are `npm run deploy:check`, `npm run db:migrate:prod`, `npm run db:migrate:preview`, `npm run deploy:prod`, and `npm run deploy:experimental` (both deploy scripts use cross-platform `scripts/deploy-worker.mjs`). `.github/workflows/deploy.yml` auto-deploys `main` only (pushing to `experimental` runs zero GitHub Actions jobs).
 
 ## Release workflow and CI policy
 
-Keep desktop builds local on `experimental` to avoid burning GitHub Actions minutes (macOS runners bill at 10x quota). Automatic desktop builds on `experimental` are disabled in `.github/workflows/desktop-release.yml`.
+Day-to-day feature work and `experimental` testing run locally so GitHub Actions spend stays low (macOS runners bill at 10x the Linux rate).
 
-Experimental release flow (local-first):
+1. Develop on a `feat/*` or `fix/*` branch and merge into `experimental`.
+2. Test locally with `npm run local:start` or `npm run local:desktop`, then run `npm run verify:prepush -- --e2e` before merging. Pushing to `experimental` triggers zero GitHub Actions workflows.
+3. Merge `experimental` into `main` when ready. `.github/workflows/deploy.yml` automatically deploys the production Cloudflare Worker (`pm-terminal`). Branch pushes to `main` never build desktop binaries.
 
-1. Bump the version on `experimental` with `npm run app:version -- X.Y.Z`, commit, and push.
-2. Build locally with `npm run app:build` (unsigned is fine for `experimental`; pass `-- --native` on macOS for current-chip builds).
-3. Upload to a draft GitHub Release (`desktop-vX.Y.Z`) with `npm run app:upload` (requires `gh auth login` and a clean git working tree).
-4. Do not trigger `.github/workflows/desktop-release.yml` (`workflow_dispatch`) on `experimental`.
+Desktop release flow (batched, on demand).
 
-Stable release flow (`main`):
-
-- Merging a bumped version to `main` triggers `.github/workflows/desktop-release.yml` once per version.
-- Manual fallback: run `npm run app:build` and `npm run app:upload`, then have the owner run `npm run app:release -- --version X.Y.Z --channel stable` (supports `--dry-run`) to sign, upload to `pm-desktop`, and record in `desktop_releases`.
+- Tag release on `main` (uses CI). Bump the version with `npm run app:version -- X.Y.Z`, commit and merge to `main`, then run `npm run app:tag -- --push`. Pushing a `vX.Y.Z` tag (not `desktop-vX.Y.Z`, which is reserved for draft GitHub Releases) triggers `.github/workflows/desktop-release.yml` for Mac universal and Windows.
+- Local-only release (zero CI). Build locally with `npm run app:build` (pass `-- --native` on macOS for current-chip builds), upload with `npm run app:upload` (requires `gh auth login` and a clean git working tree), and have the owner run `npm run app:release -- --version X.Y.Z --channel stable` (supports `--dry-run`) to sign, upload to `pm-desktop`, and record in `desktop_releases`.
+- Manual CI fallback. Trigger `.github/workflows/desktop-release.yml` via `workflow_dispatch` and pick `platforms` (`both`, `mac`, or `windows`) so you only pay CI minutes for an OS you cannot build locally.
 
 To test updates locally, run `npm run app:publish:local -- --channel beta --notes "Test"`, inspect `http://localhost:5173/desktop/update/darwin/aarch64/0.0.1?channel=beta`, and test against `npm run app:dev` with a temporarily lowered version in `desktop/src-tauri/tauri.conf.json`.
