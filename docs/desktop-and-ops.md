@@ -66,7 +66,7 @@ Day-to-day feature work and `experimental` testing run locally so GitHub Actions
 
 Desktop release flow (batched, on demand).
 
-- Tag release on `main` (uses CI). Bump the version with `npm run app:version -- X.Y.Z`, commit and merge to `main`, then run `npm run app:tag -- --push`. Pushing a `vX.Y.Z` tag (not `desktop-vX.Y.Z`, which is reserved for draft GitHub Releases) triggers `.github/workflows/desktop-release.yml` for Mac universal and Windows.
+- Tag release on `main` (uses CI). Bump the version with `npm run app:version -- X.Y.Z`, commit and merge to `main`, then run `npm run app:tag -- --push`. Pushing a `vX.Y.Z` tag (not `desktop-vX.Y.Z`, which is reserved for draft GitHub Releases) triggers `.github/workflows/desktop-release.yml` for Mac universal and Windows, uploads to R2 and D1, and publishes a GitHub Release page with the installers attached.
 - Local-only release (zero CI). Build locally with `npm run app:build` (pass `-- --native` on macOS for current-chip builds), upload with `npm run app:upload` (requires `gh auth login` and a clean git working tree), and have the owner run `npm run app:release -- --version X.Y.Z --channel stable` (supports `--dry-run`) to sign, upload to `pm-desktop`, and record in `desktop_releases`.
 - Manual CI fallback. Trigger `.github/workflows/desktop-release.yml` via `workflow_dispatch` and pick `platforms` (`both`, `mac`, or `windows`) so you only pay CI minutes for an OS you cannot build locally.
 

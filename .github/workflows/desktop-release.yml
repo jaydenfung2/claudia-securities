@@ -1,6 +1,6 @@
 # Builds, signs and publishes the desktop app (Mac universal and Windows).
-#   push tag vX.Y.Z                  -> stable release (version X.Y.Z, both servers)
-#   workflow_dispatch on main        -> stable release (version X.Y.Z, selected platforms)
+#   push tag vX.Y.Z                  -> stable release (version X.Y.Z, both servers, plus GitHub Release page)
+#   workflow_dispatch on main        -> stable release (version X.Y.Z, selected platforms, plus GitHub Release page)
 #   workflow_dispatch on experimental -> beta release (version X.Y.Z-beta.<run number>, experimental server only)
 # Branch pushes to main and experimental NEVER trigger desktop builds automatically.
 # Bump the version with npm run app:version -- X.Y.Z, merge to main, and run
@@ -241,6 +241,8 @@ jobs:
   publish:
     needs: [plan, build]
     if: needs.plan.outputs.release == 'true'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -281,3 +283,25 @@ jobs:
           notes="$INPUT_NOTES"
           if [ -z "$notes" ]; then notes="$(git log -1 --format=%s) (${GITHUB_SHA::7})"; fi
           node scripts/desktop/publish.mjs --channel "$CHANNEL" --version "$VERSION" --dir artifacts --notes "$notes"
+
+      - name: Create or update GitHub Release
+        if: needs.plan.outputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          notes="$INPUT_NOTES"
+          if [ -z "$notes" ]; then notes="$(git log -1 --format=%s) (${GITHUB_SHA::7})"; fi
+          tag="v${VERSION}"
+          title="Claudia Securities ${VERSION}"
+          shopt -s nullglob
+          files=(artifacts/*.dmg artifacts/*-setup.exe)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [ "${#files[@]}" -gt 0 ]; then
+              gh release upload "$tag" "${files[@]}" --clobber
+            fi
+            gh release edit "$tag" --title "$title" --notes "$notes"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes" "${files[@]}"
+          fi
