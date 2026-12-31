@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "claudia-securities"
-version = "4.2.1-beta.1"
+version = "4.2.1"
 dependencies = [
  "keyring",
  "reqwest",
