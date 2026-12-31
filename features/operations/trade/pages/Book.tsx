@@ -23,6 +23,7 @@ export default function Book({ ticker, options }: FeaturePageProps) {
   const presetSide = rawSide && VALID_SIDES.has(rawSide) ? rawSide : undefined;
   const presetQty = options["qty"] && Number(options["qty"]) > 0 ? options["qty"] : undefined;
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
@@ -54,74 +55,161 @@ export default function Book({ ticker, options }: FeaturePageProps) {
 
   const actions = canTrade
     ? (t: Trade) => {
-        if (t.status !== "proposed") return null;
-        if (canApprove) {
-          if (rejecting === t.tradeId) {
+        if (t.status === "proposed") {
+          if (canApprove) {
+            if (rejecting === t.tradeId) {
+              return (
+                <span style={{ display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+                  <TextField
+                    label=""
+                    placeholder="Reason (optional)"
+                    value={rejectReason}
+                    onChange={setRejectReason}
+                    maxLength={500}
+                    autoFocus
+                  />
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      const body: Record<string, unknown> = { version: t.version };
+                      if (rejectReason.trim()) body["reason"] = rejectReason.trim();
+                      void act(`/${encodeURIComponent(t.tradeId)}/reject`, body, (r) => {
+                        setRejecting(null);
+                        setRejectReason("");
+                        return `Rejected ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`;
+                      });
+                    }}
+                  >
+                    Confirm reject
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setRejecting(null);
+                      setRejectReason("");
+                    }}
+                  >
+                    No
+                  </Button>
+                </span>
+              );
+            }
+            if (cancelling === t.tradeId) {
+              return (
+                <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                  <span>Cancel proposal?</span>
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void act(`/${encodeURIComponent(t.tradeId)}/cancel`, { version: t.version }, (r) => {
+                        setCancelling(null);
+                        return `Cancelled proposal ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`;
+                      })
+                    }
+                  >
+                    Yes, cancel
+                  </Button>
+                  <Button onClick={() => setCancelling(null)}>No</Button>
+                </span>
+              );
+            }
             return (
-              <span style={{ display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
-                <TextField
-                  label=""
-                  placeholder="Reason (optional)"
-                  value={rejectReason}
-                  onChange={setRejectReason}
-                  maxLength={500}
-                  autoFocus
-                />
+              <span style={{ display: "inline-flex", gap: 4 }}>
+                <Button
+                  primary
+                  disabled={busy}
+                  onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/approve`, { version: t.version }, (r) => confirmationText("Approved", r.trade, r.position))}
+                >
+                  Approve
+                </Button>
                 <Button
                   disabled={busy}
                   onClick={() => {
-                    const body: Record<string, unknown> = { version: t.version };
-                    if (rejectReason.trim()) body["reason"] = rejectReason.trim();
-                    void act(`/${encodeURIComponent(t.tradeId)}/reject`, body, (r) => {
-                      setRejecting(null);
-                      setRejectReason("");
-                      return `Rejected ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`;
-                    });
+                    setRejecting(t.tradeId);
+                    setCancelling(null);
+                    setRejectReason("");
+                    setMsg(null);
                   }}
                 >
-                  Confirm reject
+                  Reject
                 </Button>
                 <Button
+                  disabled={busy}
                   onClick={() => {
+                    setCancelling(t.tradeId);
                     setRejecting(null);
-                    setRejectReason("");
+                    setMsg(null);
                   }}
                 >
-                  No
+                  Cancel
                 </Button>
               </span>
             );
           }
+          if (cancelling === t.tradeId) {
+            return (
+              <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                <span>Withdraw proposal?</span>
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void act(`/${encodeURIComponent(t.tradeId)}/cancel`, { version: t.version }, (r) => {
+                      setCancelling(null);
+                      return `Withdrew proposal ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`;
+                    })
+                  }
+                >
+                  Yes
+                </Button>
+                <Button onClick={() => setCancelling(null)}>No</Button>
+              </span>
+            );
+          }
           return (
-            <span style={{ display: "inline-flex", gap: 4 }}>
-              <Button
-                primary
-                disabled={busy}
-                onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/approve`, { version: t.version }, (r) => confirmationText("Approved", r.trade, r.position))}
-              >
-                Approve
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={() => {
-                  setRejecting(t.tradeId);
-                  setRejectReason("");
-                  setMsg(null);
-                }}
-              >
-                Reject
-              </Button>
-            </span>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setCancelling(t.tradeId);
+                setMsg(null);
+              }}
+            >
+              Withdraw
+            </Button>
           );
         }
-        return (
-          <Button
-            disabled={busy}
-            onClick={() => void act(`/${encodeURIComponent(t.tradeId)}/cancel`, { version: t.version }, (r) => `Withdrew proposal ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}.`)}
-          >
-            Withdraw
-          </Button>
-        );
+        if (t.status === "booked" && !t.linkedTradeId && canApprove) {
+          if (cancelling === t.tradeId) {
+            return (
+              <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                <span>Cancel this trade?</span>
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void act(`/${encodeURIComponent(t.tradeId)}/cancel`, { version: t.version }, (r) => {
+                      setCancelling(null);
+                      return `Cancelled ${r.trade.side} ${r.trade.quantity} ${r.trade.symbol}. Position now ${r.position.quantity}.`;
+                    })
+                  }
+                >
+                  Yes, cancel
+                </Button>
+                <Button onClick={() => setCancelling(null)}>No</Button>
+              </span>
+            );
+          }
+          return (
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setCancelling(t.tradeId);
+                setRejecting(null);
+                setMsg(null);
+              }}
+            >
+              Cancel
+            </Button>
+          );
+        }
+        return null;
       }
     : undefined;
 
@@ -132,7 +220,8 @@ export default function Book({ ticker, options }: FeaturePageProps) {
 
   return (
     <div className="page">
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 4 }}>
+        <Button onClick={() => openCommand("TRADE", { subpage: "BLOTTER" })}>Blotter</Button>
         <Button onClick={() => openCommand("TRADE", { subpage: "SIGN" })}>
           {pending.length > 0 ? `Sign-off queue (${pending.length})` : "Sign-off queue"}
         </Button>

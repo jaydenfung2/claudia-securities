@@ -131,10 +131,20 @@ export default function Blotter({ ticker, options }: FeaturePageProps) {
                 </span>
               );
             }
+            if (cancelling === t.tradeId) {
+              return (
+                <span>
+                  Cancel proposal?{" "}
+                  <Button onClick={() => void cancel(t)} disabled={busy}>Yes, cancel</Button>{" "}
+                  <Button onClick={() => setCancelling(null)}>No</Button>
+                </span>
+              );
+            }
             return (
               <span style={{ display: "inline-flex", gap: 4 }}>
                 <Button primary onClick={() => void approve(t)} disabled={busy}>Approve</Button>
-                <Button onClick={() => { setRejecting(t.tradeId); setRejectReason(""); setMessage(null); }} disabled={busy}>Reject</Button>
+                <Button onClick={() => { setRejecting(t.tradeId); setCancelling(null); setRejectReason(""); setMessage(null); }} disabled={busy}>Reject</Button>
+                <Button onClick={() => { setCancelling(t.tradeId); setRejecting(null); setMessage(null); }} disabled={busy}>Cancel</Button>
               </span>
             );
           }
@@ -172,6 +182,9 @@ export default function Blotter({ ticker, options }: FeaturePageProps) {
 
   return (
     <div className="page">
+      <p className="muted" style={{ fontSize: 12, margin: "0 0 6px" }}>
+        Amend or cancel booked trades, or approve, reject, and cancel pending proposals.
+      </p>
       <div className="ui-form">
         <DateField label="Date" value={date} onChange={setDate} optional hint="Blank shows every date." />
         <SecurityPicker

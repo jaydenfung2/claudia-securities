@@ -65,7 +65,9 @@ wire($("signOut"), "click", async () => {
   await refresh();
 }, $("serverError"));
 
-$("version").textContent = window.__CLAUDIA_APP__ ? `Version ${window.__CLAUDIA_APP__.version} (${window.__CLAUDIA_APP__.platform})` : "";
+$("version").textContent = window.__CLAUDIA_APP__
+  ? `Version ${window.__CLAUDIA_APP__.version} (${window.__CLAUDIA_APP__.platform})${window.__CLAUDIA_APP__.experimental ? " — Experimental" : ""}`
+  : "";
 
 listen("claudia://signed-in", refresh);
 listen("claudia://signed-out", refresh);

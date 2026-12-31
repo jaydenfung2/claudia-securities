@@ -36,6 +36,8 @@ Read only the doc that matches the task.
 
 ## Pre-push verification and build policy
 
+**Branching and version control policy.** Always bump the version with `npm run app:version -- <next>` (using `X.Y.Z-beta.N` on `experimental` and `X.Y.Z` when promoting to `main`), commit and push changes to `experimental` first for local/experimental testing, and only merge and push to `main` once verified. Never push untested changes straight to `main`.
+
 Run the local verification stack before pushing any feature, bug fix, or native desktop change to `experimental` or `main`.
 
 1. Layer 1 (`npm run verify:static`) runs browser and worker TypeScript typechecks, ESLint (including theme-token rules), `db:gather`, `scripts/verify-parity.mjs`, Vitest, and `cargo test` when Rust is installed.

@@ -145,11 +145,11 @@ describe("CommandBar", () => {
     expect(useWindowsStore.getState().windows[0]?.content).toEqual({ kind: "search", text: "ZZZZ" });
   });
 
-  it("Enter splits, Shift+Enter replaces the focused window and Alt+Enter opens a tab", async () => {
+  it("Enter opens a tab, Shift+Enter replaces the focused window and Alt+Enter splits", async () => {
     const { user, input } = setup();
     await user.type(input, "opts msft{Enter}");
     const first = useWindowsStore.getState().windows[0]?.id ?? "";
-    expect(takePlacement(first)).toMatchObject({ mode: "split" });
+    expect(takePlacement(first)).toMatchObject({ mode: "tab" });
 
     await user.type(input, "zzzz{Shift>}{Enter}{/Shift}");
     let { windows } = useWindowsStore.getState();
@@ -161,7 +161,7 @@ describe("CommandBar", () => {
     windows = useWindowsStore.getState().windows;
     expect(windows).toHaveLength(2);
     expect(windows[1]?.content.kind).toBe("help");
-    expect(takePlacement(windows[1]?.id ?? "")).toEqual({ mode: "tab", referenceId: first });
+    expect(takePlacement(windows[1]?.id ?? "")).toEqual({ mode: "split", referenceId: first });
     expect(input.value).toBe("");
   });
 

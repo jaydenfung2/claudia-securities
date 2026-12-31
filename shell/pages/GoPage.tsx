@@ -15,9 +15,9 @@ import { selectActiveTicker, useWindowsStore, type OpenMode } from "@shell/windo
 import "./pages.css";
 
 function modeFromEvent(e?: MouseEvent): OpenMode {
-  if (e?.altKey) return "tab";
+  if (e?.altKey) return "split";
   if (e?.shiftKey) return "replace";
-  return "split";
+  return "tab";
 }
 
 /**
@@ -145,7 +145,7 @@ export function GoPage({ historyStore = localHistoryStore }: { historyStore?: Hi
                     <button
                       type="button"
                       className="help__cmd"
-                      title="Click split · Shift+Click replace · Alt+Click tab"
+                      title="Click tab · Shift+Click replace · Alt+Click split"
                       onClick={(e) => runCommand(b.commandText, e)}
                     >
                       {b.name}

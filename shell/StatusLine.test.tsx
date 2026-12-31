@@ -29,4 +29,18 @@ describe("StatusLine user menu", () => {
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("menu")).toBeNull();
   });
+
+  it("shows version badge and opens branch diff popover", () => {
+    useAuthStore.setState({ phase: "ok", user, devFallback: false });
+    render(<StatusLine navigate={vi.fn()} />);
+    const verBtn = screen.getByRole("button", { name: /EXP v/ });
+    expect(verBtn).toBeTruthy();
+    fireEvent.click(verBtn);
+    const dlg = screen.getByRole("dialog", { name: "Version and branch status" });
+    expect(dlg.textContent).toContain("Not in main yet (1)");
+    expect(dlg.textContent).toContain("feat: sample experimental commit");
+    expect(dlg.textContent).not.toContain("Latest in main");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Version and branch status" })).toBeNull();
+  });
 });

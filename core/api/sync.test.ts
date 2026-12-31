@@ -42,17 +42,20 @@ async function call(method: string, path: string, opts: { as?: keyof typeof EMAI
 
 const sync = (since?: number | string, as: keyof typeof EMAIL = "admin") =>
   call("GET", `/api/sync${since === undefined ? "" : `?since=${since}`}`, { as });
-const book = (extra: Record<string, unknown> = {}) =>
-  call("POST", "/api/portfolio/p1/trades", {
+const book = async (extra: Record<string, unknown> = {}) => {
+  const prop = await call("POST", "/api/portfolio/p1/trades", {
     as: "pm",
     body: { securityId: "s_msft", side: "buy", quantity: "100", price: "10", tradeDate: "2024-03-08", ...extra },
   });
+  if (prop.status !== 201) return prop;
+  return call("POST", `/api/portfolio/p1/trades/${prop.json.trade.tradeId}/approve`, { as: "pm", body: { version: 1 } });
+};
 const maxAudit = () => (ctx.raw.prepare("SELECT COALESCE(MAX(audit_id),0) AS m FROM audit_log").get() as { m: number }).m;
 
 describe("GET /api/sync full copy", () => {
   it("returns every table in the shape of the read routes", async () => {
     const t = await book();
-    expect(t.status).toBe(201);
+    expect(t.status).toBe(200);
     await call("PUT", "/api/market/prices/s_msft/2024-03-07", { as: "trade", body: { close: "9.5" } });
     const r = await sync();
     expect(r.status).toBe(200);
@@ -78,7 +81,7 @@ describe("GET /api/sync full copy", () => {
 
   it("includes closed positions", async () => {
     const t = await book();
-    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "pm", body: { version: 1 } });
+    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "pm", body: { version: t.json.trade.version } });
     const r = await sync();
     expect(r.json.trades[0].status).toBe("cancelled");
     expect(r.json.positions.every((p: { quantity: string }) => p.quantity === "0")).toBe(true);
@@ -103,7 +106,7 @@ describe("GET /api/sync incremental", () => {
   it("reports a flat position after the only trade is cancelled", async () => {
     const t = await book();
     const cursor = (await sync()).json.cursor;
-    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "pm", body: { version: 1 } });
+    await call("POST", `/api/portfolio/p1/trades/${t.json.trade.tradeId}/cancel`, { as: "pm", body: { version: t.json.trade.version } });
     const r = await sync(cursor);
     expect(r.json.trades.map((x: { status: string }) => x.status)).toEqual(["cancelled"]);
     expect(r.json.positions).toHaveLength(1);

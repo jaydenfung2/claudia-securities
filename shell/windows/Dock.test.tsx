@@ -45,8 +45,8 @@ describe("Dock", () => {
     expect(screen.getByText(/No windows open/)).toBeTruthy();
     let a = "";
     act(() => {
-      a = useWindowsStore.getState().openWindow({ content: { kind: "help", command: null } });
-      useWindowsStore.getState().openWindow({ content: { kind: "search", text: "ZZ" } });
+      a = useWindowsStore.getState().openWindow({ content: { kind: "help", command: null }, mode: "split" });
+      useWindowsStore.getState().openWindow({ content: { kind: "search", text: "ZZ" }, mode: "split" });
     });
     expect(screen.queryByText(/No windows open/)).toBeNull();
     expect(document.querySelectorAll("[data-window-id]").length).toBe(2);
@@ -138,6 +138,16 @@ describe("Dock", () => {
       );
     });
     expect(useWindowsStore.getState().windows).toHaveLength(0);
+  });
+
+  it("default open joins the existing group as a tab", () => {
+    render(ui());
+    act(() => {
+      open();
+      open(undefined, "TWO");
+    });
+    expect(groups()).toBe(1);
+    expect(document.querySelectorAll(".dv-tab")).toHaveLength(2);
   });
 
   it("split makes a new group, tab joins the focused window's group, replace keeps one window", async () => {

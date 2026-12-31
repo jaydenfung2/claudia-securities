@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, useConnectivityStore } from "@shared/api";
+import { APP_VERSION, GIT_INFO } from "@shared/build/buildId";
+import { getAppInfo } from "@shared/desktop";
 import { formatTime, formatTimestamp } from "@shared/format";
 import { dbGetAll, hasIndexedDb } from "@shared/local/db";
 import { syncNow, useLocalDataStore } from "@shared/local";
@@ -113,7 +115,7 @@ function AlertBadge() {
       className="statusline__alerts"
       title="Open unacknowledged alerts"
       onClick={() =>
-        openWindow({ content: { kind: "open", command: "ALERT", subpage: "LOG", options: {} }, ticker: null, takesTicker: true, mode: "split" })
+        openWindow({ content: { kind: "open", command: "ALERT", subpage: "LOG", options: {} }, ticker: null, takesTicker: true, mode: "tab" })
       }
     >
       Alerts: {count}
@@ -160,7 +162,7 @@ function PendingSignOffBadge() {
       className="statusline__signoff"
       title="Open PM trade sign-off queue"
       onClick={() =>
-        openWindow({ content: { kind: "open", command: "TRADE", subpage: "SIGN", options: {} }, ticker: null, takesTicker: false, mode: "split" })
+        openWindow({ content: { kind: "open", command: "TRADE", subpage: "SIGN", options: {} }, ticker: null, takesTicker: false, mode: "tab" })
       }
     >
       Sign-off: {count}
@@ -255,7 +257,81 @@ function FeedbackLogPopover() {
   );
 }
 
-/** Bottom line: user menu, quick launchers, ticker & link dot, badges, sync, theme, log, and UK time. */
+function VersionPopover() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const appInfo = getAppInfo();
+  const version = appInfo?.version ?? APP_VERSION;
+  const isExperimental =
+    Boolean(appInfo?.experimental) ||
+    (GIT_INFO.branch !== "main" && GIT_INFO.branch !== "unknown") ||
+    version.includes("-");
+  const ahead = GIT_INFO.aheadOfMain;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [open]);
+
+  return (
+    <span className="statusline__popover-anchor" ref={ref}>
+      <button
+        type="button"
+        className={isExperimental ? "statusline__version statusline__version--exp num" : "statusline__version num"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title="Show version and branch status"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {isExperimental ? `EXP v${version}` : `v${version}`}
+      </button>
+      {open && (
+        <div className="statusline__menu statusline__menu--right statusline__version-menu" role="dialog" aria-label="Version and branch status">
+          <div className="statusline__menu-info">
+            <div className="statusline__version-head">
+              <strong>v{version}</strong>
+              <span className={isExperimental ? "statusline__channel statusline__channel--exp" : "statusline__channel"}>
+                {isExperimental ? "Experimental" : "Main"}
+              </span>
+            </div>
+            <div className="muted num">
+              {GIT_INFO.branch} · {GIT_INFO.commit}
+              {appInfo?.platform ? ` · ${appInfo.platform}` : ""}
+            </div>
+          </div>
+          <div className="statusline__log-head">
+            <strong>Not in main yet ({ahead.length})</strong>
+          </div>
+          {ahead.length === 0 ? (
+            <div className="statusline__menu-info muted">Up to date with main.</div>
+          ) : (
+            <ul className="statusline__log-list">
+              {ahead.map((c) => (
+                <li key={c.sha} className="statusline__log-item">
+                  <span className="statusline__commit-msg">{c.subject}</span>
+                  <span className="muted num">{c.sha}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** Bottom line: user menu, quick launchers, ticker & link dot, badges, sync, theme, log, version, and UK time. */
 export function StatusLine({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
   const ticker = useWindowsStore(selectActiveTicker);
   const focusedWin = useWindowsStore(selectFocusedWindow);
@@ -273,7 +349,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
         type="button"
         className="statusline__pill"
         title="Open terminal menu (MENU)"
-        onClick={() => openWindow({ content: { kind: "menu", command: null }, mode: "split" })}
+        onClick={() => openWindow({ content: { kind: "menu", command: null }, mode: "tab" })}
       >
         MENU
       </button>
@@ -281,7 +357,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
         type="button"
         className="statusline__pill"
         title="Open bookmarks & quick launcher (GO)"
-        onClick={() => openWindow({ content: { kind: "go" }, mode: "split" })}
+        onClick={() => openWindow({ content: { kind: "go" }, mode: "tab" })}
       >
         GO
       </button>
@@ -289,7 +365,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
         type="button"
         className="statusline__pill"
         title="Open window layouts (LAYOUT)"
-        onClick={() => openWindow({ content: { kind: "layouts" }, mode: "split" })}
+        onClick={() => openWindow({ content: { kind: "layouts" }, mode: "tab" })}
       >
         LAYOUT
       </button>
@@ -306,7 +382,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
             type="button"
             className="statusline__clear"
             aria-label={`Clear active ticker ${ticker}`}
-            title="Unselect active ticker (or type SET TICKER NONE)"
+            title="Unselect active ticker (or type CLEAR / CLR)"
             onClick={() => clearActiveTicker()}
           >
             ×
@@ -328,6 +404,7 @@ export function StatusLine({ navigate = (url: string) => window.location.assign(
       >
         {theme === "dark" ? "Light" : "Dark"}
       </button>
+      <VersionPopover />
       <Clock />
     </footer>
   );

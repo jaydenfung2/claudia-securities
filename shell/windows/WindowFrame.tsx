@@ -121,10 +121,11 @@ export function WindowTab({ id }: { id: string }) {
 /** Window chrome (doc 07): title bar, sub-page tabs, body, status bar. */
 export function WindowFrame({ id }: { id: string }) {
   const win = useWindowsStore((s) => s.windows.find((w) => w.id === id));
+  const refreshEpoch = useWindowsStore((s) => s.refreshEpoch);
   if (!win) return null;
   const c = win.content;
-  // A new page gets a fresh status, so the key changes with the page.
-  const key = c.kind === "open" ? `${c.command}/${c.subpage}` : c.kind;
+  // A new page (or global REFRESH) gets a fresh status and remounts, so the key includes refreshEpoch.
+  const key = c.kind === "open" ? `${c.command}/${c.subpage}/${refreshEpoch}` : `${c.kind}/${refreshEpoch}`;
   return <FrameInner key={key} win={win} />;
 }
 
@@ -186,7 +187,7 @@ function FrameInner({ win }: { win: WindowState }) {
         },
         ticker: opts?.ticker ?? null,
         takesTicker: m.ticker !== "none",
-        mode: opts?.mode ?? "split",
+        mode: opts?.mode ?? "tab",
       });
     },
     [registry],

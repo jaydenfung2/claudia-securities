@@ -1,5 +1,5 @@
 /** Shell-owned command words. No feature may use one as a command or alias. */
-export const RESERVED_WORDS = ["HELP", "GO", "MENU", "LAYOUT", "LOGOUT", "SET"] as const;
+export const RESERVED_WORDS = ["HELP", "GO", "MENU", "LAYOUT", "LOGOUT", "SET", "REFRESH", "CLEAR", "CLR"] as const;
 
 export type ReservedWord = (typeof RESERVED_WORDS)[number];
 

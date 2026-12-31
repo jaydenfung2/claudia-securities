@@ -233,10 +233,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn init_script(app: &AppHandle) -> String {
     let version = app.package_info().version.to_string();
+    let experimental = app.config().identifier.ends_with(".experimental");
     format!(
-        "window.__CLAUDIA_APP__ = Object.freeze({{ version: {}, platform: {}, bundled: true }});",
+        "window.__CLAUDIA_APP__ = Object.freeze({{ version: {}, platform: {}, bundled: true, experimental: {} }});",
         serde_json::to_string(&version).unwrap_or_else(|_| "\"\"".into()),
         serde_json::to_string(platform_name()).unwrap_or_else(|_| "\"\"".into()),
+        if experimental { "true" } else { "false" },
     )
 }
 

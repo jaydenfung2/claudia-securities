@@ -1,10 +1,11 @@
 import { likelyInverted } from "../fxChecks";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { api, errorText, useApi, usePortfolio, type Position, type QuotesResponse, type TradeResult } from "@shared/api";
 import { noPermissionText, useHasRole } from "@shared/auth";
-import { todayUk } from "@shared/format";
+import { formatDay, todayUk } from "@shared/format";
 import { Button, DateField, ErrorState, FormMessage, LoadingRows, NumberField, Select, TextField, useWindowStatus } from "@shared/ui";
+import "../tradeForm.css";
 
 const CCY_OPTIONS = [
   { value: "USD", label: "USD" },
@@ -25,6 +26,7 @@ export default function FxTrade(_props: FeaturePageProps) {
   const baseCcy = portfolio?.baseCurrency ?? "GBP";
   const posRes = useApi<Position[]>(pid ? `/api/portfolio/${encodeURIComponent(pid)}/positions` : null);
 
+  const [step, setStep] = useState<"edit" | "confirm">("edit");
   const [currency, setCurrency] = useState("USD");
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [fxAmount, setFxAmount] = useState("");
@@ -63,6 +65,7 @@ export default function FxTrade(_props: FeaturePageProps) {
     setFxRate("");
     setGbpAmount("");
     setFxAmount("");
+    setStep("edit");
     void fetchRate(currency);
   }, [currency, fetchRate]);
 
@@ -94,8 +97,7 @@ export default function FxTrade(_props: FeaturePageProps) {
     if (Number.isFinite(n) && n >= 0 && rateNum > 0) setFxAmount((n / rateNum).toFixed(2));
   };
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const reviewFx = () => {
     if (busy) return;
     if (!(Number(fxAmount) > 0)) {
       setMsg({ kind: "error", text: `Enter a ${currency} amount above zero.` });
@@ -107,6 +109,16 @@ export default function FxTrade(_props: FeaturePageProps) {
     }
     if (insufficient && !(canApprove && override)) return;
     if (inverted && !confirmedRate) return;
+    setMsg(null);
+    setStep("confirm");
+  };
+
+  const executeSubmit = async () => {
+    if (busy) return;
+    if (!(Number(fxAmount) > 0) || !(rateNum > 0)) {
+      setStep("edit");
+      return;
+    }
     setBusy(true);
     setMsg(null);
     try {
@@ -129,6 +141,7 @@ export default function FxTrade(_props: FeaturePageProps) {
         ...(insufficient && override && canApprove ? { fxPolicy: "overdraft" } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
       });
+      setStep("edit");
       setMsg({
         kind: "success",
         text:
@@ -141,11 +154,14 @@ export default function FxTrade(_props: FeaturePageProps) {
       setNote("");
       posRes.reload();
     } catch (err) {
+      setStep("edit");
       setMsg({ kind: "error", text: errorText(err) });
     } finally {
       setBusy(false);
     }
   };
+
+  const projectedBal = side === "buy" ? cashBal + Number(fxAmount || 0) : cashBal - Number(fxAmount || 0);
 
   return (
     <div className="page">
@@ -158,14 +174,93 @@ export default function FxTrade(_props: FeaturePageProps) {
 
       {!canTrade ? (
         <p>{noPermissionText("trade")}</p>
+      ) : step === "confirm" ? (
+        <div className="tf-confirm" role="region" aria-label="Confirm FX trade">
+          <div className="tf-confirm__head">
+            <h3 className="tf-confirm__title">
+              <span className={`tf-confirm__badge tf-confirm__badge--${side}`}>{side}</span>
+              <span>
+                {fxAmount} CASH:{currency}
+              </span>
+            </h3>
+            <span className="muted" style={{ fontSize: 11 }}>Review before submitting</span>
+          </div>
+
+          <div className="tf-confirm__grid">
+            <div className="tf-confirm__item">
+              <span className="tf-confirm__label">Direction</span>
+              <span className="tf-confirm__val">
+                {side === "buy" ? `Buy ${currency} with ${baseCcy}` : `Sell ${currency} for ${baseCcy}`}
+              </span>
+            </div>
+            <div className="tf-confirm__item">
+              <span className="tf-confirm__label">FX rate ({baseCcy} per {currency})</span>
+              <span className="tf-confirm__val">{fxRate}</span>
+            </div>
+            <div className="tf-confirm__item">
+              <span className="tf-confirm__label">Amount ({currency})</span>
+              <span className="tf-confirm__val">{fxAmount}</span>
+            </div>
+            <div className="tf-confirm__item">
+              <span className="tf-confirm__label">Value ({baseCcy})</span>
+              <span className="tf-confirm__val">{gbpAmount}</span>
+            </div>
+            <div className="tf-confirm__item">
+              <span className="tf-confirm__label">Balance (cur → post)</span>
+              <span className="tf-confirm__val">
+                {cashBal.toFixed(2)} → {projectedBal.toFixed(2)} {currency}
+              </span>
+            </div>
+            <div className="tf-confirm__item">
+              <span className="tf-confirm__label">Trade date</span>
+              <span className="tf-confirm__val">{formatDay(tradeDate)}</span>
+            </div>
+            {note.trim() && (
+              <div className="tf-confirm__item" style={{ gridColumn: "1 / -1" }}>
+                <span className="tf-confirm__label">Note</span>
+                <span className="tf-confirm__val" style={{ fontWeight: 400 }}>{note.trim()}</span>
+              </div>
+            )}
+          </div>
+
+          {insufficient && override && (
+            <div className="tf-confirm__warn" role="alert">
+              Authorised overdraft. Projected {currency} balance {projectedBal.toFixed(2)} {currency}.
+            </div>
+          )}
+
+          <div className="tf-confirm__notice" role="status">
+            Submitting creates a pending FX proposal. Manual PM sign-off is required before balances update.
+          </div>
+
+          <div className="tf-confirm__actions">
+            <Button type="button" primary disabled={busy} onClick={() => void executeSubmit()}>
+              {busy ? "Submitting..." : "Confirm & Submit"}
+            </Button>
+            <Button type="button" disabled={busy} onClick={() => setStep("edit")}>
+              Back to edit
+            </Button>
+          </div>
+          <FormMessage kind={msg?.kind ?? "info"}>{msg?.text ?? ""}</FormMessage>
+        </div>
       ) : (
-        <form className="ui-form" onSubmit={(e) => void submit(e)} aria-label="FX trade">
-          <div className="rs-group" role="group" aria-label="FX direction">
+        <form className="ui-form" onSubmit={(e) => e.preventDefault()} aria-label="FX trade">
+          <div className="tf-side-group" role="group" aria-label="FX direction">
             <span className="rs-group__label">Direction</span>
-            <Button type="button" className={side === "buy" ? "rs-on" : ""} onClick={() => setSide("buy")}>
+            <Button
+              type="button"
+              className={side === "buy" ? "tf-side--buy-on" : ""}
+              aria-pressed={side === "buy"}
+              onClick={() => setSide("buy")}
+            >
               Buy {currency} with {baseCcy}
             </Button>
-            <Button type="button" className={side === "sell" ? "rs-on" : ""} onClick={() => setSide("sell")}>
+            <Button
+              type="button"
+              className={side === "sell" ? "tf-side--sell-on" : ""}
+              aria-pressed={side === "sell"}
+              onClick={() => setSide("sell")}
+            >
               Sell {currency} for {baseCcy}
             </Button>
           </div>
@@ -184,19 +279,31 @@ export default function FxTrade(_props: FeaturePageProps) {
           </div>
 
           {rateNotice && <span role="status">{rateNotice}</span>}
-          {inverted && <div role="alert">
-            Rate may be inverted. Expected about {reference} {baseCcy} per {currency}.
-            <Button type="button" onClick={() => setFxRate(String(reference))}>Use quoted rate</Button>
-            <label><input type="checkbox" checked={confirmedRate} onChange={(e) => setConfirmedRate(e.target.checked)} /> Keep entered rate</label>
-          </div>}
-          {insufficient && <div role="alert">Insufficient {currency} cash. Projected balance {(cashBal - Number(fxAmount)).toFixed(2)} {currency}.
-            {canApprove && <label><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> Authorise negative {currency} balance for this trade</label>}
-          </div>}
+          {inverted && (
+            <div role="alert" className="tf-alert-inline">
+              Rate may be inverted. Expected about {reference} {baseCcy} per {currency}.{" "}
+              <Button type="button" onClick={() => setFxRate(String(reference))}>Use quoted rate</Button>{" "}
+              <label><input type="checkbox" checked={confirmedRate} onChange={(e) => setConfirmedRate(e.target.checked)} /> Keep entered rate</label>
+            </div>
+          )}
+          {insufficient && (
+            <div role="alert" className="tf-alert-inline">
+              Insufficient {currency} cash. Projected balance {(cashBal - Number(fxAmount)).toFixed(2)} {currency}.{" "}
+              {canApprove && <label><input type="checkbox" checked={override} onChange={(e) => setOverride(e.target.checked)} /> Authorise negative {currency} balance for this trade</label>}
+            </div>
+          )}
           <DateField label="Trade date" value={tradeDate} onChange={setTradeDate} max={todayUk()} />
           <TextField label="Note" value={note} onChange={setNote} maxLength={500} />
 
           <div className="ui-form-actions">
-            <Button type="submit" primary disabled={busy || (inverted && !confirmedRate) || (insufficient && !(canApprove && override))}>{canApprove ? "Book FX trade" : "Propose FX trade"}</Button>
+            <Button
+              type="button"
+              primary
+              disabled={busy || (inverted && !confirmedRate) || (insufficient && !(canApprove && override))}
+              onClick={reviewFx}
+            >
+              Review FX trade
+            </Button>
           </div>
           <FormMessage kind={msg?.kind ?? "info"}>{msg?.text ?? ""}</FormMessage>
         </form>

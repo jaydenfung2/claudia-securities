@@ -23,9 +23,9 @@ function categorySlug(cat: string): string {
 }
 
 function modeFromEvent(e?: MouseEvent | KeyboardEvent): OpenMode {
-  if (e?.altKey) return "tab";
+  if (e?.altKey) return "split";
   if (e?.shiftKey) return "replace";
-  return "split";
+  return "tab";
 }
 
 function matchesQuery(m: FeatureManifest, q: string): boolean {
@@ -188,7 +188,7 @@ function MenuAll({
     setActiveIdx((prev) => (flatItems.length === 0 ? 0 : Math.min(prev, flatItems.length - 1)));
   }, [flatItems.length]);
 
-  const launch = (m: FeatureManifest, subpage = "", mode: OpenMode = "split") => {
+  const launch = (m: FeatureManifest, subpage = "", mode: OpenMode = "tab") => {
     const ws = useWindowsStore.getState();
     const takesTicker = m.ticker !== "none";
     const ticker = takesTicker ? selectActiveTicker(ws) : null;
@@ -246,7 +246,7 @@ function MenuAll({
             }}
           />
           <span className="muted" style={{ fontSize: 11 }}>
-            ↑/↓ move · Enter split · Shift+Enter replace · Alt+Enter tab
+            ↑/↓ move · Enter tab · Shift+Enter replace · Alt+Enter split
           </span>
         </div>
         <div className="help__tabs" role="tablist" aria-label="Menu categories">
@@ -316,7 +316,7 @@ function MenuAll({
                           type="button"
                           className="help__cmd"
                           onClick={(e) => launch(m, "", modeFromEvent(e))}
-                          title="Click split · Shift+Click replace · Alt+Click tab"
+                          title="Click tab · Shift+Click replace · Alt+Click split"
                         >
                           {m.command}
                         </button>
