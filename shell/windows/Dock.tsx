@@ -127,12 +127,21 @@ export function Dock() {
       const hint = takePlacement(id);
       const ref = hint?.referenceId ? api.getPanel(hint.referenceId) : undefined;
       const base = { id, component: "window", tabComponent: "window", title: id, minimumWidth: MIN_WIDTH, minimumHeight: MIN_HEIGHT };
-      if (!ref) {
+      if ((hint?.mode ?? "tab") === "tab") {
+        if (ref) {
+          api.addPanel({ ...base, position: { referencePanel: ref, direction: "within" } });
+          return;
+        }
+        const targetGroup = api.activeGroup ?? api.groups.find(isGrid);
+        if (targetGroup) {
+          api.addPanel({ ...base, position: { referenceGroup: targetGroup, direction: "within" } });
+          return;
+        }
         api.addPanel(base);
         return;
       }
-      if (hint?.mode === "tab") {
-        api.addPanel({ ...base, position: { referencePanel: ref, direction: "within" } });
+      if (!ref) {
+        api.addPanel(base);
         return;
       }
       // Split along the longer side. A floating reference is not split: use a grid group instead.

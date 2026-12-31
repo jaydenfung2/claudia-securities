@@ -1,0 +1,296 @@
+/* Trade ticket & FX confirmation styles. Colours strictly via var(--color-*) tokens. */
+
+.tf-side-group {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.tf-side-btn {
+  min-width: 64px;
+  font-weight: 600;
+}
+
+.tf-side--buy-on,
+.tf-side--buy-on:hover,
+.tf-side--buy-on:focus-visible {
+  background: var(--color-up);
+  border-color: var(--color-up);
+  color: var(--color-bg);
+  font-weight: 700;
+}
+
+.tf-side--cover-on,
+.tf-side--cover-on:hover,
+.tf-side--cover-on:focus-visible {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+  font-weight: 700;
+}
+
+.tf-side--sell-on,
+.tf-side--sell-on:hover,
+.tf-side--sell-on:focus-visible,
+.tf-side--short-on,
+.tf-side--short-on:hover,
+.tf-side--short-on:focus-visible {
+  background: var(--color-down);
+  border-color: var(--color-down);
+  color: var(--color-bg);
+  font-weight: 700;
+}
+
+.tf-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  margin: 4px 0 6px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  font-size: 12px;
+}
+
+.tf-banner--buy {
+  border-color: var(--color-up);
+}
+
+.tf-banner--cover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.tf-banner--sell,
+.tf-banner--short {
+  border-color: var(--color-down);
+}
+
+.tf-banner__verb {
+  font-weight: 700;
+  text-transform: uppercase;
+  margin-right: 6px;
+}
+
+.tf-banner__verb--buy {
+  color: var(--color-up);
+}
+
+.tf-banner__verb--cover {
+  color: var(--color-accent);
+}
+
+.tf-banner__verb--sell,
+.tf-banner__verb--short {
+  color: var(--color-down);
+}
+
+.tf-holdings-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin: 2px 0 6px;
+}
+
+.tf-holdings-pick__label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-right: 2px;
+}
+
+.tf-pos-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  padding: 5px 8px;
+  margin: 4px 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-pos-strip__item {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+}
+
+.tf-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin: 2px 0 6px;
+}
+
+.tf-quick-row__label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin-right: 2px;
+}
+
+.tf-quick-btn {
+  font-size: 11px;
+  padding: 1px 6px;
+  line-height: 1.4;
+}
+
+.tf-sizing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.tf-sizing-cell {
+  padding: 3px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: var(--color-bg);
+}
+
+.tf-sizing-cell--active {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.tf-sizing-cell .ui-form-row {
+  grid-template-columns: 1fr;
+  gap: 2px;
+  min-height: 0;
+}
+
+.tf-sizing-cell .ui-form-row__label {
+  font-size: 11px;
+}
+
+.tf-sizing-help {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  margin: 2px 0 6px;
+}
+
+.tf-confirm {
+  border: 1px solid var(--color-accent);
+  background: var(--color-surface);
+  border-radius: 2px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 640px;
+}
+
+.tf-confirm__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 6px;
+}
+
+.tf-confirm__title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tf-confirm__badge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  border-radius: 2px;
+  color: var(--color-bg);
+}
+
+.tf-confirm__badge--buy {
+  background: var(--color-up);
+}
+
+.tf-confirm__badge--cover {
+  background: var(--color-accent);
+}
+
+.tf-confirm__badge--sell,
+.tf-confirm__badge--short {
+  background: var(--color-down);
+}
+
+.tf-confirm__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px 12px;
+  padding: 6px 8px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.tf-confirm__item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tf-confirm__label {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.tf-confirm__val {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tf-confirm__warn {
+  border: 1px solid var(--color-down);
+  background: var(--color-bg);
+  color: var(--color-down);
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 2px;
+}
+
+.tf-confirm__notice {
+  border: 1px solid var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 2px;
+}
+
+.tf-confirm__actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.tf-alert-inline {
+  font-size: 12px;
+  color: var(--color-down);
+  padding: 4px 6px;
+  border: 1px solid var(--color-down);
+  background: var(--color-bg);
+  border-radius: 2px;
+}

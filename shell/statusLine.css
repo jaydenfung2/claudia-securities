@@ -231,6 +231,72 @@
   outline: none;
 }
 
+.statusline__version {
+  font: inherit;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  background: none;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  padding: 0 5px;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.statusline__version--exp {
+  color: var(--color-up);
+  border-color: var(--color-up);
+  font-weight: 600;
+}
+
+.statusline__version:hover,
+.statusline__version:focus-visible,
+.statusline__version[aria-expanded="true"] {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+.statusline__version-menu {
+  min-width: 340px;
+  max-width: 440px;
+}
+
+.statusline__version-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.statusline__channel {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  color: var(--color-text-muted);
+}
+
+.statusline__channel--exp {
+  color: var(--color-up);
+  border-color: var(--color-up);
+}
+
+.statusline__log-head--top {
+  border-top: 1px solid var(--color-border);
+}
+
+.statusline__commit-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
 /* Non-blocking toast stack (max 3 visible, <=100ms fade). */
 .toast-stack {
   position: fixed;

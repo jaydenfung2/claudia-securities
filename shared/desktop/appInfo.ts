@@ -4,6 +4,8 @@ export interface ClaudiaAppInfo {
   platform: "macos" | "windows" | "linux";
   /** True when the screens are bundled in the app and network calls go through the native layer. */
   bundled?: boolean;
+  /** True when running the side-by-side experimental desktop app build. */
+  experimental?: boolean;
 }
 
 declare global {

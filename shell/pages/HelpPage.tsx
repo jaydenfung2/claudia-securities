@@ -33,9 +33,9 @@ type CategoryFilter = string;
 export function keyRows({ alt, ctrl }: KeyNames): [string, string][] {
   return [
     ["Any letter", "Focuses the command bar"],
-    ["Enter", "Runs the command in a new window"],
+    ["Enter", "Runs the command as a new tab in the focused window"],
     ["Shift+Enter", "Runs the command in the focused window, replacing it"],
-    [`${alt}+Enter`, "Runs the command as a new tab in the focused window"],
+    [`${alt}+Enter`, "Runs the command in a new split window"],
     ["Tab", "Accepts the suggestion"],
     ["Up, Down", "Command history when the bar is empty"],
     ["Esc", "Clears the bar, or closes the focused window"],
@@ -64,9 +64,9 @@ function groupedKeyRows(names: KeyNames): { title: string; rows: [string, string
 }
 
 function modeFromEvent(e?: MouseEvent): OpenMode {
-  if (e?.altKey) return "tab";
+  if (e?.altKey) return "split";
   if (e?.shiftKey) return "replace";
-  return "split";
+  return "tab";
 }
 
 function matchesQuery(q: string, parts: (string | undefined)[]): boolean {
@@ -114,7 +114,7 @@ const TICKER_TEXT = {
   required: "Needs a ticker.",
 } as const;
 
-const CLICK_HINT = "Click to open · Shift+Click to replace · Alt+Click for tab";
+const CLICK_HINT = "Click to open tab · Shift+Click to replace · Alt+Click to split";
 
 export function HelpPage({ command, windowId }: { command: string | null; windowId?: string }) {
   return command === null ? <HelpAll windowId={windowId} /> : <HelpOne command={command} windowId={windowId} />;
@@ -140,7 +140,7 @@ function useHelpActions(windowId?: string) {
     if (windowId) {
       ws.navigate(windowId, { kind: "help", command: topic });
     } else {
-      ws.openWindow({ content: { kind: "help", command: topic }, mode: "split" });
+      ws.openWindow({ content: { kind: "help", command: topic }, mode: "tab" });
     }
   };
 
@@ -159,7 +159,7 @@ function useHelpActions(windowId?: string) {
     if (windowId) {
       ws.navigate(windowId, { kind: "menu", command: manifest.command });
     } else {
-      ws.openWindow({ content: { kind: "menu", command: manifest.command }, ticker, takesTicker, mode: "split" });
+      ws.openWindow({ content: { kind: "menu", command: manifest.command }, ticker, takesTicker, mode: "tab" });
     }
   };
 
@@ -375,7 +375,7 @@ function ShellQuickActions({
         <button
           type="button"
           className="help__chip"
-          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null }, mode: "split" })}
+          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "menu", command: null }, mode: "tab" })}
         >
           Open menu
         </button>
@@ -388,7 +388,7 @@ function ShellQuickActions({
         <button
           type="button"
           className="help__chip"
-          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "go" }, mode: "split" })}
+          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "go" }, mode: "tab" })}
         >
           Open GO
         </button>
@@ -401,7 +401,7 @@ function ShellQuickActions({
         <button
           type="button"
           className="help__chip"
-          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "layouts" }, mode: "split" })}
+          onClick={() => useWindowsStore.getState().openWindow({ content: { kind: "layouts" }, mode: "tab" })}
         >
           Open layouts
         </button>
@@ -428,6 +428,28 @@ function ShellQuickActions({
       <span className="help__actions">
         <button type="button" className="help__chip" onClick={() => openHelpTopic(HELP_KEYS_TOPIC)}>
           Keys
+        </button>
+      </span>
+    );
+  }
+  if (word === "REFRESH") {
+    return (
+      <span className="help__actions">
+        <button
+          type="button"
+          className="help__chip"
+          onClick={() => useWindowsStore.getState().refreshAllWindows()}
+        >
+          Refresh all
+        </button>
+      </span>
+    );
+  }
+  if (word === "CLEAR" || word === "CLR") {
+    return (
+      <span className="help__actions">
+        <button type="button" className="help__chip" onClick={() => useWindowsStore.getState().clearActiveTicker()}>
+          Clear ticker
         </button>
       </span>
     );

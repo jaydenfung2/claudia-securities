@@ -1155,6 +1155,11 @@ export default function SignOff({ ticker }: FeaturePageProps) {
                         >
                           Reject
                         </Button>
+                        {isOwnProposal(selectedItem.trade, user) && (
+                          <Button disabled={busy} onClick={() => void withdrawOne(selectedItem)}>
+                            Cancel
+                          </Button>
+                        )}
                         <span className="tso-hotkeys">Press a to approve, r to reject</span>
                       </>
                     )

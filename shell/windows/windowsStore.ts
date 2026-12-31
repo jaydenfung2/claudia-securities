@@ -7,7 +7,7 @@ export interface OpenWindowSpec {
   content: WindowContent;
   ticker?: string | null;
   takesTicker?: boolean;
-  /** Placement hint. Defaults to "split". */
+  /** Placement hint. Defaults to "tab". */
   mode?: OpenMode;
 }
 
@@ -45,6 +45,9 @@ interface WindowsState {
   tickers: Record<LinkGroup, string | null>;
   /** Recently closed windows (ring buffer, newest last, capped at 10). */
   closedHistory: WindowState[];
+  /** Incremented by REFRESH to remount and reload all open windows. */
+  refreshEpoch: number;
+  refreshAllWindows: () => void;
   openWindow: (spec: OpenWindowSpec) => string;
   closeWindow: (id: string) => void;
   /** Re-open the most recently closed window. Returns its new id, or null if empty. */
@@ -90,6 +93,9 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
   focusedId: null,
   tickers: { ...NO_TICKERS },
   closedHistory: [],
+  refreshEpoch: 0,
+
+  refreshAllWindows: () => set((s) => ({ refreshEpoch: s.refreshEpoch + 1 })),
 
   openWindow: (spec) => {
     const { windows, focusedId, tickers } = get();
@@ -113,7 +119,7 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
 
     const id = `w${++counter}`;
     const created: WindowState = { id, content: spec.content, ticker, takesTicker, linkGroup };
-    pendingPlacements.set(id, { mode: spec.mode === "tab" ? "tab" : "split", referenceId: focused?.id ?? null });
+    pendingPlacements.set(id, { mode: spec.mode === "split" ? "split" : "tab", referenceId: focused?.id ?? null });
     let next = [...windows, created];
     const nextTickers = { ...tickers };
     if (ticker) {
@@ -150,7 +156,7 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
       linkGroup: last.linkGroup,
       ticker: last.takesTicker ? (groupTicker ?? last.ticker) : null,
     };
-    pendingPlacements.set(id, { mode: "split", referenceId: focusedId ?? null });
+    pendingPlacements.set(id, { mode: "tab", referenceId: focusedId ?? null });
     set({
       windows: [...windows, restored],
       focusedId: id,
@@ -188,7 +194,7 @@ export const useWindowsStore = create<WindowsState>()((set, get) => ({
       linkGroup: win.linkGroup,
       ticker: win.takesTicker ? win.ticker : null,
     };
-    pendingPlacements.set(id, { mode: "split", referenceId: focusedId ?? null });
+    pendingPlacements.set(id, { mode: "tab", referenceId: focusedId ?? null });
     let next = [...windows, restored];
     const nextTickers = { ...tickers };
     if (restored.ticker && restored.linkGroup !== 0) {

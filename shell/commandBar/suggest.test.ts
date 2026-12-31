@@ -12,6 +12,8 @@ describe("suggest", () => {
   it("matches commands, aliases and shell commands by prefix", () => {
     expect(labels("h")).toEqual(expect.arrayContaining(["HEDGE", "HDG", "HELP"]));
     expect(labels("lo")).toEqual(["LOGOUT"]);
+    expect(labels("cl")).toEqual(expect.arrayContaining(["CLR", "CLEAR"]));
+    expect(labels("ref")).toEqual(["REFRESH"]);
     expect(suggest("hd", reg)[0]).toMatchObject({ label: "HDG" });
   });
   it("suggests sub-pages after a command, skipping the default page", () => {

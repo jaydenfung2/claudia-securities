@@ -1,4 +1,6 @@
 import { errorText } from "@shared/api/errorText";
+import { syncNow } from "@shared/local";
+import { refreshPrices } from "@shared/market/priceStore";
 import { useThemeStore } from "@shared/theme";
 import { useBookmarksStore } from "@shell/commandBar/bookmarksStore";
 import { parseCommand } from "@shell/commands/parse";
@@ -205,6 +207,27 @@ function runSetCommand(args: string[]): void {
   feedback.notice(`Theme ${name}`);
 }
 
+function runClearCommand(args: string[]): void {
+  const feedback = useFeedbackStore.getState();
+  if (args.length === 0 || (args.length === 1 && args[0] === "TICKER")) {
+    useWindowsStore.getState().clearActiveTicker();
+    feedback.notice("Active ticker cleared");
+    return;
+  }
+  feedback.error("CLEAR takes no arguments (clears the active ticker).");
+}
+
+function runRefreshCommand(): void {
+  const feedback = useFeedbackStore.getState();
+  feedback.notice("Refreshing all pages...");
+  void Promise.allSettled([syncNow({ fresh: true }), refreshPrices({ force: true })]).finally(() => {
+    const ws = useWindowsStore.getState();
+    ws.refreshAllWindows();
+    const count = ws.windows.length;
+    feedback.notice(count > 0 ? `Refreshed ${count} open ${count === 1 ? "page" : "pages"}` : "Synced data");
+  });
+}
+
 export const SHELL_COMMANDS: readonly ShellCommandDescriptor[] = [
   {
     command: "HELP",
@@ -304,6 +327,24 @@ export const SHELL_COMMANDS: readonly ShellCommandDescriptor[] = [
       return [];
     },
     execute: (args) => runSetCommand(args),
+  },
+  {
+    command: "REFRESH",
+    description: "Refresh all open pages, shared data, and live prices",
+    usage: "REFRESH",
+    execute: () => runRefreshCommand(),
+  },
+  {
+    command: "CLEAR",
+    description: "Clear the active ticker",
+    usage: "CLEAR",
+    execute: (args) => runClearCommand(args),
+  },
+  {
+    command: "CLR",
+    description: "Clear the active ticker (short alias for CLEAR)",
+    usage: "CLR",
+    execute: (args) => runClearCommand(args),
   },
 ];
 

@@ -44,6 +44,31 @@ describe("execute shell commands", () => {
     expect(useFeedbackStore.getState().message).toBe("Active ticker cleared");
   });
 
+  it("CLEAR, CLR, and CLEAR TICKER clear the active ticker", () => {
+    for (const [cmd, args] of [
+      ["CLEAR", []],
+      ["CLR", []],
+      ["CLEAR", ["TICKER"]],
+    ] as const) {
+      useWindowsStore.getState().setActiveTicker("MSFT");
+      execute({ kind: "shell", command: cmd, args: [...args] }, { registry });
+      expect(useWindowsStore.getState().tickers[0]).toBeNull();
+      expect(useFeedbackStore.getState().message).toBe("Active ticker cleared");
+    }
+    execute({ kind: "shell", command: "CLEAR", args: ["EXTRA"] }, { registry });
+    expect(useFeedbackStore.getState().message).toBe("CLEAR takes no arguments (clears the active ticker).");
+  });
+
+  it("REFRESH bumps refreshEpoch and reports status", async () => {
+    useWindowsStore.getState().openWindow({ content: { kind: "help", command: null } });
+    const before = useWindowsStore.getState().refreshEpoch;
+    execute({ kind: "shell", command: "REFRESH", args: [] }, { registry });
+    await vi.waitFor(() => {
+      expect(useWindowsStore.getState().refreshEpoch).toBe(before + 1);
+    });
+    expect(useFeedbackStore.getState().message).toBe("Refreshed 1 open page");
+  });
+
   it("opens MENU all, MENU <COMMAND>, MENU <GROUP>, and GO", () => {
     execute({ kind: "shell", command: "MENU", args: [] }, { registry });
     execute({ kind: "shell", command: "MENU", args: ["HEDGE"] }, { registry });
@@ -81,18 +106,20 @@ describe("execute shell commands", () => {
     const first = () =>
       useWindowsStore.getState().openWindow({ content: { kind: "open", command: "OPTS", subpage: "", options: {} }, takesTicker: true });
 
-    it("defaults to a split: a new window is added", () => {
+    it("defaults to a tab: a new window joins the focused group", () => {
       first();
       execute({ kind: "help", command: null }, { registry });
-      expect(useWindowsStore.getState().windows).toHaveLength(2);
-    });
-
-    it("tab adds a window with the tab hint", () => {
-      first();
-      execute({ kind: "search", text: "ZZ" }, { registry, mode: "tab" });
       const s = useWindowsStore.getState();
       expect(s.windows).toHaveLength(2);
       expect(takePlacement(s.windows[1]?.id ?? "")).toMatchObject({ mode: "tab" });
+    });
+
+    it("split adds a window with the split hint", () => {
+      first();
+      execute({ kind: "search", text: "ZZ" }, { registry, mode: "split" });
+      const s = useWindowsStore.getState();
+      expect(s.windows).toHaveLength(2);
+      expect(takePlacement(s.windows[1]?.id ?? "")).toMatchObject({ mode: "split" });
     });
 
     const results: [string, ParseResult][] = [

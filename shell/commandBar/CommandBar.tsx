@@ -201,7 +201,7 @@ export function CommandBar({
     const list = history.current ?? [];
     if (e.key === "Enter") {
       e.preventDefault();
-      const mode: OpenMode = e.altKey ? "tab" : e.shiftKey ? "replace" : "split";
+      const mode: OpenMode = e.altKey ? "split" : e.shiftKey ? "replace" : "tab";
       if (fuzzyMode) {
         const chosen = suggestions[highlightedIdx];
         void run(mode, chosen ? chosen.insert : text);
@@ -213,7 +213,7 @@ export function CommandBar({
         setBrowse(null);
         return;
       }
-      // Enter splits, Shift+Enter replaces the focused window, Alt+Enter opens a tab.
+      // Enter opens a tab, Shift+Enter replaces the focused window, Alt+Enter splits.
       void run(mode);
     } else if (e.key === "Tab") {
       const target = showSuggestions ? (suggestions[highlightedIdx] ?? suggestions[0]) : undefined;

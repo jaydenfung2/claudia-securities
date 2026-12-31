@@ -59,6 +59,8 @@ Seed the first admin once after creating a hosted database with `npm run db:seed
 
 ## Release workflow and CI policy
 
+**Branching and version control rule.** Always bump the version with `npm run app:version -- <next>` (using `X.Y.Z-beta.N` on `experimental` and `X.Y.Z` when promoting to `main`), commit and push changes to `experimental` first, test locally, and only merge and push to `main` once verified. Never push untested changes straight to `main`.
+
 Day-to-day feature work and `experimental` testing run locally so GitHub Actions spend stays low (macOS runners bill at 10x the Linux rate).
 
 1. Develop on a `feat/*` or `fix/*` branch and merge into `experimental`.

@@ -10,7 +10,7 @@ Every page opens from the command bar using `COMMAND [TICKER] [SUBPAGE] [key=val
 4. Words containing `=` parse as options. Unknown options are ignored with a one-line notice.
 5. An unknown sub-page opens the feature's sub-page menu.
 
-Reserved shell words (`shell/commands/reserved.ts`) are `HELP`, `GO`, `MENU`, `LAYOUT`, `LOGOUT`, and `SET`. Features also cannot claim `KEYS` (the `HELP KEYS` topic). `LAYOUT` reserves subcommands `SAVE`, `DELETE`, and `RESET`.
+Reserved shell words (`shell/commands/reserved.ts`) are `HELP`, `GO`, `MENU`, `LAYOUT`, `LOGOUT`, `SET`, `REFRESH`, `CLEAR`, and `CLR`. Features also cannot claim `KEYS` (the `HELP KEYS` topic). `LAYOUT` reserves subcommands `SAVE`, `DELETE`, and `RESET`.
 
 Window state maps to URLs as `/<cmd>/<TICKER>/<subpage>?k=v`. Windows may belong to one of four link groups (`link1` to `link4`) or none. Setting a ticker updates every linked window whose manifest accepts a ticker.
 
@@ -133,7 +133,7 @@ Zustand (`shell/windows/windowsStore.ts`) owns window ids, commands, sub-pages, 
 
 - Each window tab (`[N]`, link dot, command, ticker, sub-page, close) is a compact pointer-draggable pill (`dndStrategy: "pointer"`, `singleTabMode: "default"`, smooth `80ms` reorder animation). Group controls (link group, updated time, Pop Out, Float/Dock, Maximise, Close group) sit in Dockview's `rightHeaderActionsComponent`. Right-clicking a tab opens the context menu; middle-clicking closes it.
 - Dividers are 1 px `border` (`accent` on hover or drag) with a 6 px grab zone. Minimum window size is 240 by 160 px. In-app floating windows carry a 22 px drag header and 1 px `accent` border. Desktop OS pop-out windows (`open_popout_window`) spawn real native Tauri windows synced via `BroadcastChannel` / Tauri events (`shell/popout/`).
-- `Enter` splits the focused window along its longer side. `Shift+Enter` replaces it. `Alt+Enter` opens a tab in its group. `Ctrl+Shift+T` reopens the last closed window. `Alt+D` duplicates the focused window in a split.
+- `Enter` opens a tab in the focused window's group. `Shift+Enter` replaces it. `Alt+Enter` splits the focused window along its longer side. `Ctrl+Shift+T` reopens the last closed window. `Alt+D` duplicates the focused window in a split.
 - `MENU` and `HELP` render manifest-driven terminal directories grouped by `displayCategoryOf(manifest)` and ordered as `Portfolio`, `Research`, `Analytics`, `Operations` (plus any custom `menuCategory` appended alphabetically). `MENU` supports `MENU <GROUP>` (matching both display categories and legacy folder groups) and `MENU <COMMAND>`. `GO` manages D1-backed personal bookmarks (`GO`, `GO <name>`, `GO SAVE <name> [command]`, `GO DELETE <name>`) wired as personal command aliases.
 - The current layout autosaves locally and to D1 `user_layouts` as `_current` (un-audited). Named commands (`LAYOUT`, `LAYOUT SAVE <name>`, `LAYOUT <name>`, `LAYOUT DELETE <name>`, `LAYOUT RESET`) are audited. Built-in presets in `shell/windows/presets.ts` are `BOOK`, `REF`, `RESEARCH`, `PMDESK`, `RISKHEDGE`, `OPTIONS`, `MACROPOLY`, `CALENDAR`, and `FXDESK`. Personal layouts override presets with the same name.
 

@@ -640,7 +640,7 @@ async function withGuardRetry<T>(attempt: () => Promise<T>): Promise<T> {
 
 export const tradesWriteApp = new Hono<AppEnv>();
 
-// POST /api/portfolio/:id/trades  (trade -> proposed; pm/admin -> booked directly)
+// POST /api/portfolio/:id/trades  (all roles -> proposed; manual PM sign-off required to book)
 tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
   const pid = c.req.param("id");
   const db = c.env.DB;
@@ -651,57 +651,15 @@ tradesWriteApp.post("/:id/trades", requireRole("trade"), async (c) => {
   const sec = await requireActiveSecurity(db, body.securityId);
 
   if (!canSignOff && body.fxPolicy === "overdraft") throw new ApiError("forbidden", "Only PMs and admins can authorise a negative FX balance.");
-  if (!canSignOff) {
-    const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "proposed");
-    await db.batch([
-      insertTradeStatement(db, t),
-      auditStatement(db, {
-        userId, feature: "trade", action: "propose", tableName: "trades", recordId: t.trade_id,
-        after: auditShape(t), requestId: c.var.requestId,
-      }),
-    ]);
-    return c.json(await respond(db, pid, t), 201);
-  }
-
-  const trade = await withGuardRetry(async () => {
-    const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "booked");
-    const fp = await fingerprint(db, pid);
-    const cashLeg = await buildForeignCashLeg(db, t, sec, baseCurrency, userId, userId, t.approved_at!);
-    const legs = await planCash(db, pid, [], t, cashLeg);
-    const extraInputs = [toInput(t), ...legs.map(toInput)];
-    const rebuild = await rebuildPositionStatements(db, pid, extraInputs);
-    const batch: D1PreparedStatement[] = [snapshotGuard(db, pid, fp)];
-    if (cashLeg?.createSecStmt && cashLeg.secAudit) {
-      batch.push(
-        cashLeg.createSecStmt,
-        auditStatement(db, {
-          userId, feature: "securities", action: "create", tableName: "securities", recordId: cashLeg.secAudit.id,
-          after: cashLeg.secAudit.after, requestId: c.var.requestId,
-        }),
-      );
-    }
-    batch.push(insertTradeStatement(db, t));
-    for (const leg of legs) batch.push(insertTradeStatement(db, leg));
-    batch.push(
-      ...rebuild,
-      ...fillLogStatements(db, t, sec, baseCurrency),
-      auditStatement(db, {
-        userId, feature: "trade", action: "create", tableName: "trades", recordId: t.trade_id,
-        after: auditShape(t), requestId: c.var.requestId,
-      }),
-    );
-    for (const leg of legs) {
-      batch.push(
-        auditStatement(db, {
-          userId, feature: "trade", action: "create", tableName: "trades", recordId: leg.trade_id,
-          after: auditShape(leg), requestId: c.var.requestId,
-        }),
-      );
-    }
-    await db.batch(batch);
-    return t;
-  });
-  return c.json(await respond(db, pid, trade), 201);
+  const t = buildTrade(body, pid, userId, null, sec, baseCurrency, "proposed");
+  await db.batch([
+    insertTradeStatement(db, t),
+    auditStatement(db, {
+      userId, feature: "trade", action: "propose", tableName: "trades", recordId: t.trade_id,
+      after: auditShape(t), requestId: c.var.requestId,
+    }),
+  ]);
+  return c.json(await respond(db, pid, t), 201);
 });
 
 // POST /api/portfolio/:id/trades/:tradeId/approve  (pm, versioned)

@@ -75,12 +75,18 @@ const bookRoutes = (extra: Parameters<typeof mockFetch>[0] = []): Parameters<typ
 ];
 
 describe("TRADE book page", () => {
-  it("autofills live quote and FX, syncs sizing inputs, and books with FX metadata", async () => {
+  it("autofills live quote and FX, syncs sizing inputs, requires confirm step, and submits as proposed", async () => {
     const { calls } = mockFetch(
       bookRoutes([
         [
           "POST /api/portfolio/p1/trades",
-          () => ({ status: 201, body: { trade: trade({ side: "buy", quantity: "1", price: "400" }), position: position({ quantity: "101", avgCost: "400" }) } }),
+          () => ({
+            status: 201,
+            body: {
+              trade: trade({ side: "buy", quantity: "1", price: "400", status: "proposed", approvedBy: null, version: 1 }),
+              position: position({ quantity: "100", avgCost: "400" }),
+            },
+          }),
         ],
       ]),
     );
@@ -92,8 +98,12 @@ describe("TRADE book page", () => {
     const gbpBox = screen.getByLabelText("GBP Notional (£)");
     await userEvent.type(gbpBox, "320");
     await waitFor(() => expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("1"));
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
-    await screen.findByText(/Booked buy 1 MSFT at 400.00 USD/);
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    const confirmRegion = await screen.findByRole("region", { name: "Confirm trade" });
+    expect(within(confirmRegion).getByText(/Manual PM sign-off is required/)).toBeTruthy();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await userEvent.click(within(confirmRegion).getByRole("button", { name: "Confirm & Submit" }));
+    await screen.findByText(/Proposed buy 1 MSFT at 400.00 USD.*Pending PM sign-off\./);
     const post = calls.find((c) => c.method === "POST");
     expect(post?.body).toMatchObject({
       securityId: "s1",
@@ -108,19 +118,69 @@ describe("TRADE book page", () => {
     });
   });
 
-  it("asks before taking a long through zero, and books on the second click", async () => {
+  it("does not submit on Enter inside Quantity or Note", async () => {
+    const { calls } = mockFetch(bookRoutes());
+    render(<Book {...props({ ticker: "MSFT" })} />);
+    await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
+    const qty = screen.getByLabelText("Quantity");
+    await userEvent.type(qty, "5{Enter}");
+    const note = screen.getByLabelText("Note");
+    await userEvent.type(note, "Check later{Enter}");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(screen.queryByRole("region", { name: "Confirm trade" })).toBeNull();
+  });
+
+  it("preserves entered values when returning via Back to edit from confirm screen", async () => {
+    mockFetch(bookRoutes());
+    render(<Book {...props({ ticker: "MSFT" })} />);
+    await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
+    await userEvent.type(screen.getByLabelText("Quantity"), "12");
+    await userEvent.type(screen.getByLabelText("Note"), "Keep this note");
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    await screen.findByRole("region", { name: "Confirm trade" });
+    await userEvent.click(screen.getByRole("button", { name: "Back to edit" }));
+    expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("12");
+    expect((screen.getByLabelText("Note") as HTMLInputElement).value).toBe("Keep this note");
+  });
+
+  it("highlights Sell, updates direction banner, and supports quick sell sizing", async () => {
+    mockFetch(bookRoutes());
+    render(<Book {...props({ ticker: "MSFT" })} />);
+    await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
+    const sellBtn = screen.getByRole("button", { name: "Sell" });
+    await userEvent.click(sellBtn);
+    expect(sellBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(sellBtn.className).toContain("tf-side--sell-on");
+    expect(screen.getByTestId("trade-side-banner").textContent).toContain("Selling");
+    expect(screen.getByTestId("trade-side-banner").textContent).toContain("MSFT");
+
+    await userEvent.click(screen.getByRole("button", { name: "50%" }));
+    expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("50");
+    await userEvent.click(screen.getByRole("button", { name: "Close all" }));
+    expect((screen.getByLabelText("Quantity") as HTMLInputElement).value).toBe("100");
+  });
+
+  it("warns on confirm screen before taking a long through zero", async () => {
     const { calls } = mockFetch(
-      bookRoutes([["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: trade({ side: "sell", quantity: "150" }), position: position({ quantity: "-50" }) } })]]),
+      bookRoutes([
+        [
+          "POST /api/portfolio/p1/trades",
+          () => ({
+            status: 201,
+            body: { trade: trade({ side: "sell", quantity: "150", status: "proposed", approvedBy: null }), position: position({ quantity: "100" }) },
+          }),
+        ],
+      ]),
     );
     render(<Book {...props({ ticker: "MSFT" })} />);
     await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
     await userEvent.click(screen.getByRole("button", { name: "Sell" }));
     await userEvent.type(screen.getByLabelText("Quantity"), "150");
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
-    await screen.findByText(/This will go short 50\. Book it\?/);
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    await screen.findByText(/This will go short 50\./);
     expect(calls.some((c) => c.method === "POST")).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Book it" }));
-    await screen.findByText(/Booked sell 150 MSFT/);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm & Submit" }));
+    await screen.findByText(/Proposed sell 150 MSFT/);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
@@ -133,21 +193,28 @@ describe("TRADE book page", () => {
       ["GET /api/market/quotes", quoteResp("400", "0.8")],
       ["GET /api/risk/limits", { limits: [] }],
       ["GET /api/portfolio", PORTFOLIO],
-      ["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: trade({ quantity: "1" }), position: position() } })],
+      [
+        "POST /api/portfolio/p1/trades",
+        () => ({ status: 201, body: { trade: trade({ quantity: "1", status: "proposed", approvedBy: null }), position: position() } }),
+      ],
     ]);
     render(<Book {...props({ ticker: "MSFT" })} />);
     await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
     await userEvent.click(await screen.findByRole("button", { name: /Use USD balance/i }));
     await userEvent.type(screen.getByLabelText("Quantity"), "1");
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
-    await screen.findByText(/Booked buy 1 MSFT/);
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm & Submit" }));
+    await screen.findByText(/Proposed buy 1 MSFT/);
     const post = calls.find((c) => c.method === "POST");
     expect(post?.body).toMatchObject({ settlementCurrency: "USD" });
   });
 
   it("refreshes a manually edited price and blocks an unfunded purchase until top-up is selected", async () => {
     const { calls } = mockFetch(bookRoutes([
-      ["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: trade(), position: position() } })],
+      [
+        "POST /api/portfolio/p1/trades",
+        () => ({ status: 201, body: { trade: trade({ status: "proposed", approvedBy: null }), position: position() } }),
+      ],
     ]));
     render(<Book {...props({ ticker: "MSFT" })} />);
     const price = await screen.findByLabelText("Price (USD)") as HTMLInputElement;
@@ -159,11 +226,12 @@ describe("TRADE book page", () => {
     await userEvent.type(screen.getByLabelText("Quantity"), "1");
     await userEvent.click(screen.getByRole("button", { name: /Use USD balance/ }));
     expect(screen.getByText(/Insufficient USD cash/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
-    expect(calls.some(c => c.method === "POST")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: /Use USD .*auto top-up/ }));
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
-    await waitFor(() => expect(calls.find(c => c.method === "POST")?.body).toMatchObject({ settlementCurrency: "USD", fxPolicy: "topup" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm & Submit" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ settlementCurrency: "USD", fxPolicy: "topup" }));
   });
 
   it("retains a manual price when a refresh returns only stale data", async () => {
@@ -179,17 +247,40 @@ describe("TRADE book page", () => {
     expect(price.value).toBe("391");
   });
 
-  it("checks the form before sending", async () => {
+  it("checks the form before entering confirm screen", async () => {
     const { calls } = mockFetch(bookRoutes());
     render(<Book {...props({ ticker: "MSFT" })} />);
     await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
-    await userEvent.click(screen.getByRole("button", { name: "Book" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Enter a quantity above zero.");
     await userEvent.type(screen.getByLabelText("Quantity"), "5");
     fireEvent.change(screen.getByLabelText("Trade date"), { target: { value: "2099-01-01" } });
-    fireEvent.submit(screen.getByRole("form", { name: "New trade" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Trade date cannot be in the future."));
     expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("shows Cancel on today's booked trades for PM and cancels after inline confirmation", async () => {
+    const bookedToday = trade({ tradeId: "t_today", tradeDate: todayUk(), status: "booked", version: 2 });
+    const { calls } = mockFetch([
+      ["GET /api/portfolio/p1/positions", [position()]],
+      ["GET /api/portfolio/p1/trades?status=proposed&limit=200", []],
+      ["GET /api/portfolio/p1/trades", [bookedToday]],
+      ["GET /api/securities/resolve/MSFT", [msft]],
+      ["GET /api/market/quotes", quoteResp("400", "0.8")],
+      ["GET /api/risk/limits", { limits: [] }],
+      ["GET /api/portfolio", PORTFOLIO],
+      [
+        "POST /api/portfolio/p1/trades/t_today/cancel",
+        () => ({ body: { trade: trade({ tradeId: "t_today", status: "cancelled" }), position: position({ quantity: "0" }) } }),
+      ],
+    ]);
+    render(<Book {...props()} />);
+    const cancelBtn = await screen.findByRole("button", { name: "Cancel" });
+    await userEvent.click(cancelBtn);
+    await userEvent.click(screen.getByRole("button", { name: "Yes, cancel" }));
+    await screen.findByText(/Cancelled buy 100 MSFT/);
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ version: 2 });
   });
 
   it("shows view users the no-permission line and no form", async () => {
@@ -197,18 +288,18 @@ describe("TRADE book page", () => {
     mockFetch(bookRoutes());
     render(<Book {...props()} />);
     await screen.findByText("Your role cannot do this. Needs trade.");
-    expect(screen.queryByRole("button", { name: "Book" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review trade" })).toBeNull();
   });
 });
 
 describe("TRADE FX page", () => {
-  it("promotes CASH:USD and books an FX conversion trade", async () => {
+  it("promotes CASH:USD and submits an FX conversion proposal after confirm step", async () => {
     const { calls } = mockFetch([
       ["GET /api/portfolio", PORTFOLIO],
       ["GET /api/portfolio/p1/positions", []],
       ["GET /api/market/quotes", { base: "GBP", quotes: {}, missing: {}, fx: { USD: { rate: "0.78", asOf: new Date().toISOString(), source: "yahoo", stale: false } }, budget: { usedToday: 0, dailyLimit: 800, noKey: false } }],
       ["POST /api/securities/promote", () => ({ status: 201, body: { securityId: "sec_cash_usd", symbol: "USD", exchange: "CASH", name: "USD Cash", assetClass: "cash", currency: "GBP", active: true, version: 1 } })],
-      ["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: trade({ securityId: "sec_cash_usd", symbol: "USD", exchange: "CASH", quantity: "1000", price: "0.78" }), position: position({ securityId: "sec_cash_usd", symbol: "USD", exchange: "CASH", quantity: "1000", avgCost: "0.78" }) } })],
+      ["POST /api/portfolio/p1/trades", () => ({ status: 201, body: { trade: trade({ securityId: "sec_cash_usd", symbol: "USD", exchange: "CASH", quantity: "1000", price: "0.78", status: "proposed", approvedBy: null }), position: position({ securityId: "sec_cash_usd", symbol: "USD", exchange: "CASH", quantity: "0", avgCost: "0" }) } })],
     ]);
     render(<FxTrade {...props()} />);
     await waitFor(() => expect((screen.getByLabelText("FX rate (GBP per 1 USD)") as HTMLInputElement).value).toBe("0.78"));
@@ -219,8 +310,11 @@ describe("TRADE FX page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Use quoted rate" }));
     await userEvent.type(screen.getByLabelText("Amount (USD)"), "1000");
     await waitFor(() => expect((screen.getByLabelText("Value (GBP)") as HTMLInputElement).value).toBe("780.00"));
-    await userEvent.click(screen.getByRole("button", { name: "Book FX trade" }));
-    await screen.findByText(/Booked buy 1000 CASH:USD/);
+    await userEvent.click(screen.getByRole("button", { name: "Review FX trade" }));
+    await screen.findByRole("region", { name: "Confirm FX trade" });
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm & Submit" }));
+    await screen.findByText(/Proposed buy 1000 CASH:USD.*Pending PM sign-off\./);
     expect(calls.some((c) => c.method === "POST" && c.path === "/api/securities/promote")).toBe(true);
     expect(calls.some((c) => c.method === "POST" && c.path === "/api/portfolio/p1/trades")).toBe(true);
   });
@@ -237,7 +331,7 @@ describe("TRADE blotter", () => {
     ["GET /api/portfolio", PORTFOLIO],
   ];
 
-  it("shows Amend/Cancel for PM on booked trades and Approve/Reject on proposed trades", async () => {
+  it("shows Amend/Cancel for PM on booked trades and Approve/Reject/Cancel on proposed trades", async () => {
     const withPending = [trade({ tradeId: "tp", status: "proposed", approvedBy: null, version: 1 }), ...rows];
     mockFetch([
       ["GET /api/portfolio/p1/positions", [position()]],
@@ -256,10 +350,10 @@ describe("TRADE blotter", () => {
     expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Reject" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Amend" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(2);
   });
 
-  it("shows Propose button for trade role and Withdraw on proposed trades", async () => {
+  it("shows Review trade -> Confirm & Submit for trade role", async () => {
     signIn("trade");
     const pending = trade({ tradeId: "tp", status: "proposed", approvedBy: null, version: 1 });
     mockFetch(
@@ -270,11 +364,12 @@ describe("TRADE blotter", () => {
     render(<Book {...props({ ticker: "MSFT" })} />);
     await waitFor(() => expect((screen.getByLabelText("Price (USD)") as HTMLInputElement).value).toBe("400"));
     await userEvent.type(screen.getByLabelText("Quantity"), "1");
-    await userEvent.click(screen.getByRole("button", { name: "Propose" }));
+    await userEvent.click(screen.getByRole("button", { name: "Review trade" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm & Submit" }));
     await screen.findByText(/Pending PM sign-off/);
   });
 
-  it("amends: opens the form prefilled and posts the trade's version", async () => {
+  it("amends: opens the form prefilled, reviews, and posts the trade's version", async () => {
     const { calls } = mockFetch(
       routes([
         ["POST /api/portfolio/p1/trades/t1/amend", () => ({ status: 201, body: { trade: trade({ tradeId: "t9", quantity: "120" }), position: position({ quantity: "120" }) } })],
@@ -286,7 +381,8 @@ describe("TRADE blotter", () => {
     const qty = within(form).getByLabelText("Quantity");
     await userEvent.clear(qty);
     await userEvent.type(qty, "120");
-    await userEvent.click(within(form).getByRole("button", { name: "Amend" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Review amend" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm & Amend" }));
     await screen.findByText(/Amended to buy 120 MSFT/);
     const post = calls.find((c) => c.method === "POST");
     expect(post?.body).toMatchObject({ securityId: "s1", quantity: "120", price: "400", fees: "1", version: 4 });
@@ -296,7 +392,8 @@ describe("TRADE blotter", () => {
     mockFetch(routes([["POST /api/portfolio/p1/trades/t1/amend", () => conflict("Stale")]]));
     render(<Blotter {...props()} />);
     await userEvent.click(await screen.findByRole("button", { name: "Amend" }));
-    await userEvent.click(within(screen.getByRole("form", { name: "Amend trade" })).getByRole("button", { name: "Amend" }));
+    await userEvent.click(within(screen.getByRole("form", { name: "Amend trade" })).getByRole("button", { name: "Review amend" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm & Amend" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Someone else changed this. Refresh to see their version");
   });
 

@@ -33,6 +33,7 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 let listening = false;
 let inflight: Promise<void> | null = null;
 let rerun = false;
+let rerunForce = false;
 
 const registeredIds = (): string[] => [...refs.keys()].sort();
 
@@ -40,13 +41,14 @@ function toError(e: unknown): ApiError {
   return e instanceof ApiError ? e : new ApiError(0, "error", "Something went wrong.");
 }
 
-async function runRefreshPrices(): Promise<void> {
+async function runRefreshPrices(force = false): Promise<void> {
   const ids = registeredIds();
   if (ids.length === 0) return;
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
+  const suffix = force ? "&refresh=1" : "";
   const results = await Promise.allSettled(
-    chunks.map((c) => api.get<QuotesResponse>(`/api/market/quotes?ids=${c.map(encodeURIComponent).join(",")}&base=${BASE}`)),
+    chunks.map((c) => api.get<QuotesResponse>(`/api/market/quotes?ids=${c.map(encodeURIComponent).join(",")}&base=${BASE}${suffix}`)),
   );
   const now = new Date().toISOString();
   usePriceStore.setState((s) => {
@@ -78,18 +80,23 @@ async function runRefreshPrices(): Promise<void> {
 }
 
 /** One batched request per 100 ids for every registered id. Overlapping calls coalesce into at most one follow-up pass. */
-export function refreshPrices(): Promise<void> {
+export function refreshPrices(opts?: { force?: boolean }): Promise<void> {
+  const force = Boolean(opts?.force);
   if (inflight) {
     rerun = true;
+    if (force) rerunForce = true;
     return inflight;
   }
-  const p = runRefreshPrices().finally(() => {
+  const p = runRefreshPrices(force).finally(() => {
     inflight = null;
     if (rerun && refs.size > 0) {
+      const nextForce = rerunForce;
       rerun = false;
-      void refreshPrices();
+      rerunForce = false;
+      void refreshPrices({ force: nextForce });
     } else {
       rerun = false;
+      rerunForce = false;
     }
   });
   inflight = p;
@@ -164,6 +171,7 @@ export function resetPriceStore(): void {
   stopAll();
   inflight = null;
   rerun = false;
+  rerunForce = false;
   usePriceStore.setState(empty(), true);
 }
 

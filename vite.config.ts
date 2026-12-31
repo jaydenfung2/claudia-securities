@@ -24,6 +24,78 @@ function makeBuildId(): string {
   return `${sha}-${new Date().toISOString().replace(/[-:]/g, "").slice(0, 13)}`;
 }
 
+function readPackageVersion(): string {
+  try {
+    const raw = readFileSync(r("./package.json"), "utf8");
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return typeof parsed.version === "string" && parsed.version.trim() ? parsed.version.trim() : "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
+
+interface GitCommitLine {
+  sha: string;
+  date: string;
+  subject: string;
+}
+
+interface GitBuildInfo {
+  branch: string;
+  commit: string;
+  mainCommit: string | null;
+  aheadOfMain: GitCommitLine[];
+  recentInMain: GitCommitLine[];
+}
+
+function runGit(cmd: string): string | null {
+  try {
+    return execSync(cmd, { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return null;
+  }
+}
+
+function parseGitLog(raw: string | null): GitCommitLine[] {
+  if (!raw) return [];
+  return raw
+    .split(/\r?\n/)
+    .map((line) => {
+      const [sha = "", date = "", ...rest] = line.split("\t");
+      return { sha: sha.trim(), date: date.trim(), subject: rest.join("\t").trim() };
+    })
+    .filter((c) => c.sha !== "");
+}
+
+function makeGitInfo(): GitBuildInfo {
+  if (underVitest) {
+    return {
+      branch: "experimental",
+      commit: "testsha",
+      mainCommit: "mainsha",
+      aheadOfMain: [{ sha: "exp1234", date: "2026-12-31", subject: "feat: sample experimental commit" }],
+      recentInMain: [{ sha: "mainsha", date: "2026-12-30", subject: "chore: sample main commit" }],
+    };
+  }
+  const branch = runGit("git rev-parse --abbrev-ref HEAD") || "unknown";
+  const commit = runGit("git rev-parse --short HEAD") || "nogit";
+  let mainRef: string | null = null;
+  let mainCommit = runGit("git rev-parse --short main");
+  if (mainCommit) {
+    mainRef = "main";
+  } else {
+    mainCommit = runGit("git rev-parse --short origin/main");
+    if (mainCommit) mainRef = "origin/main";
+  }
+  const aheadOfMain = mainRef
+    ? parseGitLog(runGit(`git log ${mainRef}..HEAD --pretty=format:%h%x09%cs%x09%s -n 30`))
+    : [];
+  const recentInMain = mainRef
+    ? parseGitLog(runGit(`git log ${mainRef} --pretty=format:%h%x09%cs%x09%s -n 10`))
+    : [];
+  return { branch, commit, mainCommit, aheadOfMain, recentInMain };
+}
+
 // --- Dev proxy for outside sources (browser development only; the app uses its native layer) ---
 
 /** KEY=VALUE lines from .dev.vars. Real environment variables win. Values are never logged. */
@@ -313,6 +385,8 @@ const runtimeVars = { ...devVars(), ...process.env };
 export default defineConfig({
   define: {
     __BUILD_ID__: JSON.stringify(makeBuildId()),
+    __APP_VERSION__: JSON.stringify(readPackageVersion()),
+    __GIT_INFO__: JSON.stringify(makeGitInfo()),
     __DEV_HAS_FRED__: JSON.stringify(Boolean(runtimeVars["FRED_API_KEY"])),
   },
   root: "shell",

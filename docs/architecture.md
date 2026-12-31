@@ -61,7 +61,7 @@ Access uses a two-list gate. A person must appear on both the Cloudflare Access 
 | `view` | Read all pages and manage own layouts (`/api/layouts/*`). |
 | `research` | Everything in `view`, plus non-GET writes on all mounted feature APIs (`/api/<feature>/*` enforced in `worker/index.ts`). |
 | `trade` | Everything in `research`, plus promote directory tickers (`POST /api/securities/promote`), enter manual closes (`PUT /api/market/prices/:securityId/:date`), propose trades (`POST /api/portfolio/:id/trades` stored as `proposed`), and cancel trades. |
-| `pm` | Everything in `trade`, plus book trades directly (`booked`), approve, reject, or amend trades, edit portfolio settings (`PATCH /api/portfolio/:id`), and record corporate actions and NAV snapshots (`POST /api/corp/actions`, `PUT /api/corp/nav`). |
+| `pm` | Everything in `trade`, plus manual sign-off (`approve` or `reject` on proposed trades, since all trades start as `proposed`), amend or cancel booked trades, edit portfolio settings (`PATCH /api/portfolio/:id`), and record corporate actions and NAV snapshots (`POST /api/corp/actions`, `PUT /api/corp/nav`). |
 | `admin` | Everything in `pm`, plus create portfolios (`POST /api/portfolio`), manually create or edit securities (`POST` and `PATCH /api/securities`), delete corporate actions (`DELETE /api/corp/actions/:id`), and manage users and Access sync (`/api/users/*`). Admins cannot demote or deactivate themselves or leave zero active admins. |
 
 Every mutating API call adds an `audit_log` row inside the same D1 batch (`worker/db/audit.ts`) with server-derived `user_id`, `before` and `after` JSON, and the `Cf-Ray` `request_id`. The client never supplies `created_by`. `audit_log` is append-only.

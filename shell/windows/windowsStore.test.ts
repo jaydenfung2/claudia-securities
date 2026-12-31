@@ -87,23 +87,23 @@ describe("windows store", () => {
   describe("placement modes", () => {
     const help = { kind: "help", command: null } as const;
 
-    it("split is the default and records the focused window as the reference", () => {
+    it("tab is the default and records the focused window as the reference", () => {
       const a = open("AAA");
       const b = s().openWindow({ content: help });
       expect(s().windows).toHaveLength(2);
-      expect(takePlacement(b)).toEqual({ mode: "split", referenceId: a });
+      expect(takePlacement(b)).toEqual({ mode: "tab", referenceId: a });
       expect(takePlacement(b)).toBeUndefined(); // cleared after use
     });
 
     it("with no focused window there is no reference", () => {
       const a = s().openWindow({ content: help });
-      expect(takePlacement(a)).toEqual({ mode: "split", referenceId: null });
+      expect(takePlacement(a)).toEqual({ mode: "tab", referenceId: null });
     });
 
-    it("tab records the tab mode", () => {
+    it("split records the split mode", () => {
       const a = open("AAA");
-      const b = s().openWindow({ content: help, mode: "tab" });
-      expect(takePlacement(b)).toEqual({ mode: "tab", referenceId: a });
+      const b = s().openWindow({ content: help, mode: "split" });
+      expect(takePlacement(b)).toEqual({ mode: "split", referenceId: a });
     });
 
     it("replace changes the focused window in place and keeps its id, order and link group", () => {
@@ -148,10 +148,10 @@ describe("windows store", () => {
       expect(s().windows.map((w) => w.ticker)).toEqual(["LLY", "LLY"]);
     });
 
-    it("replace with no focused window falls back to a split", () => {
+    it("replace with no focused window falls back to a tab", () => {
       const id = s().openWindow({ content: help, mode: "replace" });
       expect(s().windows).toHaveLength(1);
-      expect(takePlacement(id)).toEqual({ mode: "split", referenceId: null });
+      expect(takePlacement(id)).toEqual({ mode: "tab", referenceId: null });
     });
 
     it("closing a window drops its pending hint", () => {
