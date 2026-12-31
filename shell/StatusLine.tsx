@@ -267,7 +267,6 @@ function VersionPopover() {
     (GIT_INFO.branch !== "main" && GIT_INFO.branch !== "unknown") ||
     version.includes("-");
   const ahead = GIT_INFO.aheadOfMain;
-  const recentMain = GIT_INFO.recentInMain;
 
   useEffect(() => {
     if (!open) return;
@@ -319,21 +318,6 @@ function VersionPopover() {
           ) : (
             <ul className="statusline__log-list">
               {ahead.map((c) => (
-                <li key={c.sha} className="statusline__log-item">
-                  <span className="statusline__commit-msg">{c.subject}</span>
-                  <span className="muted num">{c.sha}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="statusline__log-head statusline__log-head--top">
-            <strong>Latest in main{GIT_INFO.mainCommit ? ` (${GIT_INFO.mainCommit})` : ""}</strong>
-          </div>
-          {recentMain.length === 0 ? (
-            <div className="statusline__menu-info muted">No main branch history in this build.</div>
-          ) : (
-            <ul className="statusline__log-list">
-              {recentMain.map((c) => (
                 <li key={c.sha} className="statusline__log-item">
                   <span className="statusline__commit-msg">{c.subject}</span>
                   <span className="muted num">{c.sha}</span>

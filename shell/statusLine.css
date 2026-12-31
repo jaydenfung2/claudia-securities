@@ -285,10 +285,6 @@
   border-color: var(--color-up);
 }
 
-.statusline__log-head--top {
-  border-top: 1px solid var(--color-border);
-}
-
 .statusline__commit-msg {
   overflow: hidden;
   text-overflow: ellipsis;

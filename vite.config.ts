@@ -45,7 +45,6 @@ interface GitBuildInfo {
   commit: string;
   mainCommit: string | null;
   aheadOfMain: GitCommitLine[];
-  recentInMain: GitCommitLine[];
 }
 
 function runGit(cmd: string): string | null {
@@ -74,7 +73,6 @@ function makeGitInfo(): GitBuildInfo {
       commit: "testsha",
       mainCommit: "mainsha",
       aheadOfMain: [{ sha: "exp1234", date: "2026-12-31", subject: "feat: sample experimental commit" }],
-      recentInMain: [{ sha: "mainsha", date: "2026-12-30", subject: "chore: sample main commit" }],
     };
   }
   const branch = runGit("git rev-parse --abbrev-ref HEAD") || "unknown";
@@ -90,10 +88,7 @@ function makeGitInfo(): GitBuildInfo {
   const aheadOfMain = mainRef
     ? parseGitLog(runGit(`git log ${mainRef}..HEAD --pretty=format:%h%x09%cs%x09%s -n 30`))
     : [];
-  const recentInMain = mainRef
-    ? parseGitLog(runGit(`git log ${mainRef} --pretty=format:%h%x09%cs%x09%s -n 10`))
-    : [];
-  return { branch, commit, mainCommit, aheadOfMain, recentInMain };
+  return { branch, commit, mainCommit, aheadOfMain };
 }
 
 // --- Dev proxy for outside sources (browser development only; the app uses its native layer) ---

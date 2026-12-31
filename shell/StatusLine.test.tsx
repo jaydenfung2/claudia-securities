@@ -39,8 +39,7 @@ describe("StatusLine user menu", () => {
     const dlg = screen.getByRole("dialog", { name: "Version and branch status" });
     expect(dlg.textContent).toContain("Not in main yet (1)");
     expect(dlg.textContent).toContain("feat: sample experimental commit");
-    expect(dlg.textContent).toContain("Latest in main");
-    expect(dlg.textContent).toContain("chore: sample main commit");
+    expect(dlg.textContent).not.toContain("Latest in main");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Version and branch status" })).toBeNull();
   });

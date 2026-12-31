@@ -9,7 +9,6 @@ export interface GitBuildInfo {
   commit: string;
   mainCommit: string | null;
   aheadOfMain: GitCommitSummary[];
-  recentInMain: GitCommitSummary[];
 }
 
 const DEFAULT_GIT_INFO: GitBuildInfo = {
@@ -17,7 +16,6 @@ const DEFAULT_GIT_INFO: GitBuildInfo = {
   commit: "dev",
   mainCommit: null,
   aheadOfMain: [],
-  recentInMain: [],
 };
 
 /** Identifies this build. The client compares it with the server's to spot a newer deploy. */

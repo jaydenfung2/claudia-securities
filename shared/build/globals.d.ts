@@ -9,7 +9,6 @@ interface GitBuildInfo {
   commit: string;
   mainCommit: string | null;
   aheadOfMain: GitCommitSummary[];
-  recentInMain: GitCommitSummary[];
 }
 
 /** Replaced at build time by Vite `define` (see vite.config.ts). */

@@ -4,20 +4,21 @@
 // the owner can sign later with npm run app:release.
 // Mac builds universal (Apple Silicon and Intel) by default. Add --native to build for this Mac only (local testing).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopDir, keyFile, promptHidden, pubkeyFile, srcTauri, tauri } from "./_util.mjs";
+import { desktopDir, keyFile, promptHidden, pubkeyFile, root, srcTauri, tauri } from "./_util.mjs";
 
 const native = process.argv.includes("--native");
 const experimental = process.argv.includes("--experimental");
+const noBundle = process.argv.includes("--no-bundle");
 const bundles = { darwin: "app,dmg", win32: "nsis", linux: "deb" }[process.platform];
 if (!bundles) {
   console.error(`Unsupported platform ${process.platform}.`);
   process.exit(1);
 }
 
-const args = ["build", "--bundles", bundles];
+const args = noBundle ? ["build", "--no-bundle"] : ["build", "--bundles", bundles];
 if (experimental) {
   args.push("--config", join(srcTauri, "tauri.experimental.conf.json"));
 }
@@ -74,8 +75,38 @@ if (!experimental) {
 const result = tauri(args, { cwd: desktopDir, env });
 if (result.status !== 0) process.exit(result.status ?? 1);
 
-console.log(`\nDone. Outputs are under ${join(srcTauri, "target", targetDir, "bundle")}`);
-console.log("  mac: macos/ (the .app) and dmg/   windows: nsis/   linux: deb/");
+if (experimental && process.platform === "win32" && process.env.LOCALAPPDATA) {
+  const installDir = join(process.env.LOCALAPPDATA, "Claudia Securities Experimental");
+  const builtExe = join(srcTauri, "target", targetDir, "claudia-securities.exe");
+  if (existsSync(installDir) && existsSync(builtExe)) {
+    const installedExe = join(installDir, "claudia-securities.exe");
+    try {
+      copyFileSync(builtExe, installedExe);
+      const rev = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+      const commit = rev.status === 0 ? rev.stdout.trim() : "unknown";
+      const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+      writeFileSync(
+        join(installDir, ".build-stamp.json"),
+        JSON.stringify({ commit, version: String(pkg.version ?? "0.0.0"), builtAt: new Date().toISOString() }, null, 2),
+      );
+      console.log(`Updated installed binary at ${installedExe}`);
+    } catch (err) {
+      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+      if (code === "EBUSY" || code === "EPERM") {
+        console.warn("Could not replace claudia-securities.exe because the app is currently open. Close it and relaunch to update.");
+      } else {
+        console.warn(`Could not update installed experimental binary: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+}
+
+if (noBundle) {
+  console.log(`\nDone. Standalone binary is under ${join(srcTauri, "target", targetDir)}`);
+} else {
+  console.log(`\nDone. Outputs are under ${join(srcTauri, "target", targetDir, "bundle")}`);
+  console.log("  mac: macos/ (the .app) and dmg/   windows: nsis/   linux: deb/");
+}
 if (process.platform === "linux") console.log("Linux builds are for local testing only.");
 else if (experimental) {
   console.log("This experimental build installs side-by-side as 'Claudia Securities Experimental' without overwriting main.");
