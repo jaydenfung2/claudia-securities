@@ -313,7 +313,17 @@ export function DataTable<T>({
                 className={classes}
                 aria-selected={interactive ? selected : undefined}
                 tabIndex={interactive ? (selected || (i === 0 && !selectedKey) ? 0 : -1) : undefined}
-                onClick={interactive ? () => onRowClick(row) : undefined}
+                onClick={
+                  interactive
+                    ? (e) => {
+                        const target = e.target as HTMLElement | null;
+                        if (target && target !== e.currentTarget && target.closest("button, a, input, select, textarea, label")) {
+                          return;
+                        }
+                        onRowClick(row);
+                      }
+                    : undefined
+                }
                 onKeyDown={interactive ? (e) => onKeyDown(e, row) : undefined}
               >
                 {columns.map((col) => (

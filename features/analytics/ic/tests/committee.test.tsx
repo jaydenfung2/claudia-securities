@@ -96,13 +96,9 @@ it("separates Actual Mandate Limits from Historical & Model Testing Limits on Ov
   expect(screen.getByText("Hist VaR <= 3%")).toBeTruthy();
 });
 
-it("registers IC OVERVIEW, LIMIT, FACTORS, OPEN, and HISTORY subpages", () => {
-  expect(Object.hasOwn(icManifest.subpages, "")).toBe(true);
-  expect(Object.hasOwn(icManifest.subpages, "OVERVIEW")).toBe(true);
-  expect(Object.hasOwn(icManifest.subpages, "LIMIT")).toBe(true);
-  expect(Object.hasOwn(icManifest.subpages, "FACTORS")).toBe(true);
-  expect(Object.hasOwn(icManifest.subpages, "OPEN")).toBe(true);
-  expect(Object.hasOwn(icManifest.subpages, "HISTORY")).toBe(true);
+it("registers IC default Overview plus LIMIT, FACTORS, OPEN, and HISTORY subpages without duplicate OVERVIEW", () => {
+  expect(Object.keys(icManifest.subpages)).toEqual(["", "LIMIT", "FACTORS", "OPEN", "HISTORY"]);
+  expect(Object.hasOwn(icManifest.subpages, "OVERVIEW")).toBe(false);
 });
 
 it("keeps IC read-only for limits even for pm users and links to LIMITS", async () => {

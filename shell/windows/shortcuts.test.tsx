@@ -121,4 +121,49 @@ describe("window keys", () => {
     expect(press({ ctrlKey: true, shiftKey: true, code: "KeyT", key: "T" }).defaultPrevented).toBe(true);
     expect(useWindowsStore.getState().windows).toHaveLength(2);
   });
+
+  it("Ctrl+W prevents default and closes the focused window from page or command bar", async () => {
+    const { getByLabelText } = render(<Harness />);
+    act(() => {
+      useWindowsStore.getState().openWindow({ content: { kind: "search", text: "ONE" } });
+      useWindowsStore.getState().openWindow({ content: { kind: "search", text: "TWO" } });
+    });
+    expect(useWindowsStore.getState().windows).toHaveLength(2);
+
+    const e1 = press({ ctrlKey: true, code: "KeyW", key: "w" });
+    expect(e1.defaultPrevented).toBe(true);
+    expect(useWindowsStore.getState().windows).toHaveLength(1);
+
+    const input = getByLabelText("Command") as HTMLInputElement;
+    input.focus();
+    const e2 = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ctrlKey: true, code: "KeyW", key: "w" });
+    act(() => {
+      input.dispatchEvent(e2);
+    });
+    expect(e2.defaultPrevented).toBe(true);
+    expect(useWindowsStore.getState().windows).toHaveLength(0);
+
+    // Safely prevents default when no window is focused.
+    const e3 = press({ ctrlKey: true, code: "KeyW", key: "w" });
+    expect(e3.defaultPrevented).toBe(true);
+    expect(useWindowsStore.getState().windows).toHaveLength(0);
+  });
+
+  it("does not close the focused window on Escape when a modal dialog is open", () => {
+    render(
+      <>
+        <Harness />
+        <div role="dialog" aria-modal="true" aria-label="Details">
+          Modal content
+        </div>
+      </>,
+    );
+    act(() => {
+      useWindowsStore.getState().openWindow({ content: { kind: "search", text: "KEEP" } });
+    });
+    expect(useWindowsStore.getState().windows).toHaveLength(1);
+    const e = press({ key: "Escape", code: "Escape" });
+    expect(e.defaultPrevented).toBe(false);
+    expect(useWindowsStore.getState().windows).toHaveLength(1);
+  });
 });

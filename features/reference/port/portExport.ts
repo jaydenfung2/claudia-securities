@@ -298,9 +298,13 @@ const TRADE_EXPORT_COLUMNS: Column<Trade>[] = [
   { key: "note", header: "Note", render: (t) => t.note ?? "", csvValue: (t) => t.note ?? "" },
 ];
 
-/** Builds an Excel-safe ASCII CSV of portfolio trades with GBP value and clean FX headers. */
-export function buildTradesCsv(trades: readonly Trade[]): string {
-  return buildCsv(TRADE_EXPORT_COLUMNS, [...trades]);
+/** Builds an Excel-safe ASCII CSV of portfolio trades. Excludes cancelled trades unless `includeCancelled` is true. */
+export function buildTradesCsv(
+  trades: readonly Trade[],
+  options?: { includeCancelled?: boolean },
+): string {
+  const rows = options?.includeCancelled ? [...trades] : trades.filter((t) => t.status !== "cancelled");
+  return buildCsv(TRADE_EXPORT_COLUMNS, rows);
 }
 
 /** Fetches every trade in the portfolio via cursor pagination so exports never truncate at 200 rows. */

@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { formatDay, formatTime } from "@shared/format";
 import type { Trade } from "@shared/api";
-import { Amount, DataTable, type Column } from "@shared/ui";
+import { Amount, DataTable, TradeDetailModal, type Column } from "@shared/ui";
 
 function signedOffText(t: Trade): string {
   if (t.approvedBy) return t.approvedBy;
@@ -10,16 +10,23 @@ function signedOffText(t: Trade): string {
   return "–";
 }
 
-/** Trades table. `actions` adds a last column (Approve/Reject/Amend/Cancel on the blotter). Non-booked rows are muted. */
+/** Trades table. `actions` adds a last column (Approve/Reject/Amend/Cancel on the blotter). Cancelled rows are hidden unless `includeCancelled` is true. */
 export function TradeGrid({
   trades,
   label,
   actions,
+  exportCsv = "trade-blotter",
+  includeCancelled = false,
 }: {
   trades: Trade[];
   label: string;
   actions?: (t: Trade) => ReactNode;
+  exportCsv?: string | false;
+  includeCancelled?: boolean;
 }) {
+  const [inspected, setInspected] = useState<Trade | null>(null);
+  const visibleTrades = includeCancelled ? trades : trades.filter((t) => t.status !== "cancelled");
+
   const columns: Column<Trade>[] = [
     { key: "tradeDate", header: "Trade date", render: (t) => formatDay(t.tradeDate), sortValue: (t) => t.tradeDate },
     { key: "createdAt", header: "Time", render: (t) => formatTime(t.createdAt), sortValue: (t) => t.createdAt },
@@ -86,16 +93,33 @@ export function TradeGrid({
         ),
       sortValue: (t) => t.note ?? "",
     },
-    ...(actions ? [{ key: "actions", header: "", csvExclude: true, render: actions }] : []),
+    ...(actions
+      ? [
+          {
+            key: "actions",
+            header: "",
+            csvExclude: true,
+            render: (t: Trade) => (
+              <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                {actions(t)}
+              </span>
+            ),
+          },
+        ]
+      : []),
   ];
   return (
-    <DataTable
-      label={label}
-      columns={columns}
-      rows={trades}
-      rowKey={(t) => t.tradeId}
-      rowClassName={(t) => (t.status === "booked" ? undefined : "muted")}
-      exportCsv="trade-blotter"
-    />
+    <>
+      <DataTable
+        label={label}
+        columns={columns}
+        rows={visibleTrades}
+        rowKey={(t) => t.tradeId}
+        rowClassName={(t) => (t.status === "booked" ? undefined : "muted")}
+        onRowClick={(t) => setInspected(t)}
+        exportCsv={exportCsv}
+      />
+      {inspected && <TradeDetailModal trade={inspected} onClose={() => setInspected(null)} />}
+    </>
   );
 }

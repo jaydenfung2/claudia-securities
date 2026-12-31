@@ -189,3 +189,160 @@ export function buildAuditQueryUrl(filters: {
   params.set("limit", String(filters.limit ?? 200));
   return `/api/audit?${params.toString()}`;
 }
+
+export interface AuditHighlight {
+  label: string;
+  value: string;
+}
+
+export interface AuditQuickLink {
+  label: string;
+  command: string;
+  ticker?: string;
+  subpage?: string;
+}
+
+export interface AuditItemContext {
+  headline: string;
+  changeSummary: string[];
+  highlights: AuditHighlight[];
+  links: AuditQuickLink[];
+}
+
+function readObject(raw: string | null | undefined): Record<string, unknown> | null {
+  const parsed = parseSide(raw);
+  return parsed.ok && parsed.kind === "object" ? parsed.value : null;
+}
+
+function pickString(obj: Record<string, unknown> | null, keys: readonly string[]): string | null {
+  if (!obj) return null;
+  for (const key of keys) {
+    const val = obj[key];
+    if (val === null || val === undefined) continue;
+    const text = formatAuditValue(val).trim();
+    if (text !== "") return text;
+  }
+  return null;
+}
+
+const HIGHLIGHT_FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ["Symbol", ["symbol", "ticker"]],
+  ["Exchange", ["exchange"]],
+  ["Name", ["name"]],
+  ["Side", ["side"]],
+  ["Quantity", ["quantity", "qty"]],
+  ["Price", ["price"]],
+  ["Currency", ["currency"]],
+  ["FX Rate", ["fxRate", "fx_rate"]],
+  ["Status", ["status"]],
+  ["Trade Date", ["tradeDate", "trade_date"]],
+  ["Fees", ["fees"]],
+  ["Approved By", ["approvedBy", "approved_by"]],
+  ["Rejected By", ["rejectedBy", "rejected_by"]],
+  ["Rejection Reason", ["rejectionReason", "rejection_reason"]],
+  ["Note", ["note"]],
+  ["Metric", ["metric"]],
+  ["Threshold", ["threshold"]],
+  ["Severity", ["severity"]],
+  ["Active", ["active"]],
+  ["Title", ["title"]],
+  ["Decision", ["decision"]],
+  ["Role", ["role"]],
+  ["Username", ["username"]],
+  ["Starting Capital", ["startingCapital", "starting_capital"]],
+  ["Benchmark", ["benchmarkSymbol", "benchmark_symbol"]],
+  ["Version", ["version"]],
+];
+
+/** Extracts human-readable summary, item details, and quick navigation links from an audit log entry. */
+export function extractAuditItemContext(entry: AuditEntry): AuditItemContext {
+  const beforeObj = readObject(entry.before);
+  const afterObj = readObject(entry.after);
+  const snapshot = afterObj ?? beforeObj;
+  const table = entry.tableName.toLowerCase();
+  const action = entry.action.toLowerCase();
+
+  const symbol = pickString(snapshot, ["symbol", "ticker"]);
+  const side = pickString(snapshot, ["side"]);
+  const qty = pickString(snapshot, ["quantity", "qty"]);
+  const name = pickString(snapshot, ["name"]);
+  const title = pickString(snapshot, ["title"]);
+  const username = pickString(snapshot, ["username"]);
+
+  let headline = `${entry.action.toUpperCase()} ${entry.tableName} (${entry.recordId})`;
+  if (table === "trades" && (symbol || side || qty)) {
+    headline = `Trade ${action}: ${[side, qty, symbol].filter(Boolean).join(" ")}`.trim();
+  } else if (table === "positions" && symbol) {
+    headline = `Position ${action}: ${symbol}${qty ? ` (qty ${qty})` : ""}`;
+  } else if (table === "risk_limits" && name) {
+    headline = `Limit ${action}: ${name}`;
+  } else if (table === "securities" && symbol) {
+    headline = `Security ${action}: ${symbol}${name ? ` (${name})` : ""}`;
+  } else if (table === "meet_items" && title) {
+    headline = `Meeting item ${action}: ${title}`;
+  } else if ((table === "alert_rules" || table === "alert_events") && (name || title || symbol)) {
+    headline = `Alert ${action}: ${name ?? title ?? symbol}`;
+  } else if (table === "corporate_actions" && symbol) {
+    headline = `Corporate action ${action}: ${symbol}`;
+  } else if (table === "portfolios" && name) {
+    headline = `Portfolio ${action}: ${name}`;
+  } else if (table === "users" && (username || name)) {
+    headline = `User ${action}: ${username ?? name}`;
+  }
+
+  const diffRows = diffAuditJson(entry.before, entry.after);
+  const changed = diffRows.filter((r) => r.kind !== "same");
+  const changeSummary: string[] = [];
+
+  if (!beforeObj && afterObj) {
+    changeSummary.push(`Created new ${entry.tableName} record (${changed.length} field${changed.length === 1 ? "" : "s"} set).`);
+  } else if (beforeObj && !afterObj) {
+    changeSummary.push(`Removed ${entry.tableName} snapshot (${changed.length} field${changed.length === 1 ? "" : "s"}).`);
+  } else if (changed.length === 0) {
+    changeSummary.push("No field differences detected between before and after snapshots.");
+  } else {
+    for (const row of changed.slice(0, 6)) {
+      if (row.kind === "added") {
+        changeSummary.push(`${row.key}: added ${row.after ?? "null"}`);
+      } else if (row.kind === "removed") {
+        changeSummary.push(`${row.key}: removed ${row.before ?? "null"}`);
+      } else {
+        changeSummary.push(`${row.key}: ${row.before ?? "null"} -> ${row.after ?? "null"}`);
+      }
+    }
+    if (changed.length > 6) {
+      changeSummary.push(`Plus ${changed.length - 6} more field change${changed.length - 6 === 1 ? "" : "s"}.`);
+    }
+  }
+
+  const highlights: AuditHighlight[] = [];
+  for (const [label, keys] of HIGHLIGHT_FIELDS) {
+    const val = pickString(snapshot, keys);
+    if (val !== null) {
+      highlights.push({ label, value: val });
+    }
+  }
+
+  const links: AuditQuickLink[] = [];
+  const exchange = pickString(snapshot, ["exchange"]);
+  if (symbol && exchange?.toUpperCase() !== "CASH") {
+    links.push({ label: `SEC ${symbol.toUpperCase()}`, command: "SEC", ticker: symbol.toUpperCase() });
+  }
+  if (table === "trades") {
+    links.push({ label: "TRADE BLOTTER", command: "TRADE", subpage: "BLOTTER" });
+  } else if (table === "risk_limits") {
+    links.push({ label: "LIMITS", command: "LIMITS" });
+  } else if (table === "meet_items") {
+    links.push({ label: "MEET", command: "MEET" });
+  } else if (table === "alert_rules" || table === "alert_events") {
+    links.push({ label: "ALERT", command: "ALERT" });
+  } else if (table === "corporate_actions") {
+    links.push({ label: "CORP", command: "CORP" });
+  } else if (table === "users") {
+    links.push({ label: "USERS", command: "USERS" });
+  } else if (table === "portfolios" || table === "positions") {
+    links.push({ label: "PORT", command: "PORT" });
+  }
+
+  return { headline, changeSummary, highlights, links };
+}

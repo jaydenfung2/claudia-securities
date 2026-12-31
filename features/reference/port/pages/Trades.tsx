@@ -9,11 +9,12 @@ function BookTrades() {
   const { portfolio, error: pError, retry } = usePortfolio();
   const path = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/trades?limit=200` : null;
   const { data, updatedAt, error, reload } = useApi<Trade[]>(path);
-  useWindowStatus({ source: "book", rows: data?.length ?? null, updatedAt });
+  const visibleTrades = (data ?? []).filter((t) => t.status !== "cancelled");
+  useWindowStatus({ source: "book", rows: data ? visibleTrades.length : null, updatedAt });
   if (pError) return <ErrorState message="Could not load the portfolio." details={pError.message} onRetry={retry} />;
   if (error && !data) return <ErrorState message="Could not load trades." details={error.message} onRetry={reload} />;
   if (!data) return <LoadingRows />;
-  if (data.length === 0) return <EmptyState>No trades yet. Book one with TRADE.</EmptyState>;
+  if (visibleTrades.length === 0) return <EmptyState>No trades yet. Book one with TRADE.</EmptyState>;
   const handleExportTrades = () => {
     if (!portfolio) return;
     void fetchAllPortfolioTrades(portfolio.portfolioId, data).then((all) => {
@@ -22,7 +23,7 @@ function BookTrades() {
   };
   return (
     <div className="page">
-      <TradesTable label="Trades" trades={data} onExportCsv={handleExportTrades} />
+      <TradesTable label="Trades" trades={visibleTrades} onExportCsv={handleExportTrades} />
     </div>
   );
 }

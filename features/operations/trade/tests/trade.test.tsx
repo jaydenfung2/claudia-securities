@@ -7,6 +7,7 @@ import { parseDecimal } from "@shared/decimal";
 import manifest from "../manifest";
 import Book from "../pages/Book";
 import Blotter from "../pages/Blotter";
+import Cancelled from "../pages/Cancelled";
 import FxTrade from "../pages/FxTrade";
 import { crossingWarning, signedQty } from "../tradeMath";
 
@@ -47,8 +48,9 @@ describe("TRADE manifest and maths", () => {
     expect(manifest.aliases).toEqual(["BOOK"]);
     expect(manifest.group).toBe("operations");
     expect(manifest.menuCategory).toBe("Operations");
-    expect(Object.keys(manifest.subpages)).toEqual(["", "SIGN", "FX", "BLOTTER"]);
+    expect(Object.keys(manifest.subpages)).toEqual(["", "SIGN", "FX", "BLOTTER", "CANCELLED"]);
     expect(manifest.examples).toContain("TRADE SIGN");
+    expect(manifest.examples).toContain("TRADE CANCELLED");
     expect(manifest.options).toEqual({ date: "string", side: "string", qty: "string" });
     expect(manifest.writes).toEqual(["trades", "positions", "securities"]);
   });
@@ -395,6 +397,102 @@ describe("TRADE blotter", () => {
     await userEvent.click(within(screen.getByRole("form", { name: "Amend trade" })).getByRole("button", { name: "Review amend" }));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm & Amend" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Someone else changed this. Refresh to see their version");
+  });
+
+  it("hides cancelled trades from Blotter, omits cancelled from Status filter, and opens detail modal on row click without firing on action buttons", async () => {
+    const detailed = trade({
+      tradeId: "t_detail",
+      status: "booked",
+      note: "Momentum breakout",
+      fxRate: "0.8",
+      settlementCurrency: "USD",
+    });
+    const cancelledRow = trade({
+      tradeId: "t_cancel_hidden",
+      symbol: "OLDX",
+      status: "cancelled",
+      version: 2,
+    });
+    mockFetch([
+      ["GET /api/portfolio/p1/positions", [position()]],
+      ["GET /api/portfolio/p1/trades?limit=200", [detailed, cancelledRow]],
+      ["GET /api/portfolio/p1/trades?status=proposed&limit=200", []],
+      ["GET /api/securities/resolve/MSFT", [msft]],
+      ["GET /api/risk/limits", { limits: [] }],
+      ["GET /api/portfolio", PORTFOLIO],
+    ]);
+    render(<Blotter {...props()} />);
+    const table = await screen.findByRole("table", { name: "Blotter" });
+    expect(within(table).getByText("MSFT")).toBeTruthy();
+    expect(within(table).queryByText("OLDX")).toBeNull();
+    expect(within(table).queryByText("cancelled")).toBeNull();
+
+    const statusSelect = screen.getByLabelText("Status") as HTMLSelectElement;
+    const optionValues = Array.from(statusSelect.options).map((o) => o.value);
+    expect(optionValues).not.toContain("cancelled");
+
+    // Clicking Amend must NOT open the detail modal.
+    await userEvent.click(within(table).getByRole("button", { name: "Amend" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // Clicking a row cell opens the Trade Detail modal.
+    await userEvent.click(within(table).getByText("MSFT"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("t_detail")).toBeTruthy();
+    expect(within(dialog).getByText("Microsoft")).toBeTruthy();
+    expect(within(dialog).getByText("Momentum breakout")).toBeTruthy();
+    expect(within(dialog).getByText("£32,000.00")).toBeTruthy();
+    expect(within(dialog).getByText("v4")).toBeTruthy();
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("renders TRADE CANCELLED with only cancelled trades, detail modal, and cancelled-trades CSV export", async () => {
+    const captured: { filename: string; text: string }[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const origClick = HTMLAnchorElement.prototype.click;
+    const blobs = new Map<string, Blob>();
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      const id = `blob:cancel-${blobs.size}`;
+      blobs.set(id, blob);
+      return id;
+    });
+    URL.revokeObjectURL = vi.fn();
+    HTMLAnchorElement.prototype.click = vi.fn(function (this: HTMLAnchorElement) {
+      const blob = blobs.get(this.href);
+      if (blob) void blob.text().then((text) => captured.push({ filename: this.download, text }));
+    });
+    try {
+      const cancelledRow = trade({ tradeId: "t_c1", symbol: "CNCL", status: "cancelled", note: "Entered in error" });
+      const activeRow = trade({ tradeId: "t_live", symbol: "LIVE", status: "booked" });
+      mockFetch([
+        ["GET /api/portfolio/p1/trades?status=cancelled&limit=200", [cancelledRow, activeRow]],
+        ["GET /api/portfolio", PORTFOLIO],
+      ]);
+      render(<Cancelled {...props()} />);
+      const table = await screen.findByRole("table", { name: "Cancelled trades" });
+      expect(within(table).getByText("CNCL")).toBeTruthy();
+      expect(within(table).queryByText("LIVE")).toBeNull();
+
+      await userEvent.click(within(table).getByText("CNCL"));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("t_c1")).toBeTruthy();
+      expect(within(dialog).getByText("Entered in error")).toBeTruthy();
+      await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+      await userEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+      await waitFor(() => expect(captured).toHaveLength(1));
+      expect(captured[0]?.filename).toBe("cancelled-trades.csv");
+      expect(captured[0]?.text).toContain("CNCL");
+      expect(captured[0]?.text).not.toContain("LIVE");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      HTMLAnchorElement.prototype.click = origClick;
+    }
   });
 
   it("cancels after an inline confirmation", async () => {

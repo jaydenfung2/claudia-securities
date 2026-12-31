@@ -5,15 +5,18 @@ import { formatTimestamp } from "@shared/format";
 import {
   Button,
   DataTable,
+  DetailModal,
   EmptyState,
   ErrorState,
   LoadingRows,
+  useOpenCommand,
   useWindowStatus,
   type Column,
 } from "@shared/ui";
 import {
   buildAuditQueryUrl,
   diffAuditJson,
+  extractAuditItemContext,
   prettyPrintAuditJson,
   summarizeDiff,
   type AuditDiffKind,
@@ -84,10 +87,12 @@ export default function Log({ options }: FeaturePageProps) {
     limit: 200,
   };
 
+  const openCommand = useOpenCommand();
   const [draft, setDraft] = useState<FilterState>(initialFilters);
   const [applied, setApplied] = useState<FilterState>(initialFilters);
   const [searchText, setSearchText] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [inspectedId, setInspectedId] = useState<number | null>(null);
   const [changesOnly, setChangesOnly] = useState(true);
   const [showRaw, setShowRaw] = useState(false);
 
@@ -142,6 +147,28 @@ export default function Log({ options }: FeaturePageProps) {
     const rows = diffCache.get(selectedEntry.auditId) ?? diffAuditJson(selectedEntry.before, selectedEntry.after);
     return summarizeDiff(rows);
   }, [selectedEntry, diffCache]);
+
+  const inspectedEntry: AuditEntry | null = useMemo(() => {
+    if (inspectedId === null) return null;
+    return filteredEntries.find((e) => e.auditId === inspectedId) ?? null;
+  }, [filteredEntries, inspectedId]);
+
+  const inspectedContext = useMemo(
+    () => (inspectedEntry ? extractAuditItemContext(inspectedEntry) : null),
+    [inspectedEntry],
+  );
+
+  const inspectedDiff = useMemo(() => {
+    if (!inspectedEntry) return [];
+    const rows = diffCache.get(inspectedEntry.auditId) ?? diffAuditJson(inspectedEntry.before, inspectedEntry.after);
+    return changesOnly ? rows.filter((r) => r.kind !== "same") : rows;
+  }, [inspectedEntry, diffCache, changesOnly]);
+
+  const inspectedSummary = useMemo(() => {
+    if (!inspectedEntry) return null;
+    const rows = diffCache.get(inspectedEntry.auditId) ?? diffAuditJson(inspectedEntry.before, inspectedEntry.after);
+    return summarizeDiff(rows);
+  }, [inspectedEntry, diffCache]);
 
   const stats = useMemo(() => {
     let creates = 0;
@@ -248,6 +275,7 @@ export default function Log({ options }: FeaturePageProps) {
     e.preventDefault();
     setApplied({ ...draft });
     setSelectedId(null);
+    setInspectedId(null);
   };
 
   const onClear = () => {
@@ -256,6 +284,7 @@ export default function Log({ options }: FeaturePageProps) {
     setApplied(empty);
     setSearchText("");
     setSelectedId(null);
+    setInspectedId(null);
   };
 
   return (
@@ -408,9 +437,142 @@ export default function Log({ options }: FeaturePageProps) {
             rowKey={(e) => String(e.auditId)}
             initialSort={{ key: "auditId", dir: "desc" }}
             selectedKey={selectedEntry ? String(selectedEntry.auditId) : null}
-            onRowClick={(e) => setSelectedId(e.auditId)}
+            onRowClick={(e) => {
+              setSelectedId(e.auditId);
+              setInspectedId(e.auditId);
+            }}
             exportCsv="audit-log"
           />
+
+          {inspectedEntry && inspectedContext && (
+            <DetailModal
+              title={`Audit #${inspectedEntry.auditId} · ${inspectedEntry.action.toUpperCase()} ${inspectedEntry.tableName}`}
+              subtitle={inspectedContext.headline}
+              onClose={() => setInspectedId(null)}
+              testId="audit-detail-modal"
+              headerActions={inspectedContext.links.map((link) => (
+                <Button
+                  key={`${link.command}-${link.subpage ?? ""}-${link.ticker ?? ""}`}
+                  onClick={() =>
+                    openCommand(link.command, {
+                      ...(link.ticker ? { ticker: link.ticker } : {}),
+                      ...(link.subpage ? { subpage: link.subpage } : {}),
+                      mode: "tab",
+                    })
+                  }
+                >
+                  {link.label}
+                </Button>
+              ))}
+            >
+              <div className="audit-diff-meta" style={{ marginBottom: 0 }}>
+                <span>
+                  Time:{" "}
+                  <strong>
+                    {(() => {
+                      try {
+                        return formatTimestamp(inspectedEntry.at);
+                      } catch {
+                        return inspectedEntry.at;
+                      }
+                    })()}
+                  </strong>
+                </span>
+                <span>User: <strong>{inspectedEntry.userInitials}</strong> ({inspectedEntry.userId})</span>
+                <span>Feature: <strong>{inspectedEntry.feature}</strong></span>
+                <span>Table: <strong className="audit-mono">{inspectedEntry.tableName}</strong></span>
+                <span>Record: <strong className="audit-mono">{inspectedEntry.recordId}</strong></span>
+                {inspectedEntry.requestId && <span className="audit-mono">req: {inspectedEntry.requestId}</span>}
+              </div>
+
+              <div className="ui-kv">
+                <span className="ui-kv__label">What changed</span>
+                <div className="ui-kv__value">
+                  {inspectedContext.changeSummary.map((line, i) => (
+                    <div key={`${i}-${line}`}>{line}</div>
+                  ))}
+                  {inspectedSummary && (
+                    <div className="audit-diff-meta" style={{ marginTop: 4, marginBottom: 0 }}>
+                      <span className="rs-up">+{inspectedSummary.added} added</span>
+                      <span style={{ color: "var(--color-accent)" }}>~{inspectedSummary.changed} changed</span>
+                      <span className="rs-down">−{inspectedSummary.removed} removed</span>
+                      <span className="rs-muted">{inspectedSummary.same} same</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {inspectedContext.highlights.length > 0 && (
+                <div>
+                  <div className="audit-field__label" style={{ marginBottom: 4 }}>Item details</div>
+                  <div className="ui-kv-grid">
+                    {inspectedContext.highlights.map((h) => (
+                      <div key={h.label} className="ui-kv">
+                        <span className="ui-kv__label">{h.label}</span>
+                        <span className="ui-kv__value">{h.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="audit-diff-head">
+                  <span className="audit-field__label">Field diff</span>
+                  <div className="rs-actions">
+                    <Button className={changesOnly ? "rs-on" : ""} onClick={() => setChangesOnly((v) => !v)}>
+                      {changesOnly ? "Changes only" : "All keys"}
+                    </Button>
+                    <Button className={showRaw ? "rs-on" : ""} onClick={() => setShowRaw((v) => !v)}>
+                      Raw JSON
+                    </Button>
+                  </div>
+                </div>
+
+                {inspectedDiff.length === 0 ? (
+                  <EmptyState>
+                    {changesOnly
+                      ? "No changed keys between before and after snapshots. Toggle \"All keys\" to inspect unchanged fields."
+                      : "Both before and after payloads are empty."}
+                  </EmptyState>
+                ) : (
+                  <table className="audit-diff-table" aria-label="Audit entry before and after diff">
+                    <thead>
+                      <tr>
+                        <th style={{ width: "22%" }}>Key</th>
+                        <th style={{ width: "10%" }}>Kind</th>
+                        <th style={{ width: "34%" }}>Before</th>
+                        <th style={{ width: "34%" }}>After</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {inspectedDiff.map((row) => (
+                        <tr key={row.key} className={`audit-diff-row--${row.kind}`}>
+                          <td className="audit-mono">{row.key}</td>
+                          <td><span className={kindTagClass(row.kind)}>{row.kind.toUpperCase()}</span></td>
+                          <td className="audit-diff-before audit-mono">{row.before ?? "–"}</td>
+                          <td className="audit-diff-after audit-mono">{row.after ?? "–"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {showRaw && (
+                  <div className="audit-raw-grid">
+                    <div>
+                      <div className="audit-field__label" style={{ marginBottom: 4 }}>Before (raw JSON)</div>
+                      <pre className="audit-raw-box">{prettyPrintAuditJson(inspectedEntry.before)}</pre>
+                    </div>
+                    <div>
+                      <div className="audit-field__label" style={{ marginBottom: 4 }}>After (raw JSON)</div>
+                      <pre className="audit-raw-box">{prettyPrintAuditJson(inspectedEntry.after)}</pre>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </DetailModal>
+          )}
 
           {selectedEntry && (
             <div className="audit-diff-wrap" data-testid="audit-diff-inspector">

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildAuditQueryUrl, diffAuditJson, prettyPrintAuditJson, summarizeDiff } from "../auditDiff";
+import {
+  buildAuditQueryUrl,
+  diffAuditJson,
+  extractAuditItemContext,
+  prettyPrintAuditJson,
+  summarizeDiff,
+  type AuditEntry,
+} from "../auditDiff";
 
 describe("auditDiff — diffAuditJson", () => {
   it("detects added, removed, changed, and unchanged keys in sorted order", () => {
@@ -97,5 +104,90 @@ describe("auditDiff — helpers", () => {
     });
     expect(url).toBe("/api/audit?user=JF&table=trades&action=create&from=2026-12-01&to=2026-12-20&limit=100");
     expect(buildAuditQueryUrl({})).toBe("/api/audit?limit=200");
+  });
+});
+
+describe("auditDiff — extractAuditItemContext", () => {
+  const baseEntry: AuditEntry = {
+    auditId: 10,
+    at: "2026-12-10T12:00:00Z",
+    userId: "u_pm",
+    userInitials: "JF",
+    feature: "trade",
+    action: "approve",
+    tableName: "trades",
+    recordId: "trd_123",
+    before: JSON.stringify({
+      symbol: "MSFT",
+      exchange: "XNAS",
+      side: "buy",
+      quantity: "100",
+      price: "400",
+      currency: "USD",
+      status: "proposed",
+      note: "Core long",
+    }),
+    after: JSON.stringify({
+      symbol: "MSFT",
+      exchange: "XNAS",
+      side: "buy",
+      quantity: "100",
+      price: "400",
+      currency: "USD",
+      status: "booked",
+      approvedBy: "JF",
+      note: "Core long",
+    }),
+    requestId: "req_1",
+  };
+
+  it("extracts readable summary, item highlights, and links for trades", () => {
+    const ctx = extractAuditItemContext(baseEntry);
+    expect(ctx.headline).toContain("MSFT");
+    expect(ctx.headline.toLowerCase()).toContain("buy");
+    expect(ctx.changeSummary.some((line) => line.includes("status") && line.includes("proposed") && line.includes("booked"))).toBe(true);
+    expect(ctx.highlights.find((h) => h.label === "Symbol")?.value).toBe("MSFT");
+    expect(ctx.highlights.find((h) => h.label === "Quantity")?.value).toBe("100");
+    expect(ctx.highlights.find((h) => h.label === "Note")?.value).toBe("Core long");
+    expect(ctx.links.some((l) => l.command === "SEC" && l.ticker === "MSFT")).toBe(true);
+    expect(ctx.links.some((l) => l.command === "TRADE" && l.subpage === "BLOTTER")).toBe(true);
+  });
+
+  it("extracts metric, threshold, severity, and LIMITS link for risk_limits", () => {
+    const ctx = extractAuditItemContext({
+      ...baseEntry,
+      auditId: 11,
+      feature: "limits",
+      action: "create",
+      tableName: "risk_limits",
+      recordId: "lim_1",
+      before: null,
+      after: JSON.stringify({
+        name: "Max DD 10%",
+        metric: "actual_drawdown_pct",
+        threshold: 10,
+        severity: "breach",
+        active: true,
+      }),
+    });
+    expect(ctx.headline).toContain("Max DD 10%");
+    expect(ctx.highlights.find((h) => h.label === "Metric")?.value).toBe("actual_drawdown_pct");
+    expect(ctx.highlights.find((h) => h.label === "Threshold")?.value).toBe("10");
+    expect(ctx.highlights.find((h) => h.label === "Severity")?.value).toBe("breach");
+    expect(ctx.links.some((l) => l.command === "LIMITS")).toBe(true);
+  });
+
+  it("handles malformed or null JSON payloads gracefully without throwing", () => {
+    const ctx = extractAuditItemContext({
+      ...baseEntry,
+      auditId: 12,
+      tableName: "unknown_table",
+      before: "{broken",
+      after: null,
+    });
+    expect(ctx.headline).toBeTruthy();
+    expect(Array.isArray(ctx.changeSummary)).toBe(true);
+    expect(Array.isArray(ctx.highlights)).toBe(true);
+    expect(Array.isArray(ctx.links)).toBe(true);
   });
 });

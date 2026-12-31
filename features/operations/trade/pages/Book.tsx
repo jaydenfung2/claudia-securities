@@ -31,7 +31,8 @@ export default function Book({ ticker, options }: FeaturePageProps) {
   const base = portfolio ? `/api/portfolio/${encodeURIComponent(portfolio.portfolioId)}/trades` : null;
   const { data, updatedAt, error, reload } = useApi<Trade[]>(base ? `${base}?date=${day}&limit=200` : null);
   const pendingRes = useApi<Trade[]>(base ? `${base}?status=proposed&limit=200` : null);
-  useWindowStatus({ source: "book", rows: data?.length ?? null, updatedAt });
+  const visibleTrades = (data ?? []).filter((t) => t.status !== "cancelled");
+  useWindowStatus({ source: "book", rows: data ? visibleTrades.length : null, updatedAt });
 
   const refreshAll = () => {
     reload();
@@ -222,6 +223,7 @@ export default function Book({ ticker, options }: FeaturePageProps) {
     <div className="page">
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 4 }}>
         <Button onClick={() => openCommand("TRADE", { subpage: "BLOTTER" })}>Blotter</Button>
+        <Button onClick={() => openCommand("TRADE", { subpage: "CANCELLED" })}>Cancelled</Button>
         <Button onClick={() => openCommand("TRADE", { subpage: "SIGN" })}>
           {pending.length > 0 ? `Sign-off queue (${pending.length})` : "Sign-off queue"}
         </Button>
@@ -256,10 +258,10 @@ export default function Book({ ticker, options }: FeaturePageProps) {
         <ErrorState message="Could not load trades." details={error.message} onRetry={refreshAll} />
       ) : !data ? (
         <LoadingRows rows={4} />
-      ) : data.length === 0 ? (
+      ) : visibleTrades.length === 0 ? (
         <EmptyState>No trades on {formatDay(day)}. Enter one above.</EmptyState>
       ) : (
-        <TradeGrid label="Trades" trades={data} actions={actions} />
+        <TradeGrid label="Trades" trades={visibleTrades} actions={actions} />
       )}
     </div>
   );

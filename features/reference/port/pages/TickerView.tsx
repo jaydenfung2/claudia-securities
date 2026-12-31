@@ -57,7 +57,7 @@ export function TickerView({ ticker }: { ticker: string }) {
         <ErrorState message="Could not load trades." details={trades.error.message} onRetry={trades.reload} />
       ) : !trades.data ? (
         <LoadingRows rows={3} />
-      ) : trades.data.length === 0 ? (
+      ) : trades.data.filter((t) => t.status !== "cancelled").length === 0 ? (
         <EmptyState>No trades in {ticker}. Book one with TRADE {ticker}.</EmptyState>
       ) : (
         <TradesTable label={`Trades in ${ticker}`} trades={trades.data} />

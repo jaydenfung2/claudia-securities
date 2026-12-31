@@ -450,6 +450,10 @@ try {
     await page.getByText("Sign-off", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
+  await checkScreen("TRADE Cancelled Trades", "TRADE CANCELLED", async () => {
+    await page.getByText("Cancelled trades are hidden from the active blotter", { exact: false }).first().waitFor({ timeout: 10_000 });
+  });
+
   await checkScreen("FX Spot", "FX", async () => {
     await page.getByText("GBP/USD", { exact: false }).first().waitFor({ timeout: 20_000 });
   });

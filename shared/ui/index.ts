@@ -10,3 +10,5 @@ export * from "./forms";
 export * from "./PriceChart";
 export * from "./XyChart";
 export * from "./TickerLink";
+export * from "./DetailModal";
+export * from "./TradeDetailModal";

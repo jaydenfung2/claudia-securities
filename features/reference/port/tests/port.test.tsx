@@ -176,7 +176,7 @@ describe("PORT closed, trades, settings, and ticker view", () => {
     expect(patch?.body).toMatchObject({ version: 1, startingCapital: "20000" });
   });
 
-  it("shows the holding and its trades on ticker view", async () => {
+  it("shows the holding and its non-cancelled trades on ticker view", async () => {
     const { calls } = mockFetch([
       ["GET /api/portfolio/p1/positions?all=1", [msft, closed]],
       ["GET /api/portfolio/p1/trades", [trade({}), trade({ tradeId: "t0", status: "cancelled" })]],
@@ -186,7 +186,8 @@ describe("PORT closed, trades, settings, and ticker view", () => {
     ]);
     render(<Holdings {...props({ ticker: "MSFT" })} />);
     await screen.findByText("Trades");
-    await screen.findByText("cancelled");
+    expect(screen.getByText("booked")).toBeTruthy();
+    expect(screen.queryByText("cancelled")).toBeNull();
     expect(calls.some((c) => c.path.includes("trades?limit=200&securityId=s1"))).toBe(true);
   });
 

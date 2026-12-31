@@ -29,38 +29,50 @@ function categorySlug(cat: string): string {
 
 type CategoryFilter = string;
 
-/** Key rows for the platform. Alt and Ctrl are named as the computer names them. */
-export function keyRows({ alt, ctrl }: KeyNames): [string, string][] {
+function groupedKeyRows({ alt, ctrl }: KeyNames): { title: string; rows: [string, string][] }[] {
   return [
-    ["Any letter", "Focuses the command bar"],
-    ["Enter", "Runs the command as a new tab in the focused window"],
-    ["Shift+Enter", "Runs the command in the focused window, replacing it"],
-    [`${alt}+Enter`, "Runs the command in a new split window"],
-    ["Tab", "Accepts the suggestion"],
-    ["Up, Down", "Command history when the bar is empty"],
-    ["Esc", "Clears the bar, or closes the focused window"],
-    [`${ctrl}+1 to 9`, "Focuses window 1 to 9"],
-    [`${ctrl}+Left, ${ctrl}+Right`, "Previous and next sub-page tab"],
-    ["F1", "Help for the focused window"],
-    [`${alt}+Arrow`, "Focuses the window to the left, right, above or below"],
-    [`${alt}+Shift+Arrow`, "Moves the focused window to that side"],
-    [`${alt}+= and ${alt}+−`, "Grows or shrinks the focused window"],
-    [`${alt}+M`, "Maximises or restores the focused window"],
-    [`${alt}+F`, "Floats the focused window, or docks it again"],
-    [`${alt}+[ and ${alt}+]`, "Previous and next tab in the focused group"],
-    ["Drag a title bar", "Moves the window, or stacks it as a tab"],
-    ["Double-click a title bar", "Maximises or restores the window"],
-    ["Drag a divider", "Resizes the windows either side of it"],
+    {
+      title: "Command bar",
+      rows: [
+        ["Any letter", "Focuses the command bar"],
+        ["Enter", "Runs the command as a new tab in the focused window"],
+        ["Shift+Enter", "Runs the command in the focused window, replacing it"],
+        [`${alt}+Enter`, "Runs the command in a new split window"],
+        ["Tab", "Accepts the suggestion"],
+        ["Up, Down", "Command history when the bar is empty"],
+        ["Esc", "Clears the bar, closes an open dialog, or closes the focused window"],
+      ],
+    },
+    {
+      title: "Windows & tabs",
+      rows: [
+        [`${ctrl}+W`, "Closes the focused tab or window"],
+        [`${ctrl}+Shift+T`, "Reopens the last closed tab or window"],
+        [`${ctrl}+1 to 9`, "Focuses window 1 to 9"],
+        [`${ctrl}+Left, ${ctrl}+Right`, "Previous and next sub-page tab"],
+        ["F1", "Help for the focused window"],
+        [`${alt}+Arrow`, "Focuses the window to the left, right, above or below"],
+        [`${alt}+Shift+Arrow`, "Moves the focused window to that side"],
+        [`${alt}+= and ${alt}+−`, "Grows or shrinks the focused window"],
+        [`${alt}+M`, "Maximises or restores the focused window"],
+        [`${alt}+F`, "Floats the focused window, or docks it again"],
+        [`${alt}+[ and ${alt}+]`, "Previous and next tab in the focused group"],
+      ],
+    },
+    {
+      title: "Mouse",
+      rows: [
+        ["Drag a title bar", "Moves the window, or stacks it as a tab"],
+        ["Double-click a title bar", "Maximises or restores the window"],
+        ["Drag a divider", "Resizes the windows either side of it"],
+      ],
+    },
   ];
 }
 
-function groupedKeyRows(names: KeyNames): { title: string; rows: [string, string][] }[] {
-  const all = keyRows(names);
-  return [
-    { title: "Command bar", rows: all.slice(0, 7) },
-    { title: "Windows & tabs", rows: all.slice(7, 16) },
-    { title: "Mouse", rows: all.slice(16) },
-  ];
+/** Key rows for the platform. Alt and Ctrl are named as the computer names them. */
+export function keyRows(names: KeyNames): [string, string][] {
+  return groupedKeyRows(names).flatMap((g) => g.rows);
 }
 
 function modeFromEvent(e?: MouseEvent): OpenMode {

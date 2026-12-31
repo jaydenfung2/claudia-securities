@@ -65,11 +65,15 @@ export function openHelpForFocused(registry: Registry): void {
   execute({ kind: "help", command }, { registry });
 }
 
+function hasActiveDialog(): boolean {
+  return document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]') !== null;
+}
+
 /**
- * Terminal-wide keys that do not belong to the command bar: Ctrl+1..9, Ctrl+Left
- * and Right, F1, the Alt window keys (also from inside the bar), and Esc when
- * focus is outside the bar. Handlers that already
- * handled a key call preventDefault, which is skipped here.
+ * Terminal-wide keys that do not belong to the command bar: Ctrl+W, Ctrl+Shift+T,
+ * Ctrl+1..9, Ctrl+Left and Right, F1, the Alt window keys (also from inside the bar),
+ * and Esc when focus is outside the bar and no modal dialog is open. Handlers that
+ * already handled a key call preventDefault, which is skipped here.
  */
 export function useGlobalKeys(registry: Registry): void {
   useEffect(() => {
@@ -77,7 +81,11 @@ export function useGlobalKeys(registry: Registry): void {
       if (e.defaultPrevented) return;
       if (handleWindowKey(e)) return;
       const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
-      if (ctrl && e.shiftKey && (e.code === "KeyT" || e.key.toUpperCase() === "T")) {
+      if (ctrl && !e.shiftKey && (e.code === "KeyW" || e.key.toLowerCase() === "w")) {
+        e.preventDefault();
+        const { focusedId, closeWindow } = useWindowsStore.getState();
+        if (focusedId) closeWindow(focusedId);
+      } else if (ctrl && e.shiftKey && (e.code === "KeyT" || e.key.toUpperCase() === "T")) {
         e.preventDefault();
         useWindowsStore.getState().reopenLastClosed();
       } else if (ctrl && /^[1-9]$/.test(e.key)) {
@@ -90,6 +98,7 @@ export function useGlobalKeys(registry: Registry): void {
         e.preventDefault();
         openHelpForFocused(registry);
       } else if (e.key === "Escape") {
+        if (hasActiveDialog()) return;
         const { focusedId, closeWindow } = useWindowsStore.getState();
         if (focusedId) {
           e.preventDefault();

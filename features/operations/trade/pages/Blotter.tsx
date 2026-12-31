@@ -13,6 +13,7 @@ import {
   SecurityPicker,
   Select,
   TextField,
+  useOpenCommand,
   useWindowStatus,
 } from "@shared/ui";
 import type { SecurityHit } from "@shell/commandBar/tickerLookup";
@@ -26,13 +27,13 @@ const STATUSES = [
   { value: "proposed", label: "proposed" },
   { value: "booked", label: "booked" },
   { value: "rejected", label: "rejected" },
-  { value: "cancelled", label: "cancelled" },
   { value: "amended", label: "amended" },
 ];
 
 export default function Blotter({ ticker, options }: FeaturePageProps) {
   const canTrade = useHasRole("trade");
   const canApprove = useHasRole("pm");
+  const openCommand = useOpenCommand();
   const { portfolio, error: pError, retry } = usePortfolio();
   const preset = usePresetSecurity(ticker);
   const asked = options["date"];
@@ -57,7 +58,8 @@ export default function Blotter({ ticker, options }: FeaturePageProps) {
   const { data, updatedAt, error, reload } = useApi<Trade[]>(base && !waiting ? `${base}?${query.toString()}` : null);
   const pendingRes = useApi<Trade[]>(base ? `${base}?status=proposed&limit=200` : null);
   const pendingCount = pendingRes.data?.length ?? 0;
-  useWindowStatus({ source: "book", rows: data?.length ?? null, updatedAt });
+  const visibleTrades = (data ?? []).filter((t) => t.status !== "cancelled");
+  useWindowStatus({ source: "book", rows: data ? visibleTrades.length : null, updatedAt });
 
   const refreshAll = () => {
     reload();
@@ -182,9 +184,12 @@ export default function Blotter({ ticker, options }: FeaturePageProps) {
 
   return (
     <div className="page">
-      <p className="muted" style={{ fontSize: 12, margin: "0 0 6px" }}>
-        Amend or cancel booked trades, or approve, reject, and cancel pending proposals.
-      </p>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+        <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+          Amend or cancel booked trades, or approve, reject, and cancel pending proposals. Click any row for details.
+        </p>
+        <Button onClick={() => openCommand("TRADE", { subpage: "CANCELLED", mode: "tab" })}>Cancelled trades</Button>
+      </div>
       <div className="ui-form">
         <DateField label="Date" value={date} onChange={setDate} optional hint="Blank shows every date." />
         <SecurityPicker
@@ -225,10 +230,10 @@ export default function Blotter({ ticker, options }: FeaturePageProps) {
         <ErrorState message="Could not load trades." details={error.message} onRetry={refreshAll} />
       ) : !data ? (
         <LoadingRows />
-      ) : data.length === 0 ? (
+      ) : visibleTrades.length === 0 ? (
         <EmptyState>No trades match. Clear a filter or propose one with TRADE.</EmptyState>
       ) : (
-        <TradeGrid label="Blotter" trades={data} actions={actions} />
+        <TradeGrid label="Blotter" trades={visibleTrades} actions={actions} />
       )}
     </div>
   );

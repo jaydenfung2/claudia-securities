@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { formatDay, formatTimestamp } from "@shared/format";
 import type { Trade } from "@shared/api";
-import { Amount, DataTable, type Column } from "@shared/ui";
+import { Amount, DataTable, TradeDetailModal, type Column } from "@shared/ui";
 
 function signedOffText(t: Trade): string {
   if (t.approvedBy) return t.approvedBy;
@@ -54,7 +55,7 @@ const columns: Column<Trade>[] = [
   { key: "createdAt", header: "Booked", render: (t) => formatTimestamp(t.createdAt), sortValue: (t) => t.createdAt },
 ];
 
-/** Read-only trades, newest first (the API order). Cancelled and amended rows are muted. */
+/** Read-only trades, newest first (the API order). Cancelled rows are hidden; amended rows are muted. */
 export function TradesTable({
   trades,
   label,
@@ -64,15 +65,21 @@ export function TradesTable({
   label: string;
   onExportCsv?: (sortedRows: Trade[]) => void;
 }) {
+  const [inspected, setInspected] = useState<Trade | null>(null);
+  const visibleTrades = trades.filter((t) => t.status !== "cancelled");
   return (
-    <DataTable
-      label={label}
-      columns={columns}
-      rows={trades}
-      rowKey={(t) => t.tradeId}
-      rowClassName={(t) => (t.status === "booked" ? undefined : "muted")}
-      exportCsv="port-trades"
-      onExportCsv={onExportCsv}
-    />
+    <>
+      <DataTable
+        label={label}
+        columns={columns}
+        rows={visibleTrades}
+        rowKey={(t) => t.tradeId}
+        rowClassName={(t) => (t.status === "booked" ? undefined : "muted")}
+        onRowClick={(t) => setInspected(t)}
+        exportCsv="port-trades"
+        onExportCsv={onExportCsv}
+      />
+      {inspected && <TradeDetailModal trade={inspected} onClose={() => setInspected(null)} />}
+    </>
   );
 }

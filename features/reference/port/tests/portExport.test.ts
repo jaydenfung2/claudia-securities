@@ -203,15 +203,18 @@ describe("buildNavHistoryCsv", () => {
 });
 
 describe("buildTradesCsv", () => {
-  it("computes GBP value for GBP, GBX, and USD trades, quotes notes, and strips non-ASCII", () => {
+  it("computes GBP value for GBP, GBX, and USD trades, excludes cancelled by default, quotes notes, and strips non-ASCII", () => {
     const trades: Trade[] = [
       makeTrade({ tradeId: "t_usd", currency: "USD", quantity: "10", price: "100", fxRate: "0.8", note: 'Check, "now" → ok' }),
       makeTrade({ tradeId: "t_gbx", currency: "GBX", symbol: "VOD", exchange: "XLON", quantity: "100", price: "72", fxRate: null, status: "proposed", approvedBy: null }),
-      makeTrade({ tradeId: "t_gbp", currency: "GBP", symbol: "CASH", exchange: "CASH", quantity: "50", price: "1", fxRate: null, status: "cancelled", approvedBy: null }),
+      makeTrade({ tradeId: "t_gbp", currency: "GBP", symbol: "CASH", exchange: "CASH", quantity: "50", price: "1", fxRate: null, status: "booked", approvedBy: "JF" }),
+      makeTrade({ tradeId: "t_cancelled", currency: "GBP", symbol: "VOID", exchange: "XLON", quantity: "25", price: "10", fxRate: null, status: "cancelled", approvedBy: null }),
     ];
 
     const csv = buildTradesCsv(trades);
     expect(ASCII_RE.test(csv)).toBe(true);
+    expect(csv).not.toContain("t_cancelled");
+    expect(csv).not.toContain("VOID");
     const [header, rUsd, rGbx, rGbp] = parseCsvRows(csv);
     expect(header).toContain("FX to GBP");
     expect(header).toContain("GBP Value");
@@ -223,7 +226,11 @@ describe("buildTradesCsv", () => {
     expect(rGbx?.[16]).toBe("Pending");
     expect(rGbp?.[10]).toBe("1");
     expect(rGbp?.[11]).toBe("50.00");
-    expect(rGbp?.[16]).toBe("");
+    expect(rGbp?.[16]).toBe("JF");
+
+    const withCancelled = buildTradesCsv(trades, { includeCancelled: true });
+    expect(withCancelled).toContain("t_cancelled");
+    expect(withCancelled).toContain("VOID");
   });
 });
 
