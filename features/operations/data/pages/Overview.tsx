@@ -21,6 +21,7 @@ import {
   type ExternalSourceSpec,
   type SourceProbeResult,
 } from "../dataHealth";
+import { appendCheckLog, clearCheckLogs, loadCheckLogs, type DataCheckLogEntry } from "../localCheckLog";
 import "../data.css";
 
 interface SourceRow extends ExternalSourceSpec {
@@ -69,6 +70,7 @@ export default function Overview() {
   const [probes, setProbes] = useState<Partial<Record<ExternalSource, SourceProbeResult>>>({});
   const [probing, setProbing] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [checkLogs, setCheckLogs] = useState<DataCheckLogEntry[]>(() => loadCheckLogs());
   const [msg, setMsg] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
 
   const loadMeta = useCallback(async () => {
@@ -142,6 +144,7 @@ export default function Overview() {
   const runProbeAll = async () => {
     setProbing(true);
     setMsg(null);
+    const tStart = performance.now();
     const platform = getPlatform();
     const checkedAt = new Date().toISOString();
     const entries = await Promise.all(
@@ -165,25 +168,43 @@ export default function Overview() {
       }),
     );
     const next: Partial<Record<ExternalSource, SourceProbeResult>> = {};
+    const failed: string[] = [];
     let okCount = 0;
     for (const [k, v] of entries) {
       next[k] = v;
       if (v.ok) okCount += 1;
+      else failed.push(`${k}: ${v.note}`);
     }
     setProbes(next);
     setProbing(false);
-    setMsg({ kind: okCount === entries.length ? "success" : "info", text: `Probed ${entries.length} sources (${okCount} OK).` });
+    const durationMs = Math.round(performance.now() - tStart);
+    const summary = `Probed ${entries.length} sources (${okCount} OK).`;
+    setCheckLogs(
+      appendCheckLog({
+        kind: "probe",
+        outcome: okCount === entries.length ? "ok" : okCount > 0 ? "warn" : "error",
+        summary,
+        details: failed.length > 0 ? failed.join(", ") : null,
+        durationMs,
+      }),
+    );
+    setMsg({ kind: okCount === entries.length ? "success" : "info", text: summary });
   };
 
   const handleSync = async () => {
     setBusyAction("sync");
     setMsg(null);
+    const t0 = performance.now();
     try {
       await syncNow({ fresh: true });
       await loadMeta();
-      setMsg({ kind: "success", text: "Synced latest shared data from D1." });
+      const summary = "Synced latest shared data from D1.";
+      setCheckLogs(appendCheckLog({ kind: "sync", outcome: "ok", summary, details: null, durationMs: Math.round(performance.now() - t0) }));
+      setMsg({ kind: "success", text: summary });
     } catch (err) {
-      setMsg({ kind: "error", text: err instanceof Error ? err.message : "Sync failed." });
+      const text = err instanceof Error ? err.message : "Sync failed.";
+      setCheckLogs(appendCheckLog({ kind: "sync", outcome: "error", summary: "D1 sync failed.", details: text, durationMs: Math.round(performance.now() - t0) }));
+      setMsg({ kind: "error", text });
     } finally {
       setBusyAction(null);
     }
@@ -192,12 +213,17 @@ export default function Overview() {
   const handleRefreshQuotes = async () => {
     setBusyAction("quotes");
     setMsg(null);
+    const t0 = performance.now();
     try {
       await refreshPrices({ force: true });
       await loadMeta();
-      setMsg({ kind: "success", text: "Refreshed live quotes for open holdings." });
+      const summary = "Refreshed live quotes for open holdings.";
+      setCheckLogs(appendCheckLog({ kind: "quotes", outcome: "ok", summary, details: null, durationMs: Math.round(performance.now() - t0) }));
+      setMsg({ kind: "success", text: summary });
     } catch (err) {
-      setMsg({ kind: "error", text: err instanceof Error ? err.message : "Quote refresh failed." });
+      const text = err instanceof Error ? err.message : "Quote refresh failed.";
+      setCheckLogs(appendCheckLog({ kind: "quotes", outcome: "error", summary: "Quote refresh failed.", details: text, durationMs: Math.round(performance.now() - t0) }));
+      setMsg({ kind: "error", text });
     } finally {
       setBusyAction(null);
     }
@@ -206,15 +232,26 @@ export default function Overview() {
   const handleClearCache = async () => {
     setBusyAction("cache");
     setMsg(null);
+    const t0 = performance.now();
     try {
       const removed = await clearMarketBlobCache();
       await loadMeta();
-      setMsg({ kind: "success", text: `Cleared ${removed} cached market quote/history blob(s). Synced fund tables kept intact.` });
+      const summary = `Cleared ${removed} cached market quote/history blob(s). Synced fund tables kept intact.`;
+      setCheckLogs(appendCheckLog({ kind: "cache", outcome: "ok", summary, details: null, durationMs: Math.round(performance.now() - t0) }));
+      setMsg({ kind: "success", text: summary });
     } catch (err) {
-      setMsg({ kind: "error", text: err instanceof Error ? err.message : "Could not clear cache." });
+      const text = err instanceof Error ? err.message : "Could not clear cache.";
+      setCheckLogs(appendCheckLog({ kind: "cache", outcome: "error", summary: "Market cache clear failed.", details: text, durationMs: Math.round(performance.now() - t0) }));
+      setMsg({ kind: "error", text });
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleClearLogs = () => {
+    clearCheckLogs();
+    setCheckLogs([]);
+    setMsg({ kind: "success", text: "Cleared local device check logs." });
   };
 
   const sourceCols: Column<SourceRow>[] = [
@@ -288,6 +325,7 @@ export default function Overview() {
           </Button>
           <Button onClick={() => setSubpage("PRICING")}>Pricing</Button>
           <Button onClick={() => setSubpage("RECON")}>Reconcile</Button>
+          <Button onClick={() => setSubpage("LOGS")}>Check Logs</Button>
         </div>
       </div>
 
@@ -327,6 +365,10 @@ export default function Overview() {
           <span className="dt-cell__label">Blob Cache</span>
           <span className="dt-cell__value">{stats ? fmtBytes(stats.totalBlobBytes) : "—"}</span>
         </div>
+        <div className="dt-cell">
+          <span className="dt-cell__label">Last Check</span>
+          <span className="dt-cell__value">{checkLogs[0] ? formatTimestamp(checkLogs[0].checkedAt) : "—"}</span>
+        </div>
       </div>
 
       <div className="dt-card">
@@ -351,6 +393,39 @@ export default function Overview() {
             rows={storageRows}
             rowKey={(r) => r.store}
             exportCsv="data-local-storage"
+          />
+        )}
+      </div>
+      <div className="dt-card">
+        <div className="dt-head">
+          <h3 className="dt-card__title">Local Device Check Logs ({checkLogs.length})</h3>
+          <div className="dt-actions">
+            <Button onClick={() => setSubpage("LOGS")}>View All Logs</Button>
+            <Button onClick={handleClearLogs} disabled={checkLogs.length === 0}>Clear Logs</Button>
+          </div>
+        </div>
+        {checkLogs.length === 0 ? (
+          <p className="dt-note">No checks logged on this device yet. Stored locally per device (not synced to D1).</p>
+        ) : (
+          <DataTable
+            label="Recent local device check logs"
+            columns={[
+              { key: "checkedAt", header: "Checked At (UK)", render: (r) => formatTimestamp(r.checkedAt) },
+              { key: "kind", header: "Check", render: (r) => <span className="dt-tag">{r.kind.toUpperCase()}</span> },
+              {
+                key: "outcome",
+                header: "Outcome",
+                render: (r) => (
+                  <span className={`dt-tag ${r.outcome === "ok" ? "dt-tag--up" : r.outcome === "warn" ? "dt-tag--stale" : "dt-tag--down"}`}>
+                    {r.outcome.toUpperCase()}
+                  </span>
+                ),
+              },
+              { key: "duration", header: "Duration", numeric: true, render: (r) => (r.durationMs !== null ? `${r.durationMs} ms` : "—") },
+              { key: "summary", header: "Summary", render: (r) => r.summary },
+            ]}
+            rows={checkLogs.slice(0, 5)}
+            rowKey={(r) => r.id}
           />
         )}
       </div>

@@ -1,16 +1,11 @@
-import { useMemo, useState } from "react";
-import { api, errorText } from "@shared/api";
+import { useMemo } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import {
   Button,
   DataTable,
   EmptyState,
   ErrorState,
-  FormMessage,
   LoadingRows,
-  NumberField,
-  Select,
-  TextField,
   useOpenCommand,
   useSetActiveTicker,
   useSetOptions,
@@ -20,18 +15,9 @@ import {
 } from "@shared/ui";
 import { computeLiquidity, computePortfolioRisk, evaluateLimits } from "../riskMath";
 import {
-  ACTUAL_LIMIT_METRICS,
   limitScopeOf,
-  partitionRiskLimits,
-  RISK_LIMIT_METRICS,
-  RISK_LIMIT_PRESETS,
-  TESTING_LIMIT_METRICS,
   type LimitMetrics,
   type PositionRiskRow,
-  type RiskLimit,
-  type RiskLimitMetric,
-  type RiskLimitPreset,
-  type RiskLimitSeverity,
   type WindowedPerfRow,
 } from "../types";
 import { fmtGbp, fmtPct, useRiskData } from "../useRiskData";
@@ -50,24 +36,6 @@ interface VarTableRow {
 
 const CONF_OPTIONS = ["95", "99"] as const;
 const DAYS_OPTIONS = ["63", "126", "252", "504"] as const;
-
-const ACTUAL_METRIC_OPTIONS: { value: RiskLimitMetric; label: string }[] = ACTUAL_LIMIT_METRICS.map((metric) => ({
-  value: metric,
-  label: `[${RISK_LIMIT_METRICS[metric].category === "Actual Performance" ? "Perf" : "Structure"}] ${RISK_LIMIT_METRICS[metric].label}`,
-}));
-
-const TESTING_METRIC_OPTIONS: { value: RiskLimitMetric; label: string }[] = TESTING_LIMIT_METRICS.map((metric) => ({
-  value: metric,
-  label: RISK_LIMIT_METRICS[metric].label,
-}));
-
-const ACTUAL_PRESETS = RISK_LIMIT_PRESETS.filter((p) => limitScopeOf(p.metric) === "actual");
-const TESTING_PRESETS = RISK_LIMIT_PRESETS.filter((p) => limitScopeOf(p.metric) === "testing");
-
-const SEVERITY_OPTIONS: { value: RiskLimitSeverity; label: string }[] = [
-  { value: "warn", label: "Warn" },
-  { value: "breach", label: "Breach" },
-];
 
 export default function Overview({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
@@ -122,25 +90,6 @@ export default function Overview({ options }: FeaturePageProps) {
   const breaches = useMemo(
     () => evaluateLimits(data.limits, limitMetrics),
     [data.limits, limitMetrics],
-  );
-
-  const [limitName, setLimitName] = useState("");
-  const [limitMetric, setLimitMetric] = useState<RiskLimitMetric>("actual_drawdown_pct");
-  const [limitThreshold, setLimitThreshold] = useState("10");
-  const [limitSeverity, setLimitSeverity] = useState<RiskLimitSeverity>("breach");
-  const [limitNote, setLimitNote] = useState("");
-  const [formMsg, setFormMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-
-  const [testName, setTestName] = useState("");
-  const [testMetric, setTestMetric] = useState<RiskLimitMetric>("var_95_pct");
-  const [testThreshold, setTestThreshold] = useState("3");
-  const [testSeverity, setTestSeverity] = useState<RiskLimitSeverity>("warn");
-  const [testNote, setTestNote] = useState("");
-  const [testMsg, setTestMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-
-  const { actual: actualLimits, testing: testingLimits } = useMemo(
-    () => partitionRiskLimits(data.limits),
-    [data.limits],
   );
 
   useWindowStatus({
@@ -225,161 +174,6 @@ export default function Overview({ options }: FeaturePageProps) {
     },
   ];
 
-  const breachById = useMemo(
-    () => new Map(breaches.map((b) => [b.limitId, b])),
-    [breaches],
-  );
-
-  const createScopedLimit = async (kind: "actual" | "testing") => {
-    const isTest = kind === "testing";
-    const name = isTest ? testName : limitName;
-    const metric = isTest ? testMetric : limitMetric;
-    const rawThresh = isTest ? testThreshold : limitThreshold;
-    const severity = isTest ? testSeverity : limitSeverity;
-    const note = isTest ? testNote : limitNote;
-    const setMsg = isTest ? setTestMsg : setFormMsg;
-    setMsg(null);
-    const meta = RISK_LIMIT_METRICS[metric];
-    const threshold = Number(rawThresh);
-    if (!name.trim()) {
-      setMsg({ kind: "error", text: "Enter a limit name." });
-      return;
-    }
-    if (!Number.isFinite(threshold) || (!meta.allowNegative && threshold < 0) || (!meta.allowNegative && !meta.allowZero && threshold <= 0)) {
-      setMsg({ kind: "error", text: `Enter a valid threshold for ${meta.label}.` });
-      return;
-    }
-    try {
-      await api.post("/api/risk/limits", {
-        name: name.trim(),
-        metric,
-        threshold,
-        severity,
-        active: true,
-        note: note.trim() || null,
-      });
-      if (isTest) {
-        setTestName("");
-        setTestNote("");
-      } else {
-        setLimitName("");
-        setLimitNote("");
-      }
-      setMsg({ kind: "success", text: isTest ? "Saved testing limit." : "Saved actual limit." });
-      data.reloadLimits();
-    } catch (e) {
-      setMsg({ kind: "error", text: errorText(e) });
-    }
-  };
-
-  const applyPreset = async (preset: RiskLimitPreset) => {
-    const isTest = limitScopeOf(preset.metric) === "testing";
-    const setMsg = isTest ? setTestMsg : setFormMsg;
-    setMsg(null);
-    try {
-      await api.post("/api/risk/limits", {
-        name: preset.name,
-        metric: preset.metric,
-        threshold: preset.threshold,
-        severity: preset.severity,
-        active: true,
-        note: preset.note,
-      });
-      setMsg({ kind: "success", text: `Added preset limit: ${preset.name}.` });
-      data.reloadLimits();
-    } catch (e) {
-      setMsg({ kind: "error", text: errorText(e) });
-    }
-  };
-
-  const toggleLimit = async (l: RiskLimit) => {
-    setFormMsg(null);
-    try {
-      await api.patch(`/api/risk/limits/${encodeURIComponent(l.limitId)}`, {
-        version: l.version,
-        active: !l.active,
-      });
-      data.reloadLimits();
-    } catch (e) {
-      setFormMsg({ kind: "error", text: errorText(e) });
-    }
-  };
-
-  const deleteLimit = async (l: RiskLimit) => {
-    setFormMsg(null);
-    try {
-      await api.delete(`/api/risk/limits/${encodeURIComponent(l.limitId)}`);
-      data.reloadLimits();
-    } catch (e) {
-      setFormMsg({ kind: "error", text: errorText(e) });
-    }
-  };
-
-  const limitCols: Column<RiskLimit>[] = [
-    { key: "name", header: "Limit", render: (l) => <strong>{l.name}</strong>, sortValue: (l) => l.name },
-    {
-      key: "cat",
-      header: "Type",
-      render: (l) => <span className="rs-tag">{RISK_LIMIT_METRICS[l.metric].category === "Actual Performance" ? "Actual" : RISK_LIMIT_METRICS[l.metric].category === "Portfolio Structure" ? "Structure" : "Hist"}</span>,
-      sortValue: (l) => RISK_LIMIT_METRICS[l.metric].category,
-    },
-    {
-      key: "metric",
-      header: "Metric",
-      render: (l) => RISK_LIMIT_METRICS[l.metric].label,
-      sortValue: (l) => l.metric,
-    },
-    {
-      key: "threshold",
-      header: "Rule",
-      numeric: true,
-      render: (l) => {
-        const m = RISK_LIMIT_METRICS[l.metric];
-        return `${m.direction === "min" ? ">=" : "<="} ${l.threshold.toFixed(2)}${m.unit}`;
-      },
-      sortValue: (l) => l.threshold,
-    },
-    {
-      key: "actual",
-      header: "Current",
-      numeric: true,
-      render: (l) => {
-        const val = limitMetrics[l.metric];
-        const m = RISK_LIMIT_METRICS[l.metric];
-        if (val === null || val === undefined) return <span className="rs-muted">—</span>;
-        return `${val.toFixed(2)}${m.unit}`;
-      },
-      sortValue: (l) => limitMetrics[l.metric] ?? null,
-    },
-    {
-      key: "status",
-      header: "Status",
-      render: (l) => {
-        if (!l.active) return <span className="rs-tag">Paused</span>;
-        const val = limitMetrics[l.metric];
-        if (val === null || val === undefined) return <span className="rs-tag">N/A</span>;
-        const b = breachById.get(l.limitId);
-        if (!b) return <span className="rs-tag rs-tag--up">OK</span>;
-        return (
-          <span className={b.severity === "breach" ? "rs-tag rs-tag--down" : "rs-tag rs-tag--accent"}>
-            {b.severity === "breach" ? "BREACH" : "WARN"}
-          </span>
-        );
-      },
-      sortValue: (l) => (!l.active ? "paused" : breachById.has(l.limitId) ? "breach" : "ok"),
-    },
-    {
-      key: "actions",
-      header: "",
-      render: (l) => (
-        <div className="rs-actions">
-          <Button onClick={() => void toggleLimit(l)}>{l.active ? "Pause" : "Enable"}</Button>
-          <Button onClick={() => void deleteLimit(l)}>Delete</Button>
-        </div>
-      ),
-    },
-  ];
-
   const ar = data.actualRisk;
   const fs = data.factorSnapshot;
   const st = data.structure;
@@ -397,6 +191,7 @@ export default function Overview({ options }: FeaturePageProps) {
           <Button onClick={() => setSubpage("FACTOR")}>Factor Model</Button>
           <Button onClick={() => setSubpage("STRESS")}>Stress Tests</Button>
           <Button onClick={() => setSubpage("LIQ")}>Liquidity</Button>
+          <Button onClick={() => openCommand("LIMITS", { mode: "tab" })}>Limits</Button>
           <Button primary onClick={() => openCommand("IC", { mode: "tab" })}>IC Dashboard</Button>
         </div>
       </div>
@@ -570,10 +365,13 @@ export default function Overview({ options }: FeaturePageProps) {
 
           {breaches.length > 0 && (
             <div className="rs-card">
-              <h3 className="rs-card__title">Active Limit Alerts ({breaches.length})</h3>
+              <div className="rs-head">
+                <h3 className="rs-card__title">Active Limit Alerts ({breaches.length})</h3>
+                <Button onClick={() => openCommand("LIMITS", { mode: "tab" })}>Manage Limits</Button>
+              </div>
               {breaches.map((b) => (
                 <div key={b.limitId} className="rs-note">
-                  <span className="rs-tag">{limitScopeOf(b.metric) === "testing" ? "TESTING" : "ACTUAL"}</span>{" "}
+                  <span className="rs-tag">{limitScopeOf(b.metric) === "testing" ? "HIST" : "ACTUAL"}</span>{" "}
                   <span className={b.severity === "breach" ? "rs-tag rs-tag--down" : "rs-tag rs-tag--accent"}>
                     {b.severity.toUpperCase()}
                   </span>{" "}
@@ -607,140 +405,6 @@ export default function Overview({ options }: FeaturePageProps) {
           </div>
         </>
       )}
-
-      <div className="rs-card">
-        <h3 className="rs-card__title">Actual Portfolio Limits ({actualLimits.length})</h3>
-        <p className="rs-note">Live mandate limits on realised NAV performance, exposures, concentration, cash, and beta.</p>
-        {actualLimits.length > 0 ? (
-          <DataTable
-            label="Actual portfolio limits"
-            columns={limitCols}
-            rows={actualLimits}
-            rowKey={(l) => l.limitId}
-            exportCsv="risk-limits-actual"
-          />
-        ) : (
-          <p className="rs-note">No actual portfolio limits configured yet. Use a preset or add one below.</p>
-        )}
-
-        <div className="rs-actions">
-          <span className="rs-group__label">Actual Presets</span>
-          {ACTUAL_PRESETS.slice(0, 5).map((p) => (
-            <Button key={p.name} onClick={() => void applyPreset(p)}>+ {p.name}</Button>
-          ))}
-        </div>
-
-        <div className="rs-controls">
-          <TextField
-            label="Actual limit name"
-            value={limitName}
-            onChange={setLimitName}
-            placeholder="e.g. Actual DD Cap"
-            maxLength={100}
-          />
-          <Select
-            label="Metric"
-            value={limitMetric}
-            onChange={(v) => {
-              const m = v as RiskLimitMetric;
-              setLimitMetric(m);
-              setLimitThreshold(String(RISK_LIMIT_METRICS[m].defaultThreshold));
-            }}
-            options={ACTUAL_METRIC_OPTIONS}
-          />
-          <NumberField
-            label="Threshold"
-            value={limitThreshold}
-            onChange={setLimitThreshold}
-            placeholder="10"
-            allowNegative
-          />
-          <Select
-            label="Severity"
-            value={limitSeverity}
-            onChange={(v) => setLimitSeverity(v as RiskLimitSeverity)}
-            options={SEVERITY_OPTIONS}
-          />
-          <TextField
-            label="Note"
-            value={limitNote}
-            onChange={setLimitNote}
-            placeholder="Optional policy note"
-            maxLength={500}
-          />
-          <Button primary onClick={() => void createScopedLimit("actual")}>
-            Add Actual Limit
-          </Button>
-        </div>
-        {formMsg && <FormMessage kind={formMsg.kind}>{formMsg.text}</FormMessage>}
-      </div>
-
-      <div className="rs-card">
-        <h3 className="rs-card__title">Historical &amp; Model Testing Limits ({testingLimits.length})</h3>
-        <p className="rs-note">Backward-looking historical simulation tests (VaR, backcast drawdown) and ADV liquidation checks, separate from actual NAV limits.</p>
-        {testingLimits.length > 0 ? (
-          <DataTable
-            label="Historical and model testing limits"
-            columns={limitCols}
-            rows={testingLimits}
-            rowKey={(l) => l.limitId}
-            exportCsv="risk-limits-testing"
-          />
-        ) : (
-          <p className="rs-note">No historical or model testing limits configured yet.</p>
-        )}
-
-        <div className="rs-actions">
-          <span className="rs-group__label">Testing Presets</span>
-          {TESTING_PRESETS.map((p) => (
-            <Button key={p.name} onClick={() => void applyPreset(p)}>+ {p.name}</Button>
-          ))}
-        </div>
-
-        <div className="rs-controls">
-          <TextField
-            label="Testing limit name"
-            value={testName}
-            onChange={setTestName}
-            placeholder="e.g. 1D VaR Test <= 3%"
-            maxLength={100}
-          />
-          <Select
-            label="Testing metric"
-            value={testMetric}
-            onChange={(v) => {
-              const m = v as RiskLimitMetric;
-              setTestMetric(m);
-              setTestThreshold(String(RISK_LIMIT_METRICS[m].defaultThreshold));
-            }}
-            options={TESTING_METRIC_OPTIONS}
-          />
-          <NumberField
-            label="Threshold"
-            value={testThreshold}
-            onChange={setTestThreshold}
-            placeholder="3"
-            allowNegative
-          />
-          <Select
-            label="Severity"
-            value={testSeverity}
-            onChange={(v) => setTestSeverity(v as RiskLimitSeverity)}
-            options={SEVERITY_OPTIONS}
-          />
-          <TextField
-            label="Note"
-            value={testNote}
-            onChange={setTestNote}
-            placeholder="Optional test note"
-            maxLength={500}
-          />
-          <Button onClick={() => void createScopedLimit("testing")}>
-            Add Testing Limit
-          </Button>
-        </div>
-        {testMsg && <FormMessage kind={testMsg.kind}>{testMsg.text}</FormMessage>}
-      </div>
     </div>
   );
 }

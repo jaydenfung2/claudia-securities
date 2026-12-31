@@ -147,7 +147,7 @@ try {
   }
 
   await checkScreen("HELP", "HELP", async () => {
-    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "DATA", "BRIEF", "PNL", "IDEA", "REPORT", "LIB", "MEET", "IC", "HUB", "VALS", "DIFF", "CREDIT", "COMM", "VOL", "CORR"]) {
+    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "DATA", "LIMITS", "BRIEF", "PNL", "IDEA", "REPORT", "LIB", "MEET", "IC", "HUB", "VALS", "DIFF", "CREDIT", "COMM", "VOL", "CORR"]) {
       await page.getByText(cmd, { exact: false }).first().waitFor({ timeout: 10_000 });
     }
     const filter = page.getByRole("searchbox", { name: "Filter commands" });
@@ -358,8 +358,7 @@ try {
 
   await checkScreen("RISK Overview", "RISK", async () => {
     await page.getByText("Portfolio Risk & Mandate Monitor", { exact: false }).first().waitFor({ timeout: 10_000 });
-    await page.getByText("Actual Portfolio Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
-    await page.getByText("Historical & Model Testing Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Limits", exact: true }).waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("ATTR Summary", "ATTR", async () => {
@@ -526,6 +525,44 @@ try {
     await page.getByText("Data Consolidation & Reconciliation", { exact: false }).first().waitFor({ timeout: 15_000 });
   });
 
+  await checkScreen("DATA Check Logs", "DATA LOGS", async () => {
+    await page.getByText("Local Device Check Logs", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("LIMITS All + D1 Roundtrip", "LIMITS", async () => {
+    await page.getByText("Risk & Mandate Limits", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.getByText("Actual Portfolio Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("Historical & Model Testing Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
+    const status = await page.evaluate(async () => {
+      const create = await fetch("/api/risk/limits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "E2E Actual DD Cap",
+          metric: "actual_drawdown_pct",
+          threshold: 10,
+          severity: "breach",
+          note: "E2E LIMITS check",
+        }),
+      });
+      if (!create.ok) return `POST ${create.status}`;
+      const created = await create.json();
+      const id = created?.limit?.limitId;
+      if (!id) return "missing limitId";
+      const del = await fetch(`/api/risk/limits/${encodeURIComponent(id)}`, { method: "DELETE" });
+      return del.ok ? "ok" : `DELETE ${del.status}`;
+    });
+    if (status !== "ok") throw new Error(`LIMITS D1 roundtrip failed: ${status}`);
+  });
+
+  await checkScreen("LIMITS Actual", "LIMITS ACTUAL", async () => {
+    await page.getByText("Actual Portfolio Limits", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("LIMITS Historical", "LIMITS HIST", async () => {
+    await page.getByText("Historical & Model Testing Limits", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
   await checkScreen("IDEA Pipeline + D1 Roundtrip", "IDEA", async () => {
     await page.getByText("Idea", { exact: false }).first().waitFor({ timeout: 10_000 });
     const status = await page.evaluate(async () => {
@@ -598,32 +635,21 @@ try {
     await page.getByRole("button", { name: "Download Weekly PDF" }).waitFor({ timeout: 5_000 });
   });
 
-  await checkScreen("IC Separated Limit Sections", "IC", async () => {
+  await checkScreen("IC Limit Subpage", "IC LIMIT", async () => {
     await page.getByText("Actual Mandate Limits", { exact: false }).first().waitFor({ timeout: 15_000 });
     await page.getByText("Historical & Model Testing Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
-  await checkScreen("RISK Expanded Limit D1 Roundtrip", "IC", async () => {
-    const status = await page.evaluate(async () => {
-      const create = await fetch("/api/risk/limits", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: "E2E Actual DD Cap",
-          metric: "actual_drawdown_pct",
-          threshold: 10,
-          severity: "breach",
-          note: "E2E migration check",
-        }),
-      });
-      if (!create.ok) return `POST ${create.status}`;
-      const created = await create.json();
-      const id = created?.limit?.limitId;
-      if (!id) return "missing limitId";
-      const del = await fetch(`/api/risk/limits/${encodeURIComponent(id)}`, { method: "DELETE" });
-      return del.ok ? "ok" : `DELETE ${del.status}`;
-    });
-    if (status !== "ok") throw new Error(`Expanded risk_limits D1 roundtrip failed: ${status}`);
+  await checkScreen("IC Factors Subpage", "IC FACTORS", async () => {
+    await page.getByText("Windowed Sharpe", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("IC Open Subpage", "IC OPEN", async () => {
+    await page.getByText("PM escalations", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("IC History Subpage", "IC HISTORY", async () => {
+    await page.getByText("Closed escalations", { exact: false }).first().waitFor({ timeout: 15_000 });
   });
 
   await checkScreen("CREDIT Spreads", "CREDIT", async () => {

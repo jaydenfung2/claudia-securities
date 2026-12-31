@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useApi, usePortfolio, type Position, type SyncSecurity } from "@shared/api";
 import { todayUk } from "@shared/format";
 import { refreshPrices, usePrices } from "@shared/market";
@@ -6,6 +6,7 @@ import {
   Button,
   DataTable,
   EmptyState,
+  FormMessage,
   LoadingRows,
   TickerLink,
   useOpenCommand,
@@ -14,11 +15,13 @@ import {
   type Column,
 } from "@shared/ui";
 import { runDataReconciliation, type ReconCheckSummary, type ReconFinding } from "../dataHealth";
+import { appendCheckLog } from "../localCheckLog";
 import "../data.css";
 
 export default function Reconcile() {
   const setSubpage = useSetSubpage();
   const openCommand = useOpenCommand();
+  const [msg, setMsg] = useState<{ kind: "success" | "info"; text: string } | null>(null);
   const pf = usePortfolio();
   const posPath = pf.portfolio ? `/api/portfolio/${encodeURIComponent(pf.portfolio.portfolioId)}/positions` : null;
   const posRes = useApi<Position[]>(posPath);
@@ -122,11 +125,28 @@ export default function Reconcile() {
           </div>
         </div>
         <div className="dt-actions">
+          <Button
+            onClick={() => {
+              appendCheckLog({
+                kind: "recon",
+                outcome: report.issueCount > 0 ? "error" : report.warnCount > 0 ? "warn" : "ok",
+                summary: `Reconciled ${report.checks.length} checks (${report.issueCount} issue, ${report.warnCount} warn).`,
+                details: report.findings.length > 0 ? report.findings.slice(0, 5).map((f) => f.summary).join(" | ") : null,
+                durationMs: null,
+              });
+              setMsg({ kind: "success", text: "Recorded reconciliation check in local device logs." });
+            }}
+          >
+            Log Recon Check
+          </Button>
           <Button onClick={() => void refreshPrices({ force: true })}>Refresh Quotes</Button>
           <Button onClick={() => setSubpage("")}>Data Health</Button>
           <Button onClick={() => setSubpage("PRICING")}>Pricing</Button>
+          <Button onClick={() => setSubpage("LOGS")}>Check Logs</Button>
         </div>
       </div>
+
+      {msg && <FormMessage kind={msg.kind}>{msg.text}</FormMessage>}
 
       <div className="dt-strip">
         <div className="dt-cell">

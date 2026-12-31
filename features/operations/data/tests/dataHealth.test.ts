@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { FxRate, Position, Quote, SyncSecurity } from "@shared/api";
 import { buildPricingRows, runDataReconciliation } from "../dataHealth";
+import dataManifest from "../manifest";
+import { appendCheckLog, clearCheckLogs, loadCheckLogs } from "../localCheckLog";
 
 function sec(overrides: Partial<SyncSecurity>): SyncSecurity {
   return {
@@ -99,5 +101,45 @@ describe("DATA health and reconciliation", () => {
     expect(report.findings.some((f) => f.checkId === "dup_securities" && f.symbol === "CCC")).toBe(true);
     expect(report.findings.some((f) => f.checkId === "inactive_open" && f.symbol === "BBB")).toBe(true);
     expect(report.findings.some((f) => f.checkId === "stale_manual" && f.symbol === "DDD")).toBe(true);
+  });
+
+  it("registers DATA LOGS subpage and persists capped per-device check logs locally", () => {
+    expect(Object.hasOwn(dataManifest.subpages, "LOGS")).toBe(true);
+
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+
+    expect(loadCheckLogs(mockStorage)).toEqual([]);
+    appendCheckLog({ kind: "probe", outcome: "ok", summary: "First", details: null, durationMs: 120 }, mockStorage);
+    appendCheckLog({ kind: "sync", outcome: "warn", summary: "Second", details: "Slow", durationMs: 450 }, mockStorage);
+
+    const logs = loadCheckLogs(mockStorage);
+    expect(logs).toHaveLength(2);
+    expect(logs[0]?.summary).toBe("Second");
+    expect(logs[1]?.summary).toBe("First");
+    expect(logs[0]?.checkedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    for (let i = 0; i < 105; i++) {
+      appendCheckLog({ kind: "quotes", outcome: "ok", summary: `Run ${i}`, details: null, durationMs: 50 }, mockStorage);
+    }
+    const capped = loadCheckLogs(mockStorage);
+    expect(capped).toHaveLength(100);
+    expect(capped[0]?.summary).toBe("Run 104");
+
+    // Malformed JSON recovers gracefully
+    store.set("claudia:data-health-logs:v1", "{bad-json");
+    expect(loadCheckLogs(mockStorage)).toEqual([]);
+
+    appendCheckLog({ kind: "cache", outcome: "ok", summary: "Cleared", details: null, durationMs: 10 }, mockStorage);
+    clearCheckLogs(mockStorage);
+    expect(loadCheckLogs(mockStorage)).toEqual([]);
   });
 });

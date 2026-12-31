@@ -1,6 +1,7 @@
 ﻿import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { mockFetch, PORTFOLIO, signIn } from "@shared/testing/mockFetch";
+import icManifest from "../manifest";
 import Committee from "../pages/Committee";
 
 afterEach(() => {
@@ -93,4 +94,30 @@ it("separates Actual Mandate Limits from Historical & Model Testing Limits on Ov
   expect(screen.getByText("Historical & Model Testing Limits")).toBeTruthy();
   expect(screen.getByText("Actual DD <= 10%")).toBeTruthy();
   expect(screen.getByText("Hist VaR <= 3%")).toBeTruthy();
+});
+
+it("registers IC OVERVIEW, LIMIT, FACTORS, OPEN, and HISTORY subpages", () => {
+  expect(Object.hasOwn(icManifest.subpages, "")).toBe(true);
+  expect(Object.hasOwn(icManifest.subpages, "OVERVIEW")).toBe(true);
+  expect(Object.hasOwn(icManifest.subpages, "LIMIT")).toBe(true);
+  expect(Object.hasOwn(icManifest.subpages, "FACTORS")).toBe(true);
+  expect(Object.hasOwn(icManifest.subpages, "OPEN")).toBe(true);
+  expect(Object.hasOwn(icManifest.subpages, "HISTORY")).toBe(true);
+});
+
+it("keeps IC read-only for limits even for pm users and links to LIMITS", async () => {
+  signIn("pm");
+  mockFetch([
+    ["GET /api/portfolio/p1/positions", []],
+    ["GET /api/portfolio/p1/trades", []],
+    ["GET /api/portfolio", PORTFOLIO],
+    ["GET /api/risk/limits", { limits: [] }],
+    ["GET /api/meet", { items: [] }],
+  ]);
+  render(<Committee />);
+  await screen.findByText("Investment committee report");
+  fireEvent.click(screen.getByRole("button", { name: "Limit" }));
+  expect(screen.getAllByRole("button", { name: /Manage Limits/i }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: "Add Actual Limit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add Testing Limit" })).toBeNull();
 });

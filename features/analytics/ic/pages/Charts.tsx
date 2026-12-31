@@ -13,7 +13,7 @@ export function Chart({
   const max = Math.max(0.01, ...bars.map((row) => Math.abs(row.value)));
   return (
     <section className="ic-chart">
-      <h3 className="ic-chart__title">{title}</h3>
+      <h3 className="rs-card__title">{title}</h3>
       {bars.map(({ name, value }, index) => (
         <div className="ic-bar" key={index}>
           <span title={name}>{name}</span>
