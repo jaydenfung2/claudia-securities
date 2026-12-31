@@ -4,11 +4,11 @@
 // the owner can sign later with npm run app:release.
 // Mac builds universal (Apple Silicon and Intel) by default. Add --native to build for this Mac only (local testing).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopDir, keyFile, promptHidden, pubkeyFile, root, srcTauri, tauri } from "./_util.mjs";
-import { updateExperimentalShortcuts } from "./experimental-shortcuts.mjs";
+import { installBinaryInPlace, updateExperimentalShortcuts } from "./experimental-shortcuts.mjs";
 
 const native = process.argv.includes("--native");
 const experimental = process.argv.includes("--experimental");
@@ -96,25 +96,29 @@ if (experimental && process.platform === "win32" && process.env.LOCALAPPDATA) {
     const installedExe = join(installDir, "claudia-securities.exe");
     const pendingExe = join(installDir, "claudia-securities.pending.exe");
     const pendingStamp = join(installDir, ".pending-stamp.json");
+    const stampPath = join(installDir, ".build-stamp.json");
+    const versionStr = String(pkg.version ?? "0.0.0");
     try {
-      copyFileSync(builtExe, installedExe);
-      writeFileSync(join(installDir, ".build-stamp.json"), stampJson);
-      if (existsSync(pendingExe)) rmSync(pendingExe, { force: true });
-      if (existsSync(pendingStamp)) rmSync(pendingStamp, { force: true });
-      console.log(`Updated installed binary at ${installedExe}`);
-    } catch (err) {
-      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-      if (code === "EBUSY" || code === "EPERM") {
-        try {
-          copyFileSync(builtExe, pendingExe);
-          writeFileSync(pendingStamp, stampJson);
-          console.warn("Claudia Securities Experimental is currently open. Staged update at claudia-securities.pending.exe; close and relaunch to swap automatically.");
-        } catch (stageErr) {
-          console.warn(`Could not stage claudia-securities.pending.exe: ${stageErr instanceof Error ? stageErr.message : String(stageErr)}`);
-        }
+      const outcome = installBinaryInPlace({
+        srcExe: builtExe,
+        destExe: installedExe,
+        stampPath,
+        stampJson,
+        pendingExe,
+        pendingStamp,
+      });
+      if (outcome.mode === "copied") {
+        console.log(`Updated installed binary at ${installedExe}`);
+      } else if (outcome.mode === "swapped-live") {
+        console.log(`Updated claudia-securities.exe in place while Experimental is open; close and relaunch to run v${versionStr}.`);
+      } else if (outcome.mode === "staged") {
+        console.warn("Claudia Securities Experimental is currently open. Staged update at claudia-securities.pending.exe; close and relaunch to swap automatically.");
       } else {
-        console.warn(`Could not update installed experimental binary: ${err instanceof Error ? err.message : String(err)}`);
+        const msg = outcome.error instanceof Error ? outcome.error.message : String(outcome.error ?? "unknown error");
+        console.warn(`Could not update installed experimental binary: ${msg}`);
       }
+    } catch (err) {
+      console.warn(`Could not update installed experimental binary: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     const pinnedExe = join(installDir, "Claudia-Securities-Experimental.exe");

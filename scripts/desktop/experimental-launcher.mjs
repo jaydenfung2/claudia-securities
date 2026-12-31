@@ -2,10 +2,11 @@
 // Usage:
 //   node scripts/desktop/experimental-launcher.mjs [--gui] [--apply-update] [--build-only]
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cleanupOldExperimentalBinaries, installBinaryInPlace } from "./experimental-shortcuts.mjs";
 
 const thisFile = fileURLToPath(import.meta.url);
 const defaultRepoDir = resolve(dirname(thisFile), "..", "..");
@@ -54,39 +55,6 @@ function launchDetached(exePath) {
   child.unref();
 }
 
-function sleepSync(ms) {
-  const sab = new SharedArrayBuffer(4);
-  const ia = new Int32Array(sab);
-  Atomics.wait(ia, 0, 0, ms);
-}
-
-function copyWithRetry(src, dest, attempts = 12, delayMs = 300) {
-  let lastErr;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      copyFileSync(src, dest);
-      return;
-    } catch (err) {
-      lastErr = err;
-      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-      if ((code === "EBUSY" || code === "EPERM") && i < attempts - 1) {
-        sleepSync(delayMs);
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastErr;
-}
-
-function removeIfExists(filePath) {
-  try {
-    if (existsSync(filePath)) rmSync(filePath, { force: true });
-  } catch {
-    // Non-fatal cleanup
-  }
-}
-
 function stampMatches(stamp, head, pkgVersion) {
   if (!stamp || typeof stamp !== "object") return false;
   if (head !== "unknown" && stamp.commit !== head) return false;
@@ -94,12 +62,13 @@ function stampMatches(stamp, head, pkgVersion) {
   return true;
 }
 
+function makeStampJson(commit, version) {
+  return JSON.stringify({ commit, version, builtAt: new Date().toISOString() }, null, 2);
+}
+
 function writeStamp(file, commit, version) {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(
-    file,
-    JSON.stringify({ commit, version, builtAt: new Date().toISOString() }, null, 2),
-  );
+  writeFileSync(file, makeStampJson(commit, version));
 }
 
 function checkForUpdate(repoDir) {
@@ -165,20 +134,22 @@ function tryFastInstall(repoDir, status) {
     if (!existsSync(cand.exe)) continue;
     if (!stampMatches(cand.stamp, status.head, status.pkgVersion)) continue;
     try {
-      mkdirSync(installDir, { recursive: true });
-      copyWithRetry(cand.exe, appExe);
-      writeStamp(stampPath, cand.stamp.commit, cand.stamp.version);
-      removeIfExists(pendingExe);
-      removeIfExists(pendingStampPath);
-      console.log(`Applied ${cand.label}: v${cand.stamp.version} (${String(cand.stamp.commit).slice(0, 7)})`);
-      return true;
-    } catch (err) {
-      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-      if (code === "EBUSY" || code === "EPERM") {
-        console.warn(`Could not swap ${cand.label} because Claudia Securities Experimental is still running.`);
-      } else {
-        console.warn(`Could not apply ${cand.label}: ${err instanceof Error ? err.message : String(err)}`);
+      const outcome = installBinaryInPlace({
+        srcExe: cand.exe,
+        destExe: appExe,
+        stampPath,
+        stampJson: makeStampJson(cand.stamp.commit, cand.stamp.version),
+        pendingExe,
+        pendingStamp: pendingStampPath,
+      });
+      if (outcome.mode === "copied" || outcome.mode === "swapped-live") {
+        console.log(`Applied ${cand.label}: v${cand.stamp.version} (${String(cand.stamp.commit).slice(0, 7)})`);
+        return true;
       }
+      console.warn(`Could not swap ${cand.label} because Claudia Securities Experimental is still running.`);
+      return false;
+    } catch (err) {
+      console.warn(`Could not apply ${cand.label}: ${err instanceof Error ? err.message : String(err)}`);
       return false;
     }
   }
@@ -223,31 +194,35 @@ function performUpdate(repoDir, status) {
   const commit = headAfter.status === 0 ? headAfter.stdout.trim() : status.head;
   const pkgAfter = readJson(join(repoDir, "package.json"));
   const version = pkgAfter && typeof pkgAfter.version === "string" ? pkgAfter.version : status.pkgVersion;
+  const stampJson = makeStampJson(commit, version);
   writeStamp(repoBuiltStampPath, commit, version);
 
   try {
-    copyWithRetry(builtExe, appExe);
-    writeStamp(stampPath, commit, version);
-    removeIfExists(pendingExe);
-    removeIfExists(pendingStampPath);
-    console.log(`Installed Claudia Securities Experimental v${version} (${commit.slice(0, 7)})`);
-    return true;
-  } catch (err) {
-    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-    if (code === "EBUSY" || code === "EPERM") {
-      try {
-        copyFileSync(builtExe, pendingExe);
-        writeStamp(pendingStampPath, commit, version);
-        console.warn("Claudia Securities Experimental is open. Staged update for instant install on next launch.");
-      } catch {
-        console.warn("Could not overwrite the installed binary because Claudia Securities Experimental is open. Close it and relaunch to update.");
-      }
-    } else {
-      console.error(`Could not install updated binary: ${err instanceof Error ? err.message : String(err)}`);
+    const outcome = installBinaryInPlace({
+      srcExe: builtExe,
+      destExe: appExe,
+      stampPath,
+      stampJson,
+      pendingExe,
+      pendingStamp: pendingStampPath,
+    });
+    if (outcome.mode === "copied" || outcome.mode === "swapped-live") {
+      console.log(`Installed Claudia Securities Experimental v${version} (${commit.slice(0, 7)})`);
+      return true;
     }
+    if (outcome.mode === "staged") {
+      console.warn("Claudia Securities Experimental is open. Staged update for instant install on next launch.");
+      return false;
+    }
+    console.warn("Could not overwrite the installed binary because Claudia Securities Experimental is open. Close it and relaunch to update.");
+    return false;
+  } catch (err) {
+    console.error(`Could not install updated binary: ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }
+
+cleanupOldExperimentalBinaries(installDir);
 
 const config = readJson(configPath);
 const repoDir = config && typeof config.repoDir === "string" && existsSync(config.repoDir) ? config.repoDir : defaultRepoDir;
