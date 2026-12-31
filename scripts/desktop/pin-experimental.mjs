@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { root, srcTauri } from "./_util.mjs";
+import { updateExperimentalShortcuts } from "./experimental-shortcuts.mjs";
 
 const skipBuild = process.argv.includes("--skip-build");
 const installDir =
@@ -108,32 +109,8 @@ internal static class Program
     rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  // Update the Start Menu shortcut so pinning from Start Menu uses the permanent launcher.
-  if (process.env.APPDATA) {
-    const shortcutPath = join(
-      process.env.APPDATA,
-      "Microsoft",
-      "Windows",
-      "Start Menu",
-      "Programs",
-      "Claudia Securities Experimental.lnk",
-    );
-    const psEscape = (s) => s.replace(/'/g, "''");
-    const psScript =
-      `$ws = New-Object -ComObject WScript.Shell; ` +
-      `$sc = $ws.CreateShortcut('${psEscape(shortcutPath)}'); ` +
-      `$sc.TargetPath = '${psEscape(pinnedExe)}'; ` +
-      `$sc.WorkingDirectory = '${psEscape(installDir)}'; ` +
-      `$sc.IconLocation = '${psEscape(iconPath)},0'; ` +
-      `$sc.Description = 'Claudia Securities Experimental (auto-updating launcher)'; ` +
-      `$sc.Save()`;
-    const scRes = spawnSync("powershell.exe", ["-NoProfile", "-Command", psScript], { stdio: "inherit" });
-    if (scRes.status === 0) {
-      console.log(`Updated Start Menu shortcut: ${shortcutPath}`);
-    } else {
-      console.warn("Could not update Start Menu shortcut. You can pin the executable directly.");
-    }
-  }
+  // Update both Start Menu and Desktop shortcuts so pinning from either uses the permanent launcher.
+  updateExperimentalShortcuts({ installDir, pinnedExe, iconPath });
 } else {
   console.log(`Launcher config ready. Run: node "${launcherScript}"`);
 }

@@ -4,10 +4,11 @@
 // the owner can sign later with npm run app:release.
 // Mac builds universal (Apple Silicon and Intel) by default. Add --native to build for this Mac only (local testing).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { desktopDir, keyFile, promptHidden, pubkeyFile, root, srcTauri, tauri } from "./_util.mjs";
+import { updateExperimentalShortcuts } from "./experimental-shortcuts.mjs";
 
 const native = process.argv.includes("--native");
 const experimental = process.argv.includes("--experimental");
@@ -77,26 +78,49 @@ if (result.status !== 0) process.exit(result.status ?? 1);
 
 if (experimental && process.platform === "win32" && process.env.LOCALAPPDATA) {
   const installDir = join(process.env.LOCALAPPDATA, "Claudia Securities Experimental");
-  const builtExe = join(srcTauri, "target", targetDir, "claudia-securities.exe");
-  if (existsSync(installDir) && existsSync(builtExe)) {
+  const builtDir = join(srcTauri, "target", targetDir);
+  const builtExe = join(builtDir, "claudia-securities.exe");
+  if (existsSync(builtExe)) {
+    const rev = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
+    const commit = rev.status === 0 ? rev.stdout.trim() : "unknown";
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const stampJson = JSON.stringify(
+      { commit, version: String(pkg.version ?? "0.0.0"), builtAt: new Date().toISOString() },
+      null,
+      2,
+    );
+    // Always stamp the repo build output so the launcher can fast-install it without rebuilding.
+    writeFileSync(join(builtDir, ".experimental-build-stamp.json"), stampJson);
+
+    mkdirSync(installDir, { recursive: true });
     const installedExe = join(installDir, "claudia-securities.exe");
+    const pendingExe = join(installDir, "claudia-securities.pending.exe");
+    const pendingStamp = join(installDir, ".pending-stamp.json");
     try {
       copyFileSync(builtExe, installedExe);
-      const rev = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
-      const commit = rev.status === 0 ? rev.stdout.trim() : "unknown";
-      const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-      writeFileSync(
-        join(installDir, ".build-stamp.json"),
-        JSON.stringify({ commit, version: String(pkg.version ?? "0.0.0"), builtAt: new Date().toISOString() }, null, 2),
-      );
+      writeFileSync(join(installDir, ".build-stamp.json"), stampJson);
+      if (existsSync(pendingExe)) rmSync(pendingExe, { force: true });
+      if (existsSync(pendingStamp)) rmSync(pendingStamp, { force: true });
       console.log(`Updated installed binary at ${installedExe}`);
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
       if (code === "EBUSY" || code === "EPERM") {
-        console.warn("Could not replace claudia-securities.exe because the app is currently open. Close it and relaunch to update.");
+        try {
+          copyFileSync(builtExe, pendingExe);
+          writeFileSync(pendingStamp, stampJson);
+          console.warn("Claudia Securities Experimental is currently open. Staged update at claudia-securities.pending.exe; close and relaunch to swap automatically.");
+        } catch (stageErr) {
+          console.warn(`Could not stage claudia-securities.pending.exe: ${stageErr instanceof Error ? stageErr.message : String(stageErr)}`);
+        }
       } else {
         console.warn(`Could not update installed experimental binary: ${err instanceof Error ? err.message : String(err)}`);
       }
+    }
+
+    const pinnedExe = join(installDir, "Claudia-Securities-Experimental.exe");
+    const iconPath = join(srcTauri, "icons-experimental", "icon.ico");
+    if (existsSync(pinnedExe)) {
+      updateExperimentalShortcuts({ installDir, pinnedExe, iconPath });
     }
   }
 }
