@@ -1,6 +1,6 @@
 import "./ui.css";
 
-/** One line with what failed and a Retry button. Details on hover. */
+/** One line with what failed, visible details when provided, and a Retry button. */
 export function ErrorState({
   message,
   details,
@@ -10,9 +10,13 @@ export function ErrorState({
   details?: string;
   onRetry?: () => void;
 }) {
+  const showDetails = Boolean(details && details.trim() && details.trim() !== message.trim());
   return (
     <div className="ui-state ui-state--error" role="alert" title={details}>
-      <span>{message}</span>
+      <div className="ui-state__body">
+        <span>{message}</span>
+        {showDetails && <span className="ui-state__details">{details}</span>}
+      </div>
       {onRetry && (
         <button type="button" className="ui-button" onClick={onRetry}>
           Retry

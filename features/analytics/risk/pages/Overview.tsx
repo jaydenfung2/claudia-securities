@@ -29,6 +29,7 @@ import {
   type RiskLimitMetric,
   type RiskLimitPreset,
   type RiskLimitSeverity,
+  type WindowedPerfRow,
 } from "../types";
 import { fmtGbp, fmtPct, useRiskData } from "../useRiskData";
 
@@ -400,7 +401,7 @@ export default function Overview({ options }: FeaturePageProps) {
                 <span className="rs-cell__value">{fmtGbp(summary.navGbp)}</span>
               </div>
               <div className="rs-cell">
-                <span className="rs-cell__label">Current Sharpe (Actual)</span>
+                <span className="rs-cell__label">Overall Sharpe (Actual)</span>
                 <span className={`rs-cell__value${ar.sharpe !== null ? (ar.sharpe >= 0 ? " rs-up" : " rs-down") : ""}`}>
                   {ar.sharpe !== null ? ar.sharpe.toFixed(2) : "—"}
                 </span>
@@ -446,6 +447,28 @@ export default function Overview({ options }: FeaturePageProps) {
                 </span>
               </div>
             </div>
+          </div>
+
+          <div className="rs-card">
+            <h3 className="rs-card__title">Windowed Sharpe &amp; Alpha (Actual NAV vs {ar.benchmarkSymbol})</h3>
+            <DataTable<WindowedPerfRow>
+              label="Windowed Sharpe and alpha"
+              columns={[
+                { key: "label", header: "Window", render: (r) => <strong>{r.label}</strong> },
+                { key: "obs", header: "Obs", numeric: true, render: (r) => `${r.observations}d` },
+                { key: "ret", header: "Return %", numeric: true, render: (r) => <span className={r.returnPct !== null ? (r.returnPct >= 0 ? "rs-up" : "rs-down") : "rs-muted"}>{fmtPct(r.returnPct, 2, true)}</span> },
+                { key: "bench", header: "Bench %", numeric: true, render: (r) => fmtPct(r.benchmarkReturnPct, 2, true) },
+                { key: "active", header: "Active %", numeric: true, render: (r) => <span className={r.activeReturnPct !== null ? (r.activeReturnPct >= 0 ? "rs-up" : "rs-down") : "rs-muted"}>{fmtPct(r.activeReturnPct, 2, true)}</span> },
+                { key: "vol", header: "Ann. Vol %", numeric: true, render: (r) => fmtPct(r.annualVolPct, 1) },
+                { key: "sharpe", header: "Sharpe", numeric: true, render: (r) => <strong className={r.sharpe !== null ? (r.sharpe >= 0 ? "rs-up" : "rs-down") : "rs-muted"}>{r.sharpe !== null ? r.sharpe.toFixed(2) : "—"}</strong> },
+                { key: "sortino", header: "Sortino", numeric: true, render: (r) => (r.sortino !== null ? r.sortino.toFixed(2) : "—") },
+                { key: "alpha", header: "Alpha (Ann.)", numeric: true, render: (r) => <span className={r.alphaAnnPct !== null ? (r.alphaAnnPct >= 0 ? "rs-up" : "rs-down") : "rs-muted"}>{fmtPct(r.alphaAnnPct, 2, true)}</span> },
+                { key: "dd", header: "Max DD %", numeric: true, render: (r) => <span className="rs-down">{fmtPct(r.maxDrawdownPct, 2)}</span> },
+              ]}
+              rows={data.windowedPerf}
+              rowKey={(r) => r.window}
+              exportCsv="risk-windowed-sharpe"
+            />
           </div>
 
           <div className="rs-card">

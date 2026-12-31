@@ -101,17 +101,18 @@ function Report({ reload }: { reload: () => void }) {
   );
 
   const items = escalations(meetings.data?.items ?? []);
-  const error = report.error ?? meetings.error?.message;
-  const pending = report.pending || data.loading || data.historyLoading || meetings.loading;
+  const coreError = report.error;
+  const meetError = meetings.error?.message ?? null;
+  const pending = report.pending || data.loading || data.historyLoading;
 
   useWindowStatus({
     source: "IC / RISK / MEET",
     rows: rows.length + items.length,
     updatedAt: meetings.updatedAt,
-    stale: Boolean(error || report.incompletePrices),
+    stale: Boolean(coreError || meetError || report.incompletePrices),
   });
 
-  if (error) return <ErrorState message="Committee report unavailable" details={error} onRetry={reload} />;
+  if (coreError) return <ErrorState message="Committee report unavailable" details={coreError} onRetry={reload} />;
   if (pending) return <LoadingRows rows={6} />;
 
   const breachCount = rows.filter((r) => r.status === "Breach").length;
@@ -130,7 +131,7 @@ function Report({ reload }: { reload: () => void }) {
   const stats: [string, string][] = [
     ["NAV", fmtGbp(complete ? navGbp : null)],
     ["Gross / Net", `${fmtPct(complete ? summary.grossExposurePct : null, 0)} / ${fmtPct(complete ? summary.netExposurePct : null, 0, true)}`],
-    ["Current Sharpe", actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"],
+    ["Overall Sharpe", actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"],
     ["Current Alpha (Ann.)", actualRisk.alphaAnnPct !== null ? fmtPct(actualRisk.alphaAnnPct, 2, true) : "—"],
     ["Current DD (Actual)", actualRisk.currentDrawdownPct !== null ? fmtPct(actualRisk.currentDrawdownPct, 2) : "—"],
     ["Actual Ann. Vol", actualRisk.annualVolPct !== null ? fmtPct(actualRisk.annualVolPct, 1) : "—"],
@@ -357,13 +358,46 @@ function Report({ reload }: { reload: () => void }) {
               <div className="rs-cell"><span className="rs-cell__label">Observations</span><span className="rs-cell__value">{actualRisk.observations}d</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Actual Return</span><span className="rs-cell__value">{fmtPct(actualRisk.totalReturnPct, 2, true)}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Benchmark ({actualRisk.benchmarkSymbol})</span><span className="rs-cell__value">{fmtPct(actualRisk.benchmarkReturnPct, 2, true)}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Current Sharpe</span><span className="rs-cell__value">{actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"}</span></div>
+              <div className="rs-cell"><span className="rs-cell__label">Overall Sharpe</span><span className="rs-cell__value">{actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Current Alpha (Ann.)</span><span className="rs-cell__value">{fmtPct(actualRisk.alphaAnnPct, 2, true)}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Sortino</span><span className="rs-cell__value">{actualRisk.sortino !== null ? actualRisk.sortino.toFixed(2) : "—"}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Calmar</span><span className="rs-cell__value">{actualRisk.calmar !== null ? actualRisk.calmar.toFixed(2) : "—"}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Info Ratio</span><span className="rs-cell__value">{actualRisk.infoRatio !== null ? actualRisk.infoRatio.toFixed(2) : "—"}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Tracking Error</span><span className="rs-cell__value">{fmtPct(actualRisk.trackingErrorPct, 2)}</span></div>
               <div className="rs-cell"><span className="rs-cell__label">Win Rate</span><span className="rs-cell__value">{fmtPct(actualRisk.winRatePct, 1)}</span></div>
+            </div>
+            <h4 className="rs-card__title">Windowed Sharpe &amp; Alpha (vs {actualRisk.benchmarkSymbol})</h4>
+            <div className="ic-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Window</th>
+                    <th className="ic-num">Obs</th>
+                    <th className="ic-num">Return %</th>
+                    <th className="ic-num">Bench %</th>
+                    <th className="ic-num">Active %</th>
+                    <th className="ic-num">Vol %</th>
+                    <th className="ic-num">Sharpe</th>
+                    <th className="ic-num">Alpha (Ann.)</th>
+                    <th className="ic-num">Max DD %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.windowedPerf.map((r) => (
+                    <tr key={r.window}>
+                      <td><strong>{r.label}</strong></td>
+                      <td className="ic-num">{r.observations}d</td>
+                      <td className="ic-num">{fmtPct(r.returnPct, 2, true)}</td>
+                      <td className="ic-num">{fmtPct(r.benchmarkReturnPct, 2, true)}</td>
+                      <td className="ic-num">{fmtPct(r.activeReturnPct, 2, true)}</td>
+                      <td className="ic-num">{fmtPct(r.annualVolPct, 1)}</td>
+                      <td className="ic-num"><strong>{r.sharpe !== null ? r.sharpe.toFixed(2) : "—"}</strong></td>
+                      <td className="ic-num">{fmtPct(r.alphaAnnPct, 2, true)}</td>
+                      <td className="ic-num">{fmtPct(r.maxDrawdownPct, 2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             {factorSnapshot ? (
               <div className="ic-table">
@@ -552,7 +586,11 @@ function Report({ reload }: { reload: () => void }) {
         )}
 
         {tab !== "Limits" && tab !== "Perf & Factors" && (
-          <Referrals key={tab} items={tab === "History" ? history : items} history={tab === "History"} reload={meetings.reload} />
+          meetError ? (
+            <ErrorState message="PM escalations unavailable" details={meetError} onRetry={meetings.reload} />
+          ) : (
+            <Referrals key={tab} items={tab === "History" ? history : items} history={tab === "History"} reload={meetings.reload} />
+          )
         )}
       </article>
     </div>

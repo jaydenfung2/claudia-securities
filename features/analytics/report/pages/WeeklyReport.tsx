@@ -19,7 +19,7 @@ import {
 } from "@shared/portfolio/valuation";
 import { fixedFxToGbp } from "@features/analytics/pnl/pnlMath";
 import { MARKET_PROXIES, resolveSectorEtf } from "@features/analytics/risk/factorMath";
-import { computeFactorAttribution } from "@features/analytics/attr/factorAttrMath";
+import { computeFactorPnl } from "@features/analytics/pnl/factorPnlMath";
 import {
   Button,
   EmptyState,
@@ -299,45 +299,34 @@ export default function WeeklyReport() {
   );
 
   const factorPnlBreakdown = useMemo(() => {
-    const equities = valuation.openPositions.filter((p) => !p.isCash && p.side !== "FLAT");
-    if (equities.length === 0) return null;
+    if (trades.length === 0) return null;
     const proxy = (MARKET_PROXIES as readonly string[]).includes(benchmarkSymbol) ? benchmarkSymbol : "SPY";
-    const riskPos = equities.map((p) => ({
-      symbol: p.symbol.toUpperCase(),
-      name: p.name,
-      exchange: p.exchange,
-      sector: sectorBySymbol[p.symbol.toUpperCase()] ?? null,
-      currency: p.currency,
-      quantity: p.quantity,
-      priceLocal: p.livePriceLocal,
-      marketValueGbp: p.marketValueGbp,
-    }));
-    const pSeries: Record<string, { date: string; close: number }[]> = {};
-    for (const p of equities) pSeries[p.symbol.toUpperCase()] = (posBarsBySecId[p.securityId] ?? []).map((b) => ({ date: b.date, close: b.close }));
     const fSeries: Record<string, { date: string; close: number }[]> = {};
-    for (const [k, bars] of Object.entries(factorBarsBySymbol)) fSeries[k.toUpperCase()] = bars.map((b) => ({ date: b.date, close: b.close }));
-
-    const attr = computeFactorAttribution({
-      positions: riskPos,
-      positionSeries: pSeries,
+    for (const [k, bars] of Object.entries(factorBarsBySymbol)) {
+      fSeries[k.toUpperCase()] = bars.map((b) => ({ date: b.date, close: b.close }));
+    }
+    const res = computeFactorPnl({
+      windowKey: "1W",
+      refDateIso: toDate,
+      trades,
+      posBarsBySecId,
+      fxBarsByCcy,
+      quotes: prices.quotes,
+      liveFx: prices.fx,
       factorSeries: fSeries,
+      sectorBySymbol,
       navGbp: valuation.totalNavGbp,
       marketProxy: proxy as "SPY" | "VTI" | "QQQ",
       enabledMacros: ["rates", "usd", "credit"],
-      period: "CUSTOM",
-      customFrom: fromDate,
-      customTo: toDate,
     });
-    if (attr.periodObs === 0) return null;
-    const localTotal = movers.reduce((s, m) => s + m.localPnlGbp, 0);
-    const scale = Math.abs(attr.totalReturnPct) > 1e-6 ? localTotal / attr.totalReturnPct : valuation.totalNavGbp / 100;
+    if (res.observations === 0) return null;
     return {
-      marketPnlGbp: attr.marketContribPct * scale,
-      industryPnlGbp: attr.industryContribPct * scale,
-      macroPnlGbp: attr.macroContribPct * scale,
-      alphaPnlGbp: attr.alphaPct * scale,
+      marketPnlGbp: res.marketPnlGbp,
+      industryPnlGbp: res.industryPnlGbp,
+      macroPnlGbp: res.macroPnlGbp,
+      alphaPnlGbp: res.alphaPnlGbp,
     };
-  }, [valuation.openPositions, valuation.totalNavGbp, benchmarkSymbol, sectorBySymbol, posBarsBySecId, factorBarsBySymbol, fromDate, toDate, movers]);
+  }, [trades, posBarsBySecId, fxBarsByCcy, prices.quotes, prices.fx, valuation.totalNavGbp, benchmarkSymbol, sectorBySymbol, factorBarsBySymbol, toDate]);
 
   const report = useMemo(
     () =>

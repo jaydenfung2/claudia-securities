@@ -8,6 +8,7 @@ import {
   type LimitMetrics,
   type LiquidityRow,
   type LiquidityTier,
+  type PerfWindowKey,
   type PortfolioStructureMetrics,
   type PositionRiskRow,
   type RiskLimit,
@@ -17,6 +18,7 @@ import {
   type StressResult,
   type StressScenario,
   type VarCvar,
+  type WindowedPerfRow,
 } from "./types";
 
 const TRADING_DAYS = 252;
@@ -950,6 +952,88 @@ export function computeActualPerformanceRisk(
     benchmarkSymbol,
     benchmarkReturnPct,
   };
+}
+
+const PERF_WINDOWS: readonly { key: PerfWindowKey; label: string }[] = [
+  { key: "1W", label: "1W" },
+  { key: "1M", label: "1M" },
+  { key: "3M", label: "3M" },
+  { key: "YTD", label: "YTD" },
+  { key: "1Y", label: "1Y" },
+  { key: "ALL", label: "Overall" },
+];
+
+function perfWindowCutoff(key: PerfWindowKey, endDate: string): string | null {
+  if (key === "ALL") return null;
+  const ms = Date.parse(`${endDate}T00:00:00Z`);
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  if (key === "YTD") return `${d.getUTCFullYear()}-01-01`;
+  const days = key === "1W" ? 7 : key === "1M" ? 30 : key === "3M" ? 91 : 365;
+  return new Date(ms - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/**
+ * Computes actual realised Sharpe, alpha, vol, return, and max drawdown across standard
+ * trailing windows (`1W`, `1M`, `3M`, `YTD`, `1Y`, and `Overall`).
+ */
+export function computeWindowedPerformanceMetrics(
+  navCurve: readonly { date: string; navGbp: number }[],
+  benchmarkBars: readonly DailyClosePoint[],
+  benchmarkSymbol: string,
+  riskFreeAnnual = DEFAULT_RISK_FREE_RATE,
+): WindowedPerfRow[] {
+  const sorted = navCurve
+    .filter((p) => Number.isFinite(p.navGbp) && p.navGbp > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.date))
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const endDate = sorted.at(-1)?.date ?? "";
+
+  return PERF_WINDOWS.map(({ key, label }) => {
+    if (sorted.length < 2) {
+      return {
+        window: key,
+        label,
+        observations: 0,
+        returnPct: null,
+        benchmarkReturnPct: null,
+        activeReturnPct: null,
+        annualVolPct: null,
+        sharpe: null,
+        sortino: null,
+        alphaAnnPct: null,
+        maxDrawdownPct: null,
+      };
+    }
+    const cutoff = perfWindowCutoff(key, endDate);
+    let sliced = sorted;
+    if (cutoff) {
+      let prior: (typeof sorted)[number] | null = null;
+      const inside: typeof sorted = [];
+      for (const pt of sorted) {
+        if (pt.date < cutoff) prior = pt;
+        else inside.push(pt);
+      }
+      sliced = prior ? [prior, ...inside] : inside;
+    }
+    const r = computeActualPerformanceRisk(sliced, benchmarkBars, benchmarkSymbol, riskFreeAnnual);
+    return {
+      window: key,
+      label,
+      observations: r.observations,
+      returnPct: r.totalReturnPct,
+      benchmarkReturnPct: r.benchmarkReturnPct,
+      activeReturnPct:
+        r.totalReturnPct !== null && r.benchmarkReturnPct !== null
+          ? r.totalReturnPct - r.benchmarkReturnPct
+          : null,
+      annualVolPct: r.annualVolPct,
+      sharpe: r.sharpe,
+      sortino: r.sortino,
+      alphaAnnPct: r.alphaAnnPct,
+      maxDrawdownPct: r.maxDrawdownPct,
+    };
+  });
 }
 
 /** Computes portfolio concentration, short exposure, cash buffer, effective N, and diversification ratio. */

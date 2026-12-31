@@ -213,30 +213,6 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
               <span className="rs-cell__label">Unrealised (AVCO)</span>
               <span className="rs-cell__value">{fmtSignedGbp(decomp.unrealisedGbp)}</span>
             </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Current Sharpe</span>
-              <span className="rs-cell__value">
-                {data.actualRisk?.sharpe !== null && data.actualRisk?.sharpe !== undefined
-                  ? data.actualRisk.sharpe.toFixed(2)
-                  : "—"}
-              </span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Current Alpha (Ann.)</span>
-              <span
-                className={`rs-cell__value${
-                  data.actualRisk?.alphaAnnPct !== null && data.actualRisk?.alphaAnnPct !== undefined
-                    ? data.actualRisk.alphaAnnPct >= 0
-                      ? " rs-up"
-                      : " rs-down"
-                    : ""
-                }`}
-              >
-                {data.actualRisk?.alphaAnnPct !== null && data.actualRisk?.alphaAnnPct !== undefined
-                  ? formatPct(data.actualRisk.alphaAnnPct, { signed: true })
-                  : "—"}
-              </span>
-            </div>
           </div>
 
           {data.anyTruncated && (

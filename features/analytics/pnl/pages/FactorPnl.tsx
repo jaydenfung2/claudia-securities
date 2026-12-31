@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
-import { formatPct, formatTimestamp } from "@shared/format";
+import { formatMoney, formatPct, formatTimestamp, todayUk } from "@shared/format";
 import {
   MACRO_FACTOR_META,
   MARKET_PROXIES,
@@ -9,7 +9,6 @@ import {
   type MarketProxy,
 } from "@features/analytics/risk/factorMath";
 import { useFactorSeries } from "@features/analytics/risk/useRiskData";
-import type { DailyClosePoint } from "@features/analytics/risk/types";
 import {
   Button,
   DataTable,
@@ -48,48 +47,58 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
   );
 
   const data = usePnlData(windowKey, ticker);
-  const decomp = data.decomp;
 
   const factorSyms = useMemo(() => {
     const syms = new Set<string>([marketProxy]);
-    for (const r of decomp?.rows ?? []) {
-      syms.add(resolveSectorEtf(r.sector, null));
+    for (const sec of Object.values(data.sectorsBySymbol)) {
+      syms.add(resolveSectorEtf(sec ?? null, null));
     }
     for (const key of enabledMacros) {
       for (const s of MACRO_FACTOR_META[key].symbols) syms.add(s);
     }
     return [...syms];
-  }, [marketProxy, decomp, enabledMacros]);
+  }, [marketProxy, data.sectorsBySymbol, enabledMacros]);
 
   const factorState = useFactorSeries(factorSyms, 252);
 
-  const positionSeries = useMemo(() => {
-    const map: Record<string, DailyClosePoint[]> = {};
-    for (const r of decomp?.rows ?? []) {
-      const bars = data.histByListing[r.listingId]?.bars ?? [];
-      if (bars.length > 0) {
-        map[r.symbol.toUpperCase()] = bars.map((b) => ({ date: b.date, close: b.close }));
-      }
-    }
-    return map;
-  }, [decomp, data.histByListing]);
-
   const result = useMemo(() => {
-    if (!decomp) return null;
+    if (data.trades.length === 0) return null;
+    const filteredTrades = ticker
+      ? data.trades.filter((t) => t.symbol.trim().toUpperCase() === ticker.trim().toUpperCase())
+      : data.trades;
+    if (filteredTrades.length === 0) return null;
     return computeFactorPnl({
       windowKey,
-      decomp,
-      positionSeries,
+      refDateIso: todayUk(),
+      trades: filteredTrades,
+      posBarsBySecId: data.posBarsBySecId,
+      fxBarsByCcy: data.fxHistByCcy,
+      quotes: data.quotes,
+      liveFx: data.fxLive,
       factorSeries: factorState.series,
-      navGbp: data.valuation?.totalNavGbp ?? decomp.totalMarketValueGbp,
+      sectorBySymbol: data.sectorsBySymbol,
+      navGbp: data.valuation?.totalNavGbp ?? 0,
       marketProxy,
       enabledMacros,
     });
-  }, [windowKey, decomp, positionSeries, factorState.series, data.valuation?.totalNavGbp, marketProxy, enabledMacros]);
+  }, [
+    windowKey,
+    ticker,
+    data.trades,
+    data.posBarsBySecId,
+    data.fxHistByCcy,
+    data.quotes,
+    data.fxLive,
+    data.sectorsBySymbol,
+    data.valuation?.totalNavGbp,
+    factorState.series,
+    marketProxy,
+    enabledMacros,
+  ]);
 
   useWindowStatus({
-    source: `Factor P&L (${windowKey} · ${marketProxy}${factorState.loading ? " · loading factors..." : ""})`,
-    rows: result?.driverRows.length ?? null,
+    source: `Factor P&L day-by-day (${windowKey} · ${marketProxy}${factorState.loading ? " · loading factors..." : ""})`,
+    rows: result?.stockRows.length ?? null,
     updatedAt: data.updatedAt,
     stale: data.anyStale,
   });
@@ -107,10 +116,10 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     { key: "kind", header: "Type", sortValue: (r) => r.kind, render: (r) => <span className="rs-tag">{r.kind}</span> },
     {
       key: "beta",
-      header: "Beta",
+      header: "Avg β",
       numeric: true,
-      sortValue: (r) => r.beta,
-      render: (r) => (r.beta !== null ? `${r.beta.toFixed(2)}x` : <span className="rs-muted">—</span>),
+      sortValue: (r) => r.avgBeta,
+      render: (r) => (r.avgBeta !== null ? `${r.avgBeta.toFixed(2)}x` : <span className="rs-muted">—</span>),
     },
     {
       key: "fret",
@@ -152,9 +161,20 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
   ];
 
   const stockCols: Column<StockFactorPnlRow>[] = [
-    { key: "symbol", header: "Ticker", sortValue: (r) => r.symbol, render: (r) => <TickerLink symbol={r.symbol} /> },
+    {
+      key: "symbol",
+      header: "Ticker",
+      sortValue: (r) => r.symbol,
+      render: (r) => (
+        <span className="rs-actions">
+          <TickerLink symbol={r.symbol} />
+          {r.closed && <span className="rs-tag">CLOSED</span>}
+        </span>
+      ),
+    },
     { key: "etf", header: "Sector ETF", sortValue: (r) => r.sectorEtf, render: (r) => r.sectorEtf },
-    { key: "wt", header: "Wt %", numeric: true, sortValue: (r) => r.weightPct, render: (r) => `${r.weightPct.toFixed(1)}%` },
+    { key: "heldDays", header: "Held Days", numeric: true, sortValue: (r) => r.heldDays, render: (r) => `${r.heldDays}d` },
+    { key: "avgExp", header: "Avg Exp", numeric: true, sortValue: (r) => r.avgExposureGbp, render: (r) => formatMoney(r.avgExposureGbp, "GBP") },
     { key: "mkt", header: "Market", numeric: true, sortValue: (r) => r.marketPnlGbp, render: (r) => fmtSignedGbp(r.marketPnlGbp) },
     { key: "ind", header: "Industry", numeric: true, sortValue: (r) => r.industryPnlGbp, render: (r) => fmtSignedGbp(r.industryPnlGbp) },
     { key: "mac", header: "Macro", numeric: true, sortValue: (r) => r.macroPnlGbp, render: (r) => fmtSignedGbp(r.macroPnlGbp) },
@@ -177,15 +197,14 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     },
   ];
 
-  const ar = data.actualRisk;
-
   return (
     <div className="page">
       <div className="rs-head">
         <div>
-          <h2 className="rs-head__title">Factor P&amp;L Attribution — {windowKey}</h2>
+          <h2 className="rs-head__title">Factor P&amp;L Attribution — {windowKey}{ticker ? ` (${ticker})` : ""}</h2>
           <span className="rs-head__sub">
-            {data.portfolioName ?? "Portfolio"} · Orthogonalised Market + Industry + Macro + Selection Alpha + FX reconciled to GBP P&amp;L
+            {data.portfolioName ?? "Portfolio"} · Day-by-day holdings replay (includes closed trades, zero attribution before buy)
+            {result?.fromDate && result?.toDate ? ` · ${result.fromDate} to ${result.toDate}` : ""}
             {data.updatedAt ? ` · ${formatTimestamp(data.updatedAt)}` : ""}
           </span>
         </div>
@@ -219,18 +238,24 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
 
       {data.loading || (factorState.loading && !result?.observations) ? (
         <LoadingRows rows={8} />
-      ) : data.error && !decomp ? (
+      ) : data.error && !result ? (
         <ErrorState message="Could not load Factor P&L." details={data.error} onRetry={data.reload} />
-      ) : !decomp || decomp.rows.length === 0 ? (
-        <EmptyState>No active non-cash positions found. Book a trade in TRADE to inspect factor P&amp;L drivers.</EmptyState>
-      ) : !result || result.observations === 0 ? (
-        <EmptyState>Insufficient aligned factor price history for the {windowKey} window. Try a longer window or click Refresh.</EmptyState>
+      ) : !result || result.stockRows.length === 0 ? (
+        <EmptyState>
+          {ticker
+            ? `No held days for ${ticker} during the ${windowKey} window.`
+            : "No positions held during this window. Book a trade in TRADE or try a wider window."}
+        </EmptyState>
       ) : (
         <>
           <div className="rs-strip">
             <div className="rs-cell">
               <span className="rs-cell__label">Total P&amp;L ({windowKey})</span>
               <span className="rs-cell__value">{fmtSignedGbp(result.totalPnlGbp)}</span>
+            </div>
+            <div className="rs-cell">
+              <span className="rs-cell__label">Local Asset P&amp;L</span>
+              <span className="rs-cell__value">{fmtSignedGbp(result.localPnlGbp)}</span>
             </div>
             <div className="rs-cell">
               <span className="rs-cell__label">Factor-Driven P&amp;L</span>
@@ -245,29 +270,23 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
               <span className="rs-cell__value">{fmtSignedGbp(result.fxPnlGbp)}</span>
             </div>
             <div className="rs-cell">
-              <span className="rs-cell__label">Current Sharpe</span>
-              <span className="rs-cell__value">{ar?.sharpe !== null && ar?.sharpe !== undefined ? ar.sharpe.toFixed(2) : "—"}</span>
+              <span className="rs-cell__label">Cross Term</span>
+              <span className="rs-cell__value">{fmtSignedGbp(result.crossPnlGbp)}</span>
             </div>
             <div className="rs-cell">
-              <span className="rs-cell__label">Current Alpha (Ann.)</span>
-              <span className={`rs-cell__value${ar?.alphaAnnPct !== null && ar?.alphaAnnPct !== undefined ? (ar.alphaAnnPct >= 0 ? " rs-up" : " rs-down") : ""}`}>
-                {ar?.alphaAnnPct !== null && ar?.alphaAnnPct !== undefined ? formatPct(ar.alphaAnnPct, { signed: true }) : "—"}
-              </span>
+              <span className="rs-cell__label">Avg Market Beta ({result.marketProxy})</span>
+              <span className="rs-cell__value">{result.avgMarketBeta !== null ? `${result.avgMarketBeta.toFixed(2)}x` : "—"}</span>
             </div>
             <div className="rs-cell">
-              <span className="rs-cell__label">Market Beta ({result.marketProxy})</span>
-              <span className="rs-cell__value">{result.marketBeta !== null ? `${result.marketBeta.toFixed(2)}x` : "—"}</span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Model R²</span>
-              <span className="rs-cell__value">{result.r2 !== null ? `${(result.r2 * 100).toFixed(1)}%` : "—"}</span>
+              <span className="rs-cell__label">Active Days / Names</span>
+              <span className="rs-cell__value">{result.observations}d / {result.stockRows.length}</span>
             </div>
           </div>
 
           {chartData.length > 0 && (
             <DivergingBarChart
-              title={`Where P&L Came From — Factor & FX Drivers (${windowKey})`}
-              source={`Orthogonalised vs ${result.marketProxy} · ${result.observations} trading days`}
+              title={`Where P&L Came From — Day-by-Day Factor & FX Drivers (${windowKey})`}
+              source={`Actual daily carried exposure vs ${result.marketProxy} · ${result.observations} trading days`}
               data={chartData}
               unit="GBP"
             />
@@ -285,12 +304,12 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
           </div>
 
           <div className="rs-card">
-            <h3 className="rs-card__title">Stock-Level Factor vs Selection Alpha P&amp;L</h3>
+            <h3 className="rs-card__title">Per-Security Factor vs Alpha P&amp;L (Open &amp; Closed in Window)</h3>
             <DataTable
               label="Stock factor P&L attribution"
               columns={stockCols}
               rows={result.stockRows}
-              rowKey={(r) => r.symbol}
+              rowKey={(r) => r.securityId}
               exportCsv={`pnl-factor-stocks-${windowKey.toLowerCase()}`}
             />
           </div>

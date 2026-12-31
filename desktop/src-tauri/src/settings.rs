@@ -1,9 +1,11 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Url};
+
+const STABLE_IDENTIFIER: &str = "com.jaydenfung.claudiasecurities";
 
 pub struct SettingsState(pub Mutex<Settings>);
 
@@ -57,14 +59,43 @@ fn path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("settings.json"))
 }
 
-/// Loads saved settings, falling back to defaults when missing or invalid.
-pub fn read(app: &AppHandle) -> Settings {
-    path(app)
+fn read_file(p: &Path) -> Option<Settings> {
+    fs::read_to_string(p)
         .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
         .and_then(|s| s.validated().ok())
-        .unwrap_or_default()
+}
+
+/// Reads settings from `primary`, falling back to `fallback` (sibling stable settings for
+/// experimental builds) before returning `Settings::default()`.
+pub(crate) fn read_from_paths(primary: Option<&Path>, fallback: Option<&Path>) -> Settings {
+    if let Some(p) = primary {
+        if let Some(s) = read_file(p) {
+            return s;
+        }
+    }
+    if let Some(f) = fallback {
+        if let Some(s) = read_file(f) {
+            return s;
+        }
+    }
+    Settings::default()
+}
+
+/// Loads saved settings, falling back to the sibling stable server configuration on
+/// first launch of Experimental so server-backed features (IC, AUDIT, MEET) work cleanly.
+pub fn read(app: &AppHandle) -> Settings {
+    let primary = path(app).ok();
+    let fallback = if app.config().identifier.ends_with(".experimental") {
+        primary
+            .as_ref()
+            .and_then(|p| p.parent())
+            .and_then(|dir| dir.parent())
+            .map(|root| root.join(STABLE_IDENTIFIER).join("settings.json"))
+    } else {
+        None
+    };
+    read_from_paths(primary.as_deref(), fallback.as_deref())
 }
 
 pub fn write(app: &AppHandle, settings: &Settings) -> Result<(), String> {
@@ -74,4 +105,51 @@ pub fn write(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     fs::write(p, json).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("claudia_settings_{label}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn reads_primary_then_sibling_fallback_then_default() {
+        let dir = temp_dir("fallback");
+        let primary = dir.join("experimental").join("settings.json");
+        let fallback = dir.join("stable").join("settings.json");
+        fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        fs::create_dir_all(fallback.parent().unwrap()).unwrap();
+
+        // Both missing -> default localhost
+        let def = read_from_paths(Some(&primary), Some(&fallback));
+        assert_eq!(def.server_url, "http://localhost:5173");
+
+        // Primary missing, fallback exists -> inherits stable URL
+        fs::write(
+            &fallback,
+            r#"{"serverUrl":"https://pm-terminal.claudiasecurities.workers.dev","channel":"stable"}"#,
+        )
+        .unwrap();
+        let from_fb = read_from_paths(Some(&primary), Some(&fallback));
+        assert_eq!(from_fb.server_url, "https://pm-terminal.claudiasecurities.workers.dev");
+
+        // Primary exists -> primary wins
+        fs::write(
+            &primary,
+            r#"{"serverUrl":"https://custom.example.com","channel":"beta"}"#,
+        )
+        .unwrap();
+        let from_pri = read_from_paths(Some(&primary), Some(&fallback));
+        assert_eq!(from_pri.server_url, "https://custom.example.com");
+        assert_eq!(from_pri.channel, "beta");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

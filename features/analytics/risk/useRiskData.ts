@@ -4,8 +4,8 @@ import { fetchCboeQuote, fetchYahooChart, usePrices } from "@shared/market";
 import { fetchAssetProfile, type YahooAssetProfile } from "@shared/market/yahooQuoteSummary";
 import { buildHistoricalPortfolioCurve, effectiveBookedTrades, evaluatePortfolio, type HistoricalCurvePoint, type PortfolioValuation } from "@shared/portfolio/valuation";
 import { computeFactorModel, MARKET_PROXIES, resolveSectorEtf, type MarketProxy } from "./factorMath";
-import { computeActualPerformanceRisk, computePortfolioRisk, computePortfolioStructure } from "./riskMath";
-import type { ActualPerformanceRisk, CurrentFactorSnapshot, DailyClosePoint, PortfolioStructureMetrics, RiskLimit, RiskPositionInput } from "./types";
+import { computeActualPerformanceRisk, computePortfolioRisk, computePortfolioStructure, computeWindowedPerformanceMetrics } from "./riskMath";
+import type { ActualPerformanceRisk, CurrentFactorSnapshot, DailyClosePoint, PortfolioStructureMetrics, RiskLimit, RiskPositionInput, WindowedPerfRow } from "./types";
 
 const HISTORY_TTL_MS = 10 * 60_000;
 const historyCache = new Map<string, { at: number; bars: Bar[] }>();
@@ -146,6 +146,7 @@ export interface RiskDataResult {
   benchmarkSymbol: string;
   actualCurve: HistoricalCurvePoint[];
   actualRisk: ActualPerformanceRisk;
+  windowedPerf: WindowedPerfRow[];
   factorSnapshot: CurrentFactorSnapshot | null;
   structure: PortfolioStructureMetrics;
   unpricedCount: number;
@@ -471,11 +472,13 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
     return { returnSeries: series, adv20BySymbol: adv };
   }, [activePositions, barsBySymbol, lookbackDays, prices.quotes]);
 
-  const { actualCurve, actualRisk } = useMemo(() => {
+  const { actualCurve, actualRisk, windowedPerf } = useMemo(() => {
+    const benchPts = factorSeries[benchmarkSymbol] ?? [];
     if (bookedTrades.length === 0) {
       return {
         actualCurve: [] as HistoricalCurvePoint[],
-        actualRisk: computeActualPerformanceRisk([], factorSeries[benchmarkSymbol] ?? [], benchmarkSymbol),
+        actualRisk: computeActualPerformanceRisk([], benchPts, benchmarkSymbol),
+        windowedPerf: computeWindowedPerformanceMetrics([], benchPts, benchmarkSymbol),
       };
     }
     const posBarsBySecId: Record<string, Bar[]> = { ...closedBarsBySecId };
@@ -486,7 +489,6 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       }
     }
     const dateSet = new Set<string>();
-    const benchPts = factorSeries[benchmarkSymbol] ?? [];
     for (const pt of benchPts) dateSet.add(pt.date);
     for (const bars of Object.values(posBarsBySecId)) {
       for (const b of bars) dateSet.add(b.date);
@@ -504,7 +506,8 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       liveFx: prices.fx,
     });
     const risk = computeActualPerformanceRisk(curve, benchPts, benchmarkSymbol);
-    return { actualCurve: curve, actualRisk: risk };
+    const windowed = computeWindowedPerformanceMetrics(curve, benchPts, benchmarkSymbol);
+    return { actualCurve: curve, actualRisk: risk, windowedPerf: windowed };
   }, [bookedTrades, trades, activePositions, barsBySymbol, closedBarsBySecId, fxBarsByCcy, factorSeries, benchmarkSymbol, port.portfolio?.inceptionDate, port.portfolio?.startingCapital, port.portfolio?.baseCurrency, prices.fx]);
 
   const factorSnapshot = useMemo<CurrentFactorSnapshot | null>(() => {
@@ -570,6 +573,7 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
     benchmarkSymbol,
     actualCurve,
     actualRisk,
+    windowedPerf,
     factorSnapshot,
     structure,
     unpricedCount,

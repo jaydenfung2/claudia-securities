@@ -363,65 +363,130 @@ describe("pnlMath", () => {
     expect(shortAdj.addedSinceDate).toBe("2026-12-10");
   });
 
-  it("reconciles factor P&L drivers exactly to local and total GBP P&L", () => {
+  it("attributes factor P&L day-by-day strictly on held days (mid-window buy & closed position)", () => {
+    const mkBar = (date: string, close: number): Bar => ({ date, open: close, high: close, low: close, close, volume: null });
     const dates: string[] = [];
-    const spy: { date: string; close: number }[] = [];
-    const xlk: { date: string; close: number }[] = [];
-    const tlt: { date: string; close: number }[] = [];
-    const nvda: { date: string; close: number }[] = [];
+    const spyBars: Bar[] = [];
+    const xlkBars: Bar[] = [];
+    const tltBars: Bar[] = [];
+    const nvdaBars: Bar[] = [];
+    const soldBars: Bar[] = [];
+
     let sPx = 100;
     let xPx = 100;
     let tPx = 100;
     let nPx = 100;
+    let oPx = 50;
     for (let i = 0; i < 60; i++) {
+      // Business-ish consecutive dates ending 2026-11-29
       const d = new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10);
       dates.push(d);
-      const rs = Math.sin(i * 0.4) * 0.01 + 0.001;
-      const rx = Math.cos(i * 0.3) * 0.008;
-      const rt = Math.sin(i * 0.2) * 0.005;
-      const rn = 1.4 * rs + 0.5 * rx + 0.002;
+      const rs = Math.sin(i * 0.4) * 0.012 + 0.001;
+      const rx = Math.cos(i * 0.35) * 0.009;
+      const rt = Math.sin(i * 0.25) * 0.005;
+      const rn = 1.4 * rs + 0.4 * rx + 0.0015;
+      const ro = 0.9 * rs - 0.3 * rx + 0.001;
       sPx *= 1 + rs;
       xPx *= 1 + rx;
       tPx *= 1 + rt;
       nPx *= 1 + rn;
-      spy.push({ date: d, close: sPx });
-      xlk.push({ date: d, close: xPx });
-      tlt.push({ date: d, close: tPx });
-      nvda.push({ date: d, close: nPx });
+      oPx *= 1 + ro;
+      spyBars.push(mkBar(d, sPx));
+      xlkBars.push(mkBar(d, xPx));
+      tltBars.push(mkBar(d, tPx));
+      nvdaBars.push(mkBar(d, nPx));
+      soldBars.push(mkBar(d, oPx));
     }
 
-    const decomp = computePnlDecomposition([
-      {
+    const buyDay = dates[56]!; // only held for last 3 days of 1M window
+    const preBuyDay = dates[10]!;
+    const sellDay = dates[40]!; // held early in 1M window (days ~30..40), then fully sold!
+
+    const trades: Trade[] = [
+      mkTrade({
+        tradeId: "t_sold_open",
+        securityId: "s_sold",
+        symbol: "SOLD",
+        exchange: "XNAS",
+        currency: "USD",
+        side: "buy",
+        quantity: "100",
+        price: String(soldBars[10]!.close),
+        fxRate: "0.8",
+        tradeDate: preBuyDay,
+      }),
+      mkTrade({
+        tradeId: "t_sold_close",
+        securityId: "s_sold",
+        symbol: "SOLD",
+        exchange: "XNAS",
+        currency: "USD",
+        side: "sell",
+        quantity: "100",
+        price: String(soldBars[40]!.close),
+        fxRate: "0.8",
+        tradeDate: sellDay,
+      }),
+      mkTrade({
+        tradeId: "t_nvda_late",
         securityId: "s_nvda",
         symbol: "NVDA",
         exchange: "XNAS",
-        listingId: "XNAS:NVDA",
-        name: "NVIDIA",
-        assetClass: "equity",
         currency: "USD",
-        quantity: 100,
-        p0: 100,
-        p1: 112,
-        fx0ToGbp: 0.78,
-        fx1ToGbp: 0.80,
-        sector: "Technology",
-      },
-    ]);
+        side: "buy",
+        quantity: "100",
+        price: String(nvdaBars[56]!.close),
+        fxRate: "0.8",
+        tradeDate: buyDay,
+      }),
+    ];
+
     const res = computeFactorPnl({
       windowKey: "1M",
-      decomp,
-      positionSeries: { NVDA: nvda },
-      factorSeries: { SPY: spy, XLK: xlk, TLT: tlt },
+      refDateIso: dates[59]!,
+      trades,
+      posBarsBySecId: { s_nvda: nvdaBars, s_sold: soldBars },
+      fxBarsByCcy: { USD: { pair: "USDGBP", bars: dates.map((d) => mkBar(d, 0.8)) } },
+      factorSeries: {
+        SPY: spyBars.map((b) => ({ date: b.date, close: b.close })),
+        XLK: xlkBars.map((b) => ({ date: b.date, close: b.close })),
+        TLT: tltBars.map((b) => ({ date: b.date, close: b.close })),
+      },
+      sectorBySymbol: { NVDA: "Technology", SOLD: "Technology" },
       navGbp: 50_000,
       marketProxy: "SPY",
       enabledMacros: ["rates"],
     });
-    expect(res.observations).toBeGreaterThan(0);
+
+    const nvdaRow = res.stockRows.find((r) => r.symbol === "NVDA");
+    const soldRow = res.stockRows.find((r) => r.symbol === "SOLD");
+    expect(nvdaRow).toBeDefined();
+    expect(soldRow).toBeDefined();
+
+    // NVDA was bought on dates[56], so heldDays is far smaller than the full 1M window (~30 days).
+    expect(nvdaRow!.closed).toBe(false);
+    expect(nvdaRow!.heldDays).toBeLessThanOrEqual(4);
+    expect(nvdaRow!.heldDays).toBeGreaterThanOrEqual(3);
+
+    // SOLD was fully exited on dates[40] inside the 1M window, so it MUST appear as closed.
+    expect(soldRow!.closed).toBe(true);
+    expect(soldRow!.heldDays).toBeGreaterThan(5);
+    expect(soldRow!.heldDays).toBeLessThan(20);
+
+    // Exact per-stock additivity: Market + Industry + Macro + Alpha === Local, + FX + Cross === Total
+    for (const r of res.stockRows) {
+      expect(r.marketPnlGbp + r.industryPnlGbp + r.macroPnlGbp + r.alphaPnlGbp).toBeCloseTo(r.localPnlGbp, 6);
+      expect(r.localPnlGbp + r.fxPnlGbp + r.crossPnlGbp).toBeCloseTo(r.totalPnlGbp, 6);
+    }
+
+    // Exact portfolio additivity: sum(stockRows) === totals, sum(driverRows) === totalPnlGbp
+    const sumStocks = res.stockRows.reduce((s, r) => s + r.totalPnlGbp, 0);
+    const sumDrivers = res.driverRows.reduce((s, r) => s + r.pnlGbp, 0);
+    expect(sumStocks).toBeCloseTo(res.totalPnlGbp, 6);
+    expect(sumDrivers).toBeCloseTo(res.totalPnlGbp, 6);
     expect(res.marketPnlGbp + res.industryPnlGbp + res.macroPnlGbp + res.alphaPnlGbp).toBeCloseTo(
-      decomp.localPnlGbp,
+      res.localPnlGbp,
       6,
     );
-    const driverSum = res.driverRows.reduce((s, r) => s + r.pnlGbp, 0);
-    expect(driverSum).toBeCloseTo(decomp.totalPnlGbp, 6);
   });
 });

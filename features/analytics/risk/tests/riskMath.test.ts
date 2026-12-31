@@ -5,6 +5,7 @@ import {
   computeActualPerformanceRisk,
   computeLiquidity,
   computePortfolioRisk,
+  computeWindowedPerformanceMetrics,
   covarianceMatrix,
   evaluateLimits,
   evaluateStress,
@@ -390,6 +391,43 @@ describe("riskMath", () => {
       expect(actual.beta!).toBeGreaterThan(1);
       expect(actual.alphaAnnPct).not.toBeNull();
       expect(actual.benchmarkReturnPct).toBeCloseTo(2, 4);
+    });
+
+    it("computes windowed Sharpe and alpha across 1W, 1M, 3M, YTD, 1Y, and Overall", () => {
+      const curve: { date: string; navGbp: number }[] = [];
+      const bench: DailyClosePoint[] = [];
+      let nav = 100;
+      let bpx = 100;
+      for (let i = 0; i < 400; i++) {
+        const d = new Date(Date.UTC(2025, 10, 1 + i)).toISOString().slice(0, 10);
+        const r = i < 380 ? 0.0005 + Math.sin(i * 0.2) * 0.006 : -0.005 + Math.sin(i * 0.7) * 0.003;
+        const br = 0.0004 + Math.sin(i * 0.2) * 0.005;
+        nav *= 1 + r;
+        bpx *= 1 + br;
+        curve.push({ date: d, navGbp: nav });
+        bench.push({ date: d, close: bpx });
+      }
+
+      const rows = computeWindowedPerformanceMetrics(curve, bench, "SPY", 0.04);
+      expect(rows.map((r) => r.window)).toEqual(["1W", "1M", "3M", "YTD", "1Y", "ALL"]);
+      const overall = rows.find((r) => r.window === "ALL")!;
+      const w1w = rows.find((r) => r.window === "1W")!;
+      expect(overall.label).toBe("Overall");
+      expect(overall.sharpe).not.toBeNull();
+      expect(w1w.sharpe).not.toBeNull();
+      // Last 1W was strictly negative while Overall is positive -> distinct Sharpe values
+      expect(w1w.returnPct!).toBeLessThan(0);
+      expect(overall.returnPct!).toBeGreaterThan(0);
+      expect(w1w.sharpe!).not.toBeCloseTo(overall.sharpe!, 2);
+
+      // Short curve returns nulls gracefully instead of fake numbers
+      const shortRows = computeWindowedPerformanceMetrics(
+        [{ date: "2026-12-30", navGbp: 100 }],
+        bench,
+        "SPY",
+        0.04,
+      );
+      expect(shortRows.every((r) => r.sharpe === null && r.alphaAnnPct === null)).toBe(true);
     });
   });
 });

@@ -251,6 +251,22 @@ export interface ActualPerformanceRisk {
   benchmarkReturnPct: number | null;
 }
 
+export type PerfWindowKey = "1W" | "1M" | "3M" | "YTD" | "1Y" | "ALL";
+
+export interface WindowedPerfRow {
+  window: PerfWindowKey;
+  label: string;
+  observations: number;
+  returnPct: number | null;
+  benchmarkReturnPct: number | null;
+  activeReturnPct: number | null;
+  annualVolPct: number | null;
+  sharpe: number | null;
+  sortino: number | null;
+  alphaAnnPct: number | null;
+  maxDrawdownPct: number | null;
+}
+
 export interface PortfolioStructureMetrics {
   top5ConcentrationPct: number;
   shortExposurePct: number;
