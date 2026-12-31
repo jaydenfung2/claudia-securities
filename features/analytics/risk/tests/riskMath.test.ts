@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignReturns,
   cholesky,
+  computeActualPerformanceRisk,
   computeLiquidity,
   computePortfolioRisk,
   covarianceMatrix,
@@ -302,6 +303,93 @@ describe("riskMath", () => {
       });
       expect(breaches.map((b) => b.limitId)).toEqual(["l1", "l2"]);
       expect(breaches[0]!.excess).toBeCloseTo(7, 4);
+    });
+
+    it("evaluates floor (min) and actual-performance cap limits accurately", () => {
+      const limits: RiskLimit[] = [
+        {
+          limitId: "dd",
+          name: "Actual DD <= 10%",
+          metric: "actual_drawdown_pct",
+          threshold: 10,
+          severity: "breach",
+          active: true,
+          note: null,
+          createdBy: "PM",
+          createdAt: "2025-01-01T00:00:00.000Z",
+          version: 1,
+        },
+        {
+          limitId: "sh",
+          name: "Min Sharpe >= 0.5",
+          metric: "min_sharpe",
+          threshold: 0.5,
+          severity: "warn",
+          active: true,
+          note: null,
+          createdBy: "PM",
+          createdAt: "2025-01-01T00:00:00.000Z",
+          version: 1,
+        },
+        {
+          limitId: "cash",
+          name: "Min Cash >= 5%",
+          metric: "min_cash_pct",
+          threshold: 5,
+          severity: "warn",
+          active: true,
+          note: null,
+          createdBy: "PM",
+          createdAt: "2025-01-01T00:00:00.000Z",
+          version: 1,
+        },
+      ];
+      const breaches = evaluateLimits(limits, {
+        max_weight_pct: null,
+        var_95_pct: null,
+        max_drawdown_pct: null,
+        gross_exposure_pct: null,
+        days_to_liquidate: null,
+        actual_drawdown_pct: 12.5,
+        min_sharpe: 0.2,
+        min_cash_pct: 8,
+      });
+      expect(breaches.map((b) => [b.limitId, b.direction, Number(b.excess.toFixed(2))])).toEqual([
+        ["dd", "max", 2.5],
+        ["sh", "min", 0.3],
+      ]);
+      expect(breaches[1]!.message).toContain("min 0.50");
+    });
+
+    it("computes actual realised Sharpe, drawdown, beta, and Jensen alpha from NAV curve", () => {
+      const curve = [
+        { date: "2026-01-02", navGbp: 100 },
+        { date: "2026-01-03", navGbp: 102 },
+        { date: "2026-01-04", navGbp: 101 },
+        { date: "2026-01-05", navGbp: 105 },
+        { date: "2026-01-06", navGbp: 103 },
+        { date: "2026-01-07", navGbp: 106 },
+        { date: "2026-01-08", navGbp: 104 },
+      ];
+      const bench = [
+        { date: "2026-01-02", close: 100 },
+        { date: "2026-01-03", close: 101 },
+        { date: "2026-01-04", close: 100.5 },
+        { date: "2026-01-05", close: 102 },
+        { date: "2026-01-06", close: 101.5 },
+        { date: "2026-01-07", close: 102.5 },
+        { date: "2026-01-08", close: 102 },
+      ];
+      const actual = computeActualPerformanceRisk(curve, bench, "SPY", 0);
+      expect(actual.observations).toBe(6);
+      expect(actual.totalReturnPct).toBeCloseTo(4, 4);
+      expect(actual.currentDrawdownPct).toBeCloseTo(((106 - 104) / 106) * 100, 3);
+      expect(actual.maxDrawdownPct).toBeCloseTo(((105 - 103) / 105) * 100, 3);
+      expect(actual.sharpe).not.toBeNull();
+      expect(actual.beta).not.toBeNull();
+      expect(actual.beta!).toBeGreaterThan(1);
+      expect(actual.alphaAnnPct).not.toBeNull();
+      expect(actual.benchmarkReturnPct).toBeCloseTo(2, 4);
     });
   });
 });

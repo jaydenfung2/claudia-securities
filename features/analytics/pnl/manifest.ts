@@ -9,11 +9,12 @@ export default defineFeature({
   group: "analytics",
   menuCategory: "Portfolio",
   menuOrder: 15,
-  keywords: ["pnl", "p&l", "profit", "loss", "fx", "sector", "contributors", "detractors", "realised", "unrealised"],
+  keywords: ["pnl", "p&l", "profit", "loss", "factor", "alpha", "sharpe", "fx", "sector", "contributors", "detractors", "realised", "unrealised"],
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {
     "": { title: "Summary", page: () => import("./pages/Summary") },
+    FACTOR: { title: "Factor P&L", page: () => import("./pages/FactorPnl") },
     FX: { title: "FX Breakdown", page: () => import("./pages/FxBreakdown") },
     SECTOR: { title: "Sector", page: () => import("./pages/SectorBreakdown") },
   },
@@ -22,6 +23,8 @@ export default defineFeature({
   },
   examples: [
     "PNL",
+    "PNL FACTOR",
+    "PNL FACTOR window=1M",
     "PL window=MTD",
     "PNL YTD",
     "PNL FX window=QTD",

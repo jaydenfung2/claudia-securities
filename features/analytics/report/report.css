@@ -174,3 +174,32 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.rp-textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 7px 8px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}
+
+.rp-textarea:focus-visible {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.rp-date {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 6px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+}

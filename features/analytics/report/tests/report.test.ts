@@ -7,6 +7,8 @@ import {
   buildMonthlyReturnMatrix,
   buildTearsheetData,
   buildTearsheetFactors,
+  buildWeeklyInvestorReportData,
+  buildWeeklyMarkdown,
   computeCurveRiskStats,
   computeHoldingPeriodMoves,
   computeVar10d,
@@ -430,5 +432,91 @@ describe("reportBuilder", () => {
     expect(moves[0]!.periodPnlGbp).toBeCloseTo(4_000, 4);
     expect(moves[0]!.localPnlGbp).toBeCloseTo(4_000, 4);
     expect(moves[0]!.fxPnlGbp).toBeCloseTo(0, 4);
+  });
+
+  it("computes weekly investor report data filtering trades in window and CAPM alpha", () => {
+    const val = makeValuation();
+    const curve: CurvePoint[] = [
+      { date: "2026-03-01", nav: 100_000, benchmark: 500 },
+      { date: "2026-03-02", nav: 102_000, benchmark: 504 },
+      { date: "2026-03-03", nav: 103_000, benchmark: 506 },
+      { date: "2026-03-04", nav: 105_000, benchmark: 510 },
+      { date: "2026-03-06", nav: 108_000, benchmark: 512 },
+      { date: "2026-03-09", nav: 112_000, benchmark: 515 },
+    ];
+    const weekly = buildWeeklyInvestorReportData({
+      fundName: "Claudia Fund",
+      strategy: "Long/Short",
+      baseCurrency: "GBP",
+      benchmarkSymbol: "SPY",
+      fromDate: "2026-03-04",
+      toDate: "2026-03-10",
+      valuation: val,
+      rawCurve: curve,
+      trades: [
+        {
+          tradeId: "t_old",
+          securityId: "sec_nvda",
+          symbol: "NVDA",
+          exchange: "XNAS",
+          name: "NVIDIA",
+          currency: "USD",
+          side: "buy",
+          quantity: "10",
+          price: "100",
+          fees: "1",
+          tradeDate: "2026-02-15",
+          settleDate: "2026-02-17",
+          status: "booked",
+          supersedes: null,
+          note: "Old trade",
+          fxRate: "0.8",
+          settlementCurrency: "GBP",
+          sizingMode: "shares",
+          execPriceSource: "test",
+          linkedTradeId: null,
+          createdBy: "JF",
+          createdAt: "2026-02-15T12:00:00Z",
+          version: 1,
+        },
+        {
+          tradeId: "t_week",
+          securityId: "sec_nvda",
+          symbol: "NVDA",
+          exchange: "XNAS",
+          name: "NVIDIA",
+          currency: "USD",
+          side: "buy",
+          quantity: "100",
+          price: "110",
+          fees: "5",
+          tradeDate: "2026-03-05",
+          settleDate: "2026-03-07",
+          status: "booked",
+          supersedes: null,
+          note: "Added on dip",
+          fxRate: "0.8",
+          settlementCurrency: "GBP",
+          sizingMode: "shares",
+          execPriceSource: "test",
+          linkedTradeId: null,
+          createdBy: "JF",
+          createdAt: "2026-03-05T12:00:00Z",
+          version: 1,
+        },
+      ],
+      commentaryText: "Strong week for semis.",
+    });
+
+    expect(weekly.activity.tradeCount).toBe(1);
+    expect(weekly.trades[0]!.symbol).toBe("NVDA");
+    expect(weekly.activity.buyNotionalGbp).toBeCloseTo(8_800, 2); // 100 * 110 * 0.8
+    expect(weekly.activity.totalFeesGbp).toBeCloseTo(4, 2); // 5 * 0.8
+    expect(weekly.currentSharpe).not.toBeNull();
+    expect(weekly.currentAlphaAnnPct).not.toBeNull();
+    const md = buildWeeklyMarkdown(weekly);
+    expect(md).toContain("Weekly Investor Report");
+    expect(md).toContain("Added on dip");
+    expect(md).toContain("Strong week for semis.");
   });
 });

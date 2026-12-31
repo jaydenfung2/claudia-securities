@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bar, Trade } from "@shared/api";
+import { computeFactorPnl } from "../factorPnlMath";
 import {
   aggregateBySector,
   computePnlDecomposition,
@@ -360,5 +361,67 @@ describe("pnlMath", () => {
     expect(shortAdj.effectiveP0).toBeCloseTo(12000, 10);
     expect(shortAdj.effectiveFx0).toBe(0.01);
     expect(shortAdj.addedSinceDate).toBe("2026-12-10");
+  });
+
+  it("reconciles factor P&L drivers exactly to local and total GBP P&L", () => {
+    const dates: string[] = [];
+    const spy: { date: string; close: number }[] = [];
+    const xlk: { date: string; close: number }[] = [];
+    const tlt: { date: string; close: number }[] = [];
+    const nvda: { date: string; close: number }[] = [];
+    let sPx = 100;
+    let xPx = 100;
+    let tPx = 100;
+    let nPx = 100;
+    for (let i = 0; i < 60; i++) {
+      const d = new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10);
+      dates.push(d);
+      const rs = Math.sin(i * 0.4) * 0.01 + 0.001;
+      const rx = Math.cos(i * 0.3) * 0.008;
+      const rt = Math.sin(i * 0.2) * 0.005;
+      const rn = 1.4 * rs + 0.5 * rx + 0.002;
+      sPx *= 1 + rs;
+      xPx *= 1 + rx;
+      tPx *= 1 + rt;
+      nPx *= 1 + rn;
+      spy.push({ date: d, close: sPx });
+      xlk.push({ date: d, close: xPx });
+      tlt.push({ date: d, close: tPx });
+      nvda.push({ date: d, close: nPx });
+    }
+
+    const decomp = computePnlDecomposition([
+      {
+        securityId: "s_nvda",
+        symbol: "NVDA",
+        exchange: "XNAS",
+        listingId: "XNAS:NVDA",
+        name: "NVIDIA",
+        assetClass: "equity",
+        currency: "USD",
+        quantity: 100,
+        p0: 100,
+        p1: 112,
+        fx0ToGbp: 0.78,
+        fx1ToGbp: 0.80,
+        sector: "Technology",
+      },
+    ]);
+    const res = computeFactorPnl({
+      windowKey: "1M",
+      decomp,
+      positionSeries: { NVDA: nvda },
+      factorSeries: { SPY: spy, XLK: xlk, TLT: tlt },
+      navGbp: 50_000,
+      marketProxy: "SPY",
+      enabledMacros: ["rates"],
+    });
+    expect(res.observations).toBeGreaterThan(0);
+    expect(res.marketPnlGbp + res.industryPnlGbp + res.macroPnlGbp + res.alphaPnlGbp).toBeCloseTo(
+      decomp.localPnlGbp,
+      6,
+    );
+    const driverSum = res.driverRows.reduce((s, r) => s + r.pnlGbp, 0);
+    expect(driverSum).toBeCloseTo(decomp.totalPnlGbp, 6);
   });
 });

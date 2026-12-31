@@ -147,7 +147,7 @@ try {
   }
 
   await checkScreen("HELP", "HELP", async () => {
-    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "BRIEF", "PNL", "IDEA", "REPORT", "LIB", "MEET", "IC", "HUB", "VALS", "DIFF", "CREDIT", "COMM", "VOL", "CORR"]) {
+    for (const cmd of ["POLY", "HEDGE", "OPTS", "MACRO", "DCF", "ERN", "THESIS", "OWN", "CAL", "RISK", "ATTR", "REBAL", "CORP", "EQS", "BTST", "MON", "ALERT", "FX", "NOTES", "CASH", "AUDIT", "DATA", "BRIEF", "PNL", "IDEA", "REPORT", "LIB", "MEET", "IC", "HUB", "VALS", "DIFF", "CREDIT", "COMM", "VOL", "CORR"]) {
       await page.getByText(cmd, { exact: false }).first().waitFor({ timeout: 10_000 });
     }
     const filter = page.getByRole("searchbox", { name: "Filter commands" });
@@ -357,7 +357,7 @@ try {
   });
 
   await checkScreen("RISK Overview", "RISK", async () => {
-    await page.getByText("Portfolio Risk Overview", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("Portfolio Risk & Mandate Monitor", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("ATTR Summary", "ATTR", async () => {
@@ -504,6 +504,22 @@ try {
     await page.getByText("P&L", { exact: false }).first().waitFor({ timeout: 15_000 });
   });
 
+  await checkScreen("PNL Factor Attribution", "PNL FACTOR", async () => {
+    await page.getByText("Factor P&L Attribution", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("DATA Health Console", "DATA", async () => {
+    await page.getByText("Data Health & Sources Console", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("DATA Pricing Console", "DATA PRICING", async () => {
+    await page.getByText("Pricing Consolidation", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
+  await checkScreen("DATA Reconciliation", "DATA RECON", async () => {
+    await page.getByText("Data Consolidation & Reconciliation", { exact: false }).first().waitFor({ timeout: 15_000 });
+  });
+
   await checkScreen("IDEA Pipeline + D1 Roundtrip", "IDEA", async () => {
     await page.getByText("Idea", { exact: false }).first().waitFor({ timeout: 10_000 });
     const status = await page.evaluate(async () => {
@@ -568,6 +584,35 @@ try {
 
   await checkScreen("REPORT Tearsheet", "REPORT", async () => {
     await page.getByText("Tearsheet", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Download 1-Page PDF" }).waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("REPORT Weekly Investor Report", "REPORT WEEKLY", async () => {
+    await page.getByText("Weekly Investor Report", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Download Weekly PDF" }).waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("RISK Expanded Limit D1 Roundtrip", "IC", async () => {
+    const status = await page.evaluate(async () => {
+      const create = await fetch("/api/risk/limits", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "E2E Actual DD Cap",
+          metric: "actual_drawdown_pct",
+          threshold: 10,
+          severity: "breach",
+          note: "E2E migration check",
+        }),
+      });
+      if (!create.ok) return `POST ${create.status}`;
+      const created = await create.json();
+      const id = created?.limit?.limitId;
+      if (!id) return "missing limitId";
+      const del = await fetch(`/api/risk/limits/${encodeURIComponent(id)}`, { method: "DELETE" });
+      return del.ok ? "ok" : `DELETE ${del.status}`;
+    });
+    if (status !== "ok") throw new Error(`Expanded risk_limits D1 roundtrip failed: ${status}`);
   });
 
   await checkScreen("CREDIT Spreads", "CREDIT", async () => {

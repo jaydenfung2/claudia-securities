@@ -1,20 +1,22 @@
 import { mean, normPdf } from "@shared/math/linalg";
 export { normPdf };
-import type {
-  DailyClosePoint,
-  LimitBreach,
-  LimitMetrics,
-  LiquidityRow,
-  LiquidityTier,
-  PositionRiskRow,
-  RiskLimit,
-  RiskLimitMetric,
-  RiskPositionInput,
-  RiskSummary,
-  StressPositionResult,
-  StressResult,
-  StressScenario,
-  VarCvar,
+import {
+  RISK_LIMIT_METRICS,
+  type ActualPerformanceRisk,
+  type DailyClosePoint,
+  type LimitBreach,
+  type LimitMetrics,
+  type LiquidityRow,
+  type LiquidityTier,
+  type PortfolioStructureMetrics,
+  type PositionRiskRow,
+  type RiskLimit,
+  type RiskPositionInput,
+  type RiskSummary,
+  type StressPositionResult,
+  type StressResult,
+  type StressScenario,
+  type VarCvar,
 } from "./types";
 
 const TRADING_DAYS = 252;
@@ -754,24 +756,255 @@ export function computeLiquidity(
   return rows;
 }
 
-const METRIC_LABELS: Record<RiskLimitMetric, string> = {
-  max_weight_pct: "Max position weight %",
-  var_95_pct: "1D VaR 95% %",
-  max_drawdown_pct: "Max drawdown %",
-  gross_exposure_pct: "Gross exposure %",
-  days_to_liquidate: "Days to liquidate (10% ADV)",
-};
+/**
+ * Computes actual realised performance & risk statistics from the portfolio's cash-adjusted
+ * historical NAV curve (never synthetic data) aligned with an optional benchmark series.
+ */
+export function computeActualPerformanceRisk(
+  navCurve: readonly { date: string; navGbp: number }[],
+  benchmarkBars: readonly DailyClosePoint[],
+  benchmarkSymbol: string,
+  riskFreeAnnual = DEFAULT_RISK_FREE_RATE,
+): ActualPerformanceRisk {
+  const empty: ActualPerformanceRisk = {
+    observations: 0,
+    startDate: null,
+    endDate: null,
+    totalReturnPct: null,
+    annualReturnPct: null,
+    annualVolPct: null,
+    sharpe: null,
+    sortino: null,
+    calmar: null,
+    currentDrawdownPct: null,
+    maxDrawdownPct: null,
+    beta: null,
+    alphaAnnPct: null,
+    trackingErrorPct: null,
+    infoRatio: null,
+    winRatePct: null,
+    downsideDevPct: null,
+    skewness: null,
+    excessKurtosis: null,
+    benchmarkSymbol,
+    benchmarkReturnPct: null,
+  };
 
-/** Evaluates active risk limits against current portfolio metrics and returns breaches/warnings. */
+  const valid = navCurve
+    .filter((p) => Number.isFinite(p.navGbp) && p.navGbp > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.date))
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (valid.length < 2) return empty;
+
+  const first = valid[0]!;
+  const last = valid[valid.length - 1]!;
+  const totalReturnPct = ((last.navGbp - first.navGbp) / first.navGbp) * 100;
+
+  const dailyRets: { date: string; ret: number }[] = [];
+  let peak = valid[0]!.navGbp;
+  let maxDd = 0;
+  for (let i = 1; i < valid.length; i++) {
+    const prev = valid[i - 1]!.navGbp;
+    const cur = valid[i]!.navGbp;
+    if (prev > 0) dailyRets.push({ date: valid[i]!.date, ret: (cur - prev) / prev });
+    if (cur > peak) peak = cur;
+    if (peak > 0) {
+      const dd = ((peak - cur) / peak) * 100;
+      if (dd > maxDd) maxDd = dd;
+    }
+  }
+  const currentDrawdownPct = peak > 0 ? Math.max(0, ((peak - last.navGbp) / peak) * 100) : 0;
+
+  const rets = dailyRets.map((d) => d.ret);
+  const n = rets.length;
+  if (n === 0) return { ...empty, startDate: first.date, endDate: last.date, totalReturnPct, currentDrawdownPct, maxDrawdownPct: maxDd };
+
+  const calDays = Math.max(1, (Date.parse(`${last.date}T00:00:00Z`) - Date.parse(`${first.date}T00:00:00Z`)) / 86_400_000);
+  const annualReturnPct =
+    calDays >= 1 && first.navGbp > 0 && last.navGbp > 0
+      ? ((last.navGbp / first.navGbp) ** (365 / calDays) - 1) * 100
+      : null;
+
+  const mu = mean(rets);
+  const dailyRf = riskFreeAnnual / TRADING_DAYS;
+  let variance = 0;
+  let downsideSq = 0;
+  let wins = 0;
+  for (const r of rets) {
+    const diff = r - mu;
+    variance += diff * diff;
+    const dDiff = Math.min(0, r - dailyRf);
+    downsideSq += dDiff * dDiff;
+    if (r > 0) wins += 1;
+  }
+  const dailyVar = n >= 2 ? variance / (n - 1) : 0;
+  const dailyVol = Math.sqrt(Math.max(0, dailyVar));
+  const annualVolPct = n >= 2 ? dailyVol * Math.sqrt(TRADING_DAYS) * 100 : null;
+  const downsideDaily = Math.sqrt(downsideSq / n);
+  const downsideDevPct = n >= 2 ? downsideDaily * Math.sqrt(TRADING_DAYS) * 100 : null;
+  const sharpe = n >= 2 && dailyVol > 1e-12 ? ((mu - dailyRf) * TRADING_DAYS) / (dailyVol * Math.sqrt(TRADING_DAYS)) : null;
+  const sortino =
+    n >= 2 && downsideDaily > 1e-12 ? ((mu - dailyRf) * TRADING_DAYS) / (downsideDaily * Math.sqrt(TRADING_DAYS)) : null;
+  const calmar = annualReturnPct !== null && maxDd > 1e-9 ? annualReturnPct / maxDd : null;
+  const winRatePct = (wins / n) * 100;
+
+  let skewness: number | null = null;
+  let excessKurtosis: number | null = null;
+  if (n >= 4 && dailyVol > 1e-12) {
+    let m3 = 0;
+    let m4 = 0;
+    for (const r of rets) {
+      const z = (r - mu) / dailyVol;
+      m3 += z * z * z;
+      m4 += z * z * z * z;
+    }
+    skewness = m3 / n;
+    excessKurtosis = m4 / n - 3;
+  }
+
+  // Align against benchmark daily returns for CAPM Beta, Jensen Alpha, Tracking Error, Information Ratio
+  let beta: number | null = null;
+  let alphaAnnPct: number | null = null;
+  let trackingErrorPct: number | null = null;
+  let infoRatio: number | null = null;
+  let benchmarkReturnPct: number | null = null;
+
+  const sortedBench = benchmarkBars
+    .filter((b) => Number.isFinite(b.close) && b.close > 0 && /^\d{4}-\d{2}-\d{2}$/.test(b.date))
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (sortedBench.length >= 2) {
+    const benchRetMap = new Map<string, number>();
+    for (let i = 1; i < sortedBench.length; i++) {
+      const prev = sortedBench[i - 1]!.close;
+      const cur = sortedBench[i]!.close;
+      if (prev > 0) benchRetMap.set(sortedBench[i]!.date, (cur - prev) / prev);
+    }
+    const benchInWindow = sortedBench.filter((b) => b.date >= first.date && b.date <= last.date);
+    if (benchInWindow.length >= 2) {
+      const b0 = benchInWindow[0]!.close;
+      const b1 = benchInWindow[benchInWindow.length - 1]!.close;
+      if (b0 > 0) benchmarkReturnPct = ((b1 - b0) / b0) * 100;
+    }
+
+    const pAligned: number[] = [];
+    const bAligned: number[] = [];
+    for (const d of dailyRets) {
+      const br = benchRetMap.get(d.date);
+      if (br !== undefined && Number.isFinite(br)) {
+        pAligned.push(d.ret);
+        bAligned.push(br);
+      }
+    }
+    if (pAligned.length >= 3) {
+      const mp = mean(pAligned);
+      const mb = mean(bAligned);
+      let cov = 0;
+      let bVar = 0;
+      const activeRets: number[] = [];
+      for (let i = 0; i < pAligned.length; i++) {
+        const dp = pAligned[i]! - mp;
+        const db = bAligned[i]! - mb;
+        cov += dp * db;
+        bVar += db * db;
+        activeRets.push(pAligned[i]! - bAligned[i]!);
+      }
+      if (bVar > 1e-14) {
+        beta = cov / bVar;
+        alphaAnnPct = (mp - dailyRf - beta * (mb - dailyRf)) * TRADING_DAYS * 100;
+      }
+      const mAct = mean(activeRets);
+      let actVar = 0;
+      for (const a of activeRets) {
+        const da = a - mAct;
+        actVar += da * da;
+      }
+      const teDaily = Math.sqrt(Math.max(0, actVar / (activeRets.length - 1)));
+      trackingErrorPct = teDaily * Math.sqrt(TRADING_DAYS) * 100;
+      if (teDaily > 1e-12) {
+        infoRatio = (mAct * TRADING_DAYS) / (teDaily * Math.sqrt(TRADING_DAYS));
+      }
+    }
+  }
+
+  return {
+    observations: n,
+    startDate: first.date,
+    endDate: last.date,
+    totalReturnPct,
+    annualReturnPct,
+    annualVolPct,
+    sharpe,
+    sortino,
+    calmar,
+    currentDrawdownPct,
+    maxDrawdownPct: maxDd,
+    beta,
+    alphaAnnPct,
+    trackingErrorPct,
+    infoRatio,
+    winRatePct,
+    downsideDevPct,
+    skewness,
+    excessKurtosis,
+    benchmarkSymbol,
+    benchmarkReturnPct,
+  };
+}
+
+/** Computes portfolio concentration, short exposure, cash buffer, effective N, and diversification ratio. */
+export function computePortfolioStructure(
+  positions: readonly RiskPositionInput[],
+  navGbp: number,
+  freeCashGbp: number,
+  foreignCashGbp: number,
+  summary: RiskSummary,
+): PortfolioStructureMetrics {
+  const effectiveNav = navGbp > 0 ? navGbp : summary.grossExposureGbp;
+  const absWeights = positions
+    .map((p) => (effectiveNav > 0 ? Math.abs(p.marketValueGbp) / effectiveNav : 0))
+    .sort((a, b) => b - a);
+  const top5ConcentrationPct = absWeights.slice(0, 5).reduce((s, w) => s + w * 100, 0);
+  const shortGbp = positions.filter((p) => p.marketValueGbp < 0).reduce((s, p) => s + Math.abs(p.marketValueGbp), 0);
+  const shortExposurePct = effectiveNav > 0 ? (shortGbp / effectiveNav) * 100 : 0;
+  const netExposureAbsPct = Math.abs(summary.netExposurePct);
+  const cashPct = effectiveNav > 0 ? ((freeCashGbp + foreignCashGbp) / effectiveNav) * 100 : 0;
+  const effectiveN = summary.hhi > 1e-6 ? 10000 / summary.hhi : 0;
+
+  let weightedVol = 0;
+  let hasVol = false;
+  for (const r of summary.positions) {
+    if (r.annualVolPct !== null && Number.isFinite(r.annualVolPct)) {
+      weightedVol += (Math.abs(r.weightPct) / 100) * r.annualVolPct;
+      hasVol = true;
+    }
+  }
+  const diversificationRatio =
+    hasVol && summary.annualVolPct > 1e-9 ? weightedVol / summary.annualVolPct : null;
+
+  return {
+    top5ConcentrationPct,
+    shortExposurePct,
+    netExposureAbsPct,
+    cashPct,
+    effectiveN,
+    diversificationRatio,
+  };
+}
+
+/** Evaluates active risk limits (both max caps and min floors) against current portfolio metrics. */
 export function evaluateLimits(limits: RiskLimit[], metrics: LimitMetrics): LimitBreach[] {
   const breaches: LimitBreach[] = [];
   for (const limit of limits) {
     if (!limit.active) continue;
     const actual = metrics[limit.metric];
     if (actual === null || actual === undefined || !Number.isFinite(actual)) continue;
-    if (actual > limit.threshold) {
-      const excess = actual - limit.threshold;
-      const unit = limit.metric === "days_to_liquidate" ? "d" : "%";
+    const meta = RISK_LIMIT_METRICS[limit.metric];
+    const breached = meta.direction === "min" ? actual < limit.threshold : actual > limit.threshold;
+    if (breached) {
+      const excess = meta.direction === "min" ? limit.threshold - actual : actual - limit.threshold;
+      const cmp = meta.direction === "min" ? "min" : "max";
+      const sign = meta.direction === "min" ? "−" : "+";
       breaches.push({
         limitId: limit.limitId,
         name: limit.name,
@@ -779,8 +1012,9 @@ export function evaluateLimits(limits: RiskLimit[], metrics: LimitMetrics): Limi
         threshold: limit.threshold,
         actual,
         severity: limit.severity,
+        direction: meta.direction,
         excess,
-        message: `${METRIC_LABELS[limit.metric]} is ${actual.toFixed(2)}${unit} (limit ${limit.threshold.toFixed(2)}${unit}, +${excess.toFixed(2)}${unit}).`,
+        message: `${meta.label} is ${actual.toFixed(2)}${meta.unit} (${cmp} ${limit.threshold.toFixed(2)}${meta.unit}, ${sign}${excess.toFixed(2)}${meta.unit}).`,
       });
     }
   }

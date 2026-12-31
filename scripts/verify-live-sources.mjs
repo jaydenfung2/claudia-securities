@@ -57,6 +57,9 @@ async function nativeExternalGet(source, path) {
   } else if (source === "ecb" || source === "boe" || source === "mof-jp" || source === "boc") {
     headers["User-Agent"] = "Claudia Securities";
     headers["Accept"] = "*/*";
+  } else if (source === "yahoo") {
+    headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    headers["Accept"] = "application/json";
   } else if (source === "nasdaq-api") {
     headers["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     headers["Accept"] = "application/json, text/plain, */*";
@@ -336,6 +339,18 @@ const checks = [
         rustNote = "Rust reqwest verified";
       }
       return `NVDA history=${eh}, holders=${io}, AZN.L=${aznMeta.regularMarketPrice}p, KOZ1.F=${kozMeta.regularMarketPrice}EUR, USDGBP=${fxMeta.regularMarketPrice} (${rustNote})`;
+    },
+  },
+  {
+    name: "LONDON / XLON (Yahoo Finance v8 chart: AZN.L GBp, BT-A.L share class, VUKE.L GBP ETF)",
+    run: async () => {
+      const azn = JSON.parse((await nativeExternalGet("yahoo", "/v8/finance/chart/AZN.L?range=5d&interval=1d")).body)?.chart?.result?.[0]?.meta;
+      assert(azn?.currency === "GBp" && Number(azn?.regularMarketPrice) > 0, `AZN.L unexpected currency/price: ${azn?.currency} ${azn?.regularMarketPrice}`);
+      const bta = JSON.parse((await nativeExternalGet("yahoo", "/v8/finance/chart/BT-A.L?range=5d&interval=1d")).body)?.chart?.result?.[0]?.meta;
+      assert(bta?.currency === "GBp" && Number(bta?.regularMarketPrice) > 0, `BT-A.L unexpected currency/price: ${bta?.currency} ${bta?.regularMarketPrice}`);
+      const vuke = JSON.parse((await nativeExternalGet("yahoo", "/v8/finance/chart/VUKE.L?range=5d&interval=1d")).body)?.chart?.result?.[0]?.meta;
+      assert(vuke?.currency === "GBP" && Number(vuke?.regularMarketPrice) > 0, `VUKE.L unexpected currency/price: ${vuke?.currency} ${vuke?.regularMarketPrice}`);
+      return `AZN.L=${azn.regularMarketPrice}p, BT-A.L=${bta.regularMarketPrice}p, VUKE.L=£${vuke.regularMarketPrice}`;
     },
   },
   {

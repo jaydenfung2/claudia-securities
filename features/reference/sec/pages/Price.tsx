@@ -127,7 +127,14 @@ function PriceBody({ listing, options }: { listing: Listing; options: Record<str
   }, [all, opt.days, opt.period, source, withGbp, gbp]);
 
   useWindowStatus({
-    source: source === "manual" ? "typed-in closes" : source === "twelvedata" ? "Twelve Data daily closes" : "provider",
+    source:
+      source === "manual"
+        ? "typed-in closes"
+        : source === "yahoo"
+          ? "Yahoo Finance daily closes"
+          : source === "twelvedata"
+            ? "Twelve Data daily closes"
+            : "provider",
     rows: history.data ? rows.length : null,
     updatedAt: history.data?.fetchedAt ?? null,
     stale: history.data?.stale ?? false,
@@ -210,6 +217,7 @@ function PriceBody({ listing, options }: { listing: Listing; options: Record<str
       {history.data?.reason === "budget" && <p className="sec-note">Provider limit reached, so stored closes may be missing for now.</p>}
       <h2 className="page__subheading">Closing prices</h2>
       <div className="sec-actions">
+        <Button onClick={() => { history.reload(); prices.refresh(); }}>Refresh</Button>
         <Button onClick={() => void copy()} disabled={rows.length === 0}>Copy</Button>
         {copied && <span className="muted" role="status">{copied}</span>}
       </div>

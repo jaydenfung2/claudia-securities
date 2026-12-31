@@ -44,6 +44,7 @@ const LOCKED_KEYS = [
   "meet_meet_items.sql",
   "meet_meet_history.sql",
   "core_fx_funding.sql",
+  "risk_risk_limits_expand_metrics.sql",
 ];
 
 const sqlFiles = (dir) =>

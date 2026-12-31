@@ -11,6 +11,7 @@ import {
   NumberField,
   Select,
   TextField,
+  useOpenCommand,
   useSetActiveTicker,
   useSetOptions,
   useSetSubpage,
@@ -18,12 +19,16 @@ import {
   type Column,
 } from "@shared/ui";
 import { computeLiquidity, computePortfolioRisk, evaluateLimits } from "../riskMath";
-import type {
-  LimitMetrics,
-  PositionRiskRow,
-  RiskLimit,
-  RiskLimitMetric,
-  RiskLimitSeverity,
+import {
+  RISK_LIMIT_METRIC_ORDER,
+  RISK_LIMIT_METRICS,
+  RISK_LIMIT_PRESETS,
+  type LimitMetrics,
+  type PositionRiskRow,
+  type RiskLimit,
+  type RiskLimitMetric,
+  type RiskLimitPreset,
+  type RiskLimitSeverity,
 } from "../types";
 import { fmtGbp, fmtPct, useRiskData } from "../useRiskData";
 
@@ -42,13 +47,10 @@ interface VarTableRow {
 const CONF_OPTIONS = ["95", "99"] as const;
 const DAYS_OPTIONS = ["63", "126", "252", "504"] as const;
 
-const METRIC_OPTIONS: { value: RiskLimitMetric; label: string }[] = [
-  { value: "max_weight_pct", label: "Max weight %" },
-  { value: "var_95_pct", label: "1D VaR 95% %" },
-  { value: "max_drawdown_pct", label: "Max drawdown %" },
-  { value: "gross_exposure_pct", label: "Gross exposure %" },
-  { value: "days_to_liquidate", label: "Days to liquidate (10% ADV)" },
-];
+const METRIC_OPTIONS: { value: RiskLimitMetric; label: string }[] = RISK_LIMIT_METRIC_ORDER.map((metric) => ({
+  value: metric,
+  label: `[${RISK_LIMIT_METRICS[metric].category === "Actual Performance" ? "Actual" : RISK_LIMIT_METRICS[metric].category === "Portfolio Structure" ? "Structure" : "Hist"}] ${RISK_LIMIT_METRICS[metric].label}`,
+}));
 
 const SEVERITY_OPTIONS: { value: RiskLimitSeverity; label: string }[] = [
   { value: "warn", label: "Warn" },
@@ -59,6 +61,7 @@ export default function Overview({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
   const setActiveTicker = useSetActiveTicker();
+  const openCommand = useOpenCommand();
 
   const confidence = options["conf"] === "99" ? 99 : 95;
   const parsedDays = Number(options["days"] ?? "252");
@@ -83,16 +86,25 @@ export default function Overview({ options }: FeaturePageProps) {
     return vals.length > 0 ? Math.max(...vals) : null;
   }, [liqRows]);
 
-  // Evaluate limits against 95% 1D historical VaR so var_95_pct limits stay consistent even when viewing 99%.
   const limitMetrics: LimitMetrics = useMemo(
     () => ({
       max_weight_pct: data.positions.length > 0 ? summary.maxWeightPct : null,
-      var_95_pct: summary.historical1d95.varPct !== undefined && summary.observations >= 2 ? summary.historical1d95.varPct : null,
+      var_95_pct: summary.observations >= 2 ? summary.historical1d95.varPct : null,
       max_drawdown_pct: summary.observations >= 2 ? summary.maxDrawdownPct : null,
       gross_exposure_pct: data.positions.length > 0 ? summary.grossExposurePct : null,
       days_to_liquidate: maxDaysToLiq,
+      actual_drawdown_pct: data.actualRisk.currentDrawdownPct,
+      actual_max_drawdown_pct: data.actualRisk.maxDrawdownPct,
+      actual_vol_pct: data.actualRisk.annualVolPct,
+      min_sharpe: data.actualRisk.sharpe,
+      min_alpha_pct: data.actualRisk.alphaAnnPct,
+      net_exposure_abs_pct: data.positions.length > 0 ? data.structure.netExposureAbsPct : null,
+      short_exposure_pct: data.positions.length > 0 ? data.structure.shortExposurePct : null,
+      top5_concentration_pct: data.positions.length > 0 ? data.structure.top5ConcentrationPct : null,
+      min_cash_pct: data.positions.length > 0 ? data.structure.cashPct : null,
+      market_beta_abs: data.factorSnapshot ? Math.abs(data.factorSnapshot.marketBeta) : null,
     }),
-    [data.positions.length, summary, maxDaysToLiq],
+    [data.positions.length, data.actualRisk, data.structure, data.factorSnapshot, summary, maxDaysToLiq],
   );
 
   const breaches = useMemo(
@@ -101,14 +113,14 @@ export default function Overview({ options }: FeaturePageProps) {
   );
 
   const [limitName, setLimitName] = useState("");
-  const [limitMetric, setLimitMetric] = useState<RiskLimitMetric>("max_weight_pct");
-  const [limitThreshold, setLimitThreshold] = useState("25");
-  const [limitSeverity, setLimitSeverity] = useState<RiskLimitSeverity>("warn");
+  const [limitMetric, setLimitMetric] = useState<RiskLimitMetric>("actual_drawdown_pct");
+  const [limitThreshold, setLimitThreshold] = useState("10");
+  const [limitSeverity, setLimitSeverity] = useState<RiskLimitSeverity>("breach");
   const [limitNote, setLimitNote] = useState("");
   const [formMsg, setFormMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   useWindowStatus({
-    source: `Portfolio risk (${confidence}% · ${lookbackDays}D · ${summary.observations} aligned obs)`,
+    source: `Portfolio risk (${confidence}% · ${lookbackDays}D · ${data.actualRisk.observations} actual days)`,
     rows: summary.positions.length,
     updatedAt: null,
     stale: false,
@@ -187,19 +199,6 @@ export default function Overview({ options }: FeaturePageProps) {
       render: (r) => fmtPct(r.componentVarPct, 1),
       sortValue: (r) => r.componentVarPct,
     },
-    {
-      key: "bar",
-      header: "Risk Share",
-      render: (r) => {
-        const pct = Math.min(100, Math.max(0, Math.abs(r.componentVarPct ?? 0)));
-        return (
-          <div className="rs-bar" aria-hidden="true">
-            <div className="rs-bar__fill rs-bar__fill--down" style={{ width: `${pct.toFixed(1)}%` }} />
-          </div>
-        );
-      },
-      csvValue: (r) => (r.componentVarPct !== null ? r.componentVarPct.toFixed(2) : ""),
-    },
   ];
 
   const breachById = useMemo(
@@ -209,13 +208,14 @@ export default function Overview({ options }: FeaturePageProps) {
 
   const createLimit = async () => {
     setFormMsg(null);
+    const meta = RISK_LIMIT_METRICS[limitMetric];
     const threshold = Number(limitThreshold);
     if (!limitName.trim()) {
       setFormMsg({ kind: "error", text: "Enter a limit name." });
       return;
     }
-    if (!Number.isFinite(threshold) || threshold <= 0) {
-      setFormMsg({ kind: "error", text: "Threshold must be a positive number." });
+    if (!Number.isFinite(threshold) || (!meta.allowNegative && threshold < 0) || (!meta.allowNegative && !meta.allowZero && threshold <= 0)) {
+      setFormMsg({ kind: "error", text: `Enter a valid threshold for ${meta.label}.` });
       return;
     }
     try {
@@ -230,6 +230,24 @@ export default function Overview({ options }: FeaturePageProps) {
       setLimitName("");
       setLimitNote("");
       setFormMsg({ kind: "success", text: "Saved risk limit." });
+      data.reloadLimits();
+    } catch (e) {
+      setFormMsg({ kind: "error", text: errorText(e) });
+    }
+  };
+
+  const applyPreset = async (preset: RiskLimitPreset) => {
+    setFormMsg(null);
+    try {
+      await api.post("/api/risk/limits", {
+        name: preset.name,
+        metric: preset.metric,
+        threshold: preset.threshold,
+        severity: preset.severity,
+        active: true,
+        note: preset.note,
+      });
+      setFormMsg({ kind: "success", text: `Added preset limit: ${preset.name}.` });
       data.reloadLimits();
     } catch (e) {
       setFormMsg({ kind: "error", text: errorText(e) });
@@ -262,16 +280,25 @@ export default function Overview({ options }: FeaturePageProps) {
   const limitCols: Column<RiskLimit>[] = [
     { key: "name", header: "Limit", render: (l) => <strong>{l.name}</strong>, sortValue: (l) => l.name },
     {
+      key: "cat",
+      header: "Type",
+      render: (l) => <span className="rs-tag">{RISK_LIMIT_METRICS[l.metric].category === "Actual Performance" ? "Actual" : RISK_LIMIT_METRICS[l.metric].category === "Portfolio Structure" ? "Structure" : "Hist"}</span>,
+      sortValue: (l) => RISK_LIMIT_METRICS[l.metric].category,
+    },
+    {
       key: "metric",
       header: "Metric",
-      render: (l) => METRIC_OPTIONS.find((m) => m.value === l.metric)?.label ?? l.metric,
+      render: (l) => RISK_LIMIT_METRICS[l.metric].label,
       sortValue: (l) => l.metric,
     },
     {
       key: "threshold",
-      header: "Threshold",
+      header: "Rule",
       numeric: true,
-      render: (l) => `${l.threshold.toFixed(2)}${l.metric === "days_to_liquidate" ? "d" : "%"}`,
+      render: (l) => {
+        const m = RISK_LIMIT_METRICS[l.metric];
+        return `${m.direction === "min" ? ">=" : "<="} ${l.threshold.toFixed(2)}${m.unit}`;
+      },
       sortValue: (l) => l.threshold,
     },
     {
@@ -280,16 +307,19 @@ export default function Overview({ options }: FeaturePageProps) {
       numeric: true,
       render: (l) => {
         const val = limitMetrics[l.metric];
-        if (val === null) return <span className="rs-muted">—</span>;
-        return `${val.toFixed(2)}${l.metric === "days_to_liquidate" ? "d" : "%"}`;
+        const m = RISK_LIMIT_METRICS[l.metric];
+        if (val === null || val === undefined) return <span className="rs-muted">—</span>;
+        return `${val.toFixed(2)}${m.unit}`;
       },
-      sortValue: (l) => limitMetrics[l.metric],
+      sortValue: (l) => limitMetrics[l.metric] ?? null,
     },
     {
       key: "status",
       header: "Status",
       render: (l) => {
         if (!l.active) return <span className="rs-tag">Paused</span>;
+        const val = limitMetrics[l.metric];
+        if (val === null || val === undefined) return <span className="rs-tag">N/A</span>;
         const b = breachById.get(l.limitId);
         if (!b) return <span className="rs-tag rs-tag--up">OK</span>;
         return (
@@ -312,18 +342,24 @@ export default function Overview({ options }: FeaturePageProps) {
     },
   ];
 
+  const ar = data.actualRisk;
+  const fs = data.factorSnapshot;
+  const st = data.structure;
+
   return (
     <div className="page">
       <div className="rs-head">
         <div>
-          <h2 className="rs-head__title">Portfolio Risk Overview</h2>
+          <h2 className="rs-head__title">Portfolio Risk &amp; Mandate Monitor</h2>
           <div className="rs-head__sub">
-            {confidence}% confidence · {lookbackDays}D lookback · {summary.observations} aligned return days
+            Actual realised performance ({ar.observations} trading days vs {data.benchmarkSymbol}) · {confidence}% VaR ({lookbackDays}D lookback)
           </div>
         </div>
         <div className="rs-actions">
+          <Button onClick={() => setSubpage("FACTOR")}>Factor Model</Button>
           <Button onClick={() => setSubpage("STRESS")}>Stress Tests</Button>
           <Button onClick={() => setSubpage("LIQ")}>Liquidity</Button>
+          <Button primary onClick={() => openCommand("IC", { mode: "tab" })}>IC Dashboard</Button>
         </div>
       </div>
 
@@ -331,11 +367,7 @@ export default function Overview({ options }: FeaturePageProps) {
         <div className="rs-group" role="group" aria-label="Confidence level">
           <span className="rs-group__label">Confidence</span>
           {CONF_OPTIONS.map((c) => (
-            <Button
-              key={c}
-              className={String(confidence) === c ? "rs-on" : ""}
-              onClick={() => setOptions({ conf: c })}
-            >
+            <Button key={c} className={String(confidence) === c ? "rs-on" : ""} onClick={() => setOptions({ conf: c })}>
               {c}%
             </Button>
           ))}
@@ -343,11 +375,7 @@ export default function Overview({ options }: FeaturePageProps) {
         <div className="rs-group" role="group" aria-label="Lookback window">
           <span className="rs-group__label">Window</span>
           {DAYS_OPTIONS.map((d) => (
-            <Button
-              key={d}
-              className={String(lookbackDays) === d ? "rs-on" : ""}
-              onClick={() => setOptions({ days: d })}
-            >
+            <Button key={d} className={String(lookbackDays) === d ? "rs-on" : ""} onClick={() => setOptions({ days: d })}>
               {d}D
             </Button>
           ))}
@@ -364,43 +392,111 @@ export default function Overview({ options }: FeaturePageProps) {
         </EmptyState>
       ) : (
         <>
-          <div className="rs-strip">
-            <div className="rs-cell">
-              <span className="rs-cell__label">NAV (GBP)</span>
-              <span className="rs-cell__value">{fmtGbp(summary.navGbp)}</span>
+          <div className="rs-card">
+            <h3 className="rs-card__title">Actual Realised Performance &amp; Risk (vs {ar.benchmarkSymbol})</h3>
+            <div className="rs-strip">
+              <div className="rs-cell">
+                <span className="rs-cell__label">NAV (GBP)</span>
+                <span className="rs-cell__value">{fmtGbp(summary.navGbp)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Current Sharpe (Actual)</span>
+                <span className={`rs-cell__value${ar.sharpe !== null ? (ar.sharpe >= 0 ? " rs-up" : " rs-down") : ""}`}>
+                  {ar.sharpe !== null ? ar.sharpe.toFixed(2) : "—"}
+                </span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Current Alpha (Ann.)</span>
+                <span className={`rs-cell__value${ar.alphaAnnPct !== null ? (ar.alphaAnnPct >= 0 ? " rs-up" : " rs-down") : ""}`}>
+                  {fmtPct(ar.alphaAnnPct, 2, true)}
+                </span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Realised Beta</span>
+                <span className="rs-cell__value">{ar.beta !== null ? `${ar.beta.toFixed(2)}x` : "—"}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Current Drawdown</span>
+                <span className="rs-cell__value rs-down">{fmtPct(ar.currentDrawdownPct, 2)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Actual Max DD</span>
+                <span className="rs-cell__value rs-down">{fmtPct(ar.maxDrawdownPct, 2)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Actual Ann. Vol</span>
+                <span className="rs-cell__value">{fmtPct(ar.annualVolPct, 1)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Sortino / Calmar</span>
+                <span className="rs-cell__value">
+                  {ar.sortino !== null ? ar.sortino.toFixed(2) : "—"} / {ar.calmar !== null ? ar.calmar.toFixed(2) : "—"}
+                </span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Info Ratio / TE</span>
+                <span className="rs-cell__value">
+                  {ar.infoRatio !== null ? ar.infoRatio.toFixed(2) : "—"} / {fmtPct(ar.trackingErrorPct, 1)}
+                </span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Skew / Ex. Kurt</span>
+                <span className="rs-cell__value">
+                  {ar.skewness !== null ? ar.skewness.toFixed(2) : "—"} / {ar.excessKurtosis !== null ? ar.excessKurtosis.toFixed(2) : "—"}
+                </span>
+              </div>
             </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Gross Exp</span>
-              <span className="rs-cell__value">
-                {fmtGbp(summary.grossExposureGbp)} ({fmtPct(summary.grossExposurePct, 0)})
-              </span>
+          </div>
+
+          <div className="rs-card">
+            <h3 className="rs-card__title">Portfolio Structure &amp; Current Factor Exposures</h3>
+            <div className="rs-strip">
+              <div className="rs-cell">
+                <span className="rs-cell__label">Gross / Net Exp</span>
+                <span className="rs-cell__value">{fmtPct(summary.grossExposurePct, 0)} / {fmtPct(summary.netExposurePct, 0, true)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Short Exp %</span>
+                <span className="rs-cell__value">{fmtPct(st.shortExposurePct, 1)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Cash Buffer %</span>
+                <span className="rs-cell__value">{fmtPct(st.cashPct, 1)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Top-5 Conc %</span>
+                <span className="rs-cell__value">{fmtPct(st.top5ConcentrationPct, 1)}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Effective N / HHI</span>
+                <span className="rs-cell__value">{st.effectiveN.toFixed(1)} / {Math.round(summary.hhi).toLocaleString("en-GB")}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Diversification Ratio</span>
+                <span className="rs-cell__value">{st.diversificationRatio !== null ? st.diversificationRatio.toFixed(2) : "—"}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Market Beta ({fs?.marketProxy ?? "SPY"})</span>
+                <span className="rs-cell__value">{fs ? `${fs.marketBeta.toFixed(2)}x` : "—"}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Rates Beta (TLT)</span>
+                <span className="rs-cell__value">{fs?.ratesBeta !== null && fs?.ratesBeta !== undefined ? `${fs.ratesBeta.toFixed(2)}x` : "—"}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Factor R² / Sys%</span>
+                <span className="rs-cell__value">{fs ? `${(fs.r2 * 100).toFixed(0)}% / ${fs.systematicPct.toFixed(0)}%` : "—"}</span>
+              </div>
+              <div className="rs-cell">
+                <span className="rs-cell__label">Backcast Sharpe</span>
+                <span className="rs-cell__value">{summary.sharpe !== null ? summary.sharpe.toFixed(2) : "—"}</span>
+              </div>
             </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Net Exp</span>
-              <span className="rs-cell__value">
-                {fmtGbp(summary.netExposureGbp)} ({fmtPct(summary.netExposurePct, 0)})
-              </span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Annual Vol</span>
-              <span className="rs-cell__value">{fmtPct(summary.annualVolPct, 1)}</span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Sharpe</span>
-              <span className="rs-cell__value">{summary.sharpe !== null ? summary.sharpe.toFixed(2) : "—"}</span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Sortino</span>
-              <span className="rs-cell__value">{summary.sortino !== null ? summary.sortino.toFixed(2) : "—"}</span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">Max Drawdown</span>
-              <span className="rs-cell__value rs-down">{fmtPct(summary.maxDrawdownPct, 2)}</span>
-            </div>
-            <div className="rs-cell">
-              <span className="rs-cell__label">HHI</span>
-              <span className="rs-cell__value">{Math.round(summary.hhi).toLocaleString("en-GB")}</span>
-            </div>
+            {fs && fs.industryBetas.length > 0 && (
+              <p className="rs-note">
+                Industry Betas: {fs.industryBetas.slice(0, 5).map((ib) => `${ib.etf} ${ib.beta.toFixed(2)}x`).join(" · ")}
+              </p>
+            )}
           </div>
 
           {data.unpricedCount > 0 && (
@@ -409,7 +505,7 @@ export default function Overview({ options }: FeaturePageProps) {
             </p>
           )}
           {data.historyLoading && (
-            <p className="rs-note">Loading daily historical bars for covariance and VaR...</p>
+            <p className="rs-note">Loading daily historical bars for covariance, factor exposures, and VaR...</p>
           )}
 
           {breaches.length > 0 && (
@@ -427,7 +523,7 @@ export default function Overview({ options }: FeaturePageProps) {
           )}
 
           <div className="rs-card">
-            <h3 className="rs-card__title">Value at Risk &amp; Expected Shortfall ({confidence}% confidence)</h3>
+            <h3 className="rs-card__title">Tail Risk — Value at Risk &amp; Expected Shortfall ({confidence}% confidence)</h3>
             <DataTable
               label="Portfolio VaR and CVaR comparison"
               columns={varCols}
@@ -462,28 +558,40 @@ export default function Overview({ options }: FeaturePageProps) {
             exportCsv="risk-limits"
           />
         ) : (
-          <p className="rs-note">No risk limits configured yet. Add one below to monitor portfolio thresholds.</p>
+          <p className="rs-note">No risk limits configured yet. Use a preset or add one below (also editable directly inside IC).</p>
         )}
+
+        <div className="rs-actions">
+          <span className="rs-group__label">Quick Presets</span>
+          {RISK_LIMIT_PRESETS.slice(0, 5).map((p) => (
+            <Button key={p.name} onClick={() => void applyPreset(p)}>+ {p.name}</Button>
+          ))}
+        </div>
 
         <div className="rs-controls">
           <TextField
             label="Limit name"
             value={limitName}
             onChange={setLimitName}
-            placeholder="e.g. Single Name Cap"
+            placeholder="e.g. Actual DD Cap"
             maxLength={100}
           />
           <Select
             label="Metric"
             value={limitMetric}
-            onChange={(v) => setLimitMetric(v as RiskLimitMetric)}
+            onChange={(v) => {
+              const m = v as RiskLimitMetric;
+              setLimitMetric(m);
+              setLimitThreshold(String(RISK_LIMIT_METRICS[m].defaultThreshold));
+            }}
             options={METRIC_OPTIONS}
           />
           <NumberField
             label="Threshold"
             value={limitThreshold}
             onChange={setLimitThreshold}
-            placeholder="25"
+            placeholder="10"
+            allowNegative
           />
           <Select
             label="Severity"

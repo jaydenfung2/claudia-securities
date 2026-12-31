@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { api, useApi, usePortfolio, type Bar, type HistoryResponse, type Listing, type Position, type Trade } from "@shared/api";
 import { fetchCboeQuote, fetchYahooChart, usePrices } from "@shared/market";
 import { fetchAssetProfile, type YahooAssetProfile } from "@shared/market/yahooQuoteSummary";
-import { evaluatePortfolio } from "@shared/portfolio/valuation";
-import type { DailyClosePoint, RiskLimit, RiskPositionInput } from "./types";
+import { buildHistoricalPortfolioCurve, effectiveBookedTrades, evaluatePortfolio, type HistoricalCurvePoint, type PortfolioValuation } from "@shared/portfolio/valuation";
+import { computeFactorModel, MARKET_PROXIES, resolveSectorEtf, type MarketProxy } from "./factorMath";
+import { computeActualPerformanceRisk, computePortfolioRisk, computePortfolioStructure } from "./riskMath";
+import type { ActualPerformanceRisk, CurrentFactorSnapshot, DailyClosePoint, PortfolioStructureMetrics, RiskLimit, RiskPositionInput } from "./types";
 
 const HISTORY_TTL_MS = 10 * 60_000;
 const historyCache = new Map<string, { at: number; bars: Bar[] }>();
@@ -139,6 +141,13 @@ export interface RiskDataResult {
     pricesAt: string | null;
   };
   positions: RiskPositionInput[];
+  trades: Trade[];
+  valuation: PortfolioValuation;
+  benchmarkSymbol: string;
+  actualCurve: HistoricalCurvePoint[];
+  actualRisk: ActualPerformanceRisk;
+  factorSnapshot: CurrentFactorSnapshot | null;
+  structure: PortfolioStructureMetrics;
   unpricedCount: number;
   navGbp: number;
   returnSeries: Record<string, DailyClosePoint[]>;
@@ -250,7 +259,7 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
     };
   }, [symbolKey]);
 
-  const { positions, unpricedCount, navGbp } = useMemo(() => {
+  const { positions, unpricedCount, navGbp, valuation } = useMemo(() => {
     const out: RiskPositionInput[] = [];
     let unpriced = 0;
     let totalNet = 0;
@@ -307,8 +316,95 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       positions: out,
       unpricedCount: unpriced,
       navGbp: trRes.data && trRes.data.length > 0 ? val.totalNavGbp : totalNet > 0 ? totalNet : totalGross,
+      valuation: val,
     };
   }, [activePositions, prices.quotes, prices.fx, cboeQuotes, profilesBySymbol, port.portfolio?.startingCapital, port.portfolio?.baseCurrency, trRes.data]);
+
+  const trades = useMemo(() => trRes.data ?? [], [trRes.data]);
+  const benchmarkSymbol = (port.portfolio?.benchmarkSymbol ?? "SPY").trim().toUpperCase();
+
+  // Track all traded securities (open & closed) and FX pairs for actual NAV curve reconstruction.
+  const bookedTrades = useMemo(() => effectiveBookedTrades(trades), [trades]);
+  const extraHistoryKey = useMemo(() => {
+    const openSet = new Set(activePositions.map((p) => p.securityId));
+    const closedSecs = new Set<string>();
+    const ccys = new Set<string>();
+    for (const t of bookedTrades) {
+      if (t.exchange.toUpperCase() === "CASH") {
+        const c = t.symbol.toUpperCase();
+        if (c !== "GBP" && c !== "GBX") ccys.add(c);
+        continue;
+      }
+      if (!openSet.has(t.securityId)) {
+        closedSecs.add(`${t.securityId}=${t.exchange}:${t.symbol}`);
+      }
+      const c = t.currency.toUpperCase();
+      if (c !== "GBP" && c !== "GBX") ccys.add(c);
+    }
+    return `${[...closedSecs].sort().join(",")}|${[...ccys].sort().join(",")}`;
+  }, [activePositions, bookedTrades]);
+
+  const factorSymsNeeded = useMemo(() => {
+    if (positions.length === 0 && bookedTrades.length === 0) return [];
+    const set = new Set<string>([benchmarkSymbol, "TLT"]);
+    const proxy = (MARKET_PROXIES as readonly string[]).includes(benchmarkSymbol) ? benchmarkSymbol : "SPY";
+    set.add(proxy);
+    for (const p of positions) set.add(resolveSectorEtf(p.sector, p.industry));
+    return [...set].sort();
+  }, [benchmarkSymbol, positions, bookedTrades.length]);
+
+  const { series: factorSeries } = useFactorSeries(factorSymsNeeded, lookbackDays);
+  const [closedBarsBySecId, setClosedBarsBySecId] = useState<Record<string, Bar[]>>({});
+  const [fxBarsByCcy, setFxBarsByCcy] = useState<Record<string, Bar[]>>({});
+
+  useEffect(() => {
+    const [closedRaw = "", ccyRaw = ""] = extraHistoryKey.split("|");
+    const closedList = closedRaw ? closedRaw.split(",").filter(Boolean) : [];
+    const ccyList = ccyRaw ? ccyRaw.split(",").filter(Boolean) : [];
+    if (closedList.length === 0 && ccyList.length === 0) {
+      setClosedBarsBySecId({});
+      setFxBarsByCcy({});
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      Promise.all(
+        closedList.map(async (entry) => {
+          const idx = entry.indexOf("=");
+          const secId = entry.slice(0, idx);
+          const lid = entry.slice(idx + 1);
+          try {
+            return [secId, await fetchBars(lid)] as const;
+          } catch {
+            return [secId, [] as Bar[]] as const;
+          }
+        }),
+      ),
+      Promise.all(
+        ccyList.map(async (ccy) => {
+          try {
+            const bars = await fetchBars(`FX:${ccy}GBP`);
+            if (bars.length > 0) return [ccy, bars] as const;
+          } catch {
+            // Fall through to Yahoo direct FX pair
+          }
+          const chart = await fetchYahooChart(`${ccy}GBP=X`, { range: yahooRangeForDays(lookbackDays), ttlMs: HISTORY_TTL_MS, cacheEmpty: true });
+          return [ccy, chart?.bars ?? []] as const;
+        }),
+      ),
+    ]).then(([cEntries, fEntries]) => {
+      if (cancelled) return;
+      const cMap: Record<string, Bar[]> = {};
+      for (const [k, v] of cEntries) cMap[k] = [...v];
+      const fMap: Record<string, Bar[]> = {};
+      for (const [k, v] of fEntries) fMap[k] = [...v];
+      setClosedBarsBySecId(cMap);
+      setFxBarsByCcy(fMap);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [extraHistoryKey, lookbackDays]);
 
   const listingKey = useMemo(
     () => activePositions.map((p) => `${p.symbol.toUpperCase()}=${p.exchange}:${p.symbol}`).sort().join("|"),
@@ -375,6 +471,87 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
     return { returnSeries: series, adv20BySymbol: adv };
   }, [activePositions, barsBySymbol, lookbackDays, prices.quotes]);
 
+  const { actualCurve, actualRisk } = useMemo(() => {
+    if (bookedTrades.length === 0) {
+      return {
+        actualCurve: [] as HistoricalCurvePoint[],
+        actualRisk: computeActualPerformanceRisk([], factorSeries[benchmarkSymbol] ?? [], benchmarkSymbol),
+      };
+    }
+    const posBarsBySecId: Record<string, Bar[]> = { ...closedBarsBySecId };
+    for (const p of activePositions) {
+      const sym = p.symbol.toUpperCase();
+      if (barsBySymbol[sym] && barsBySymbol[sym]!.length > 0) {
+        posBarsBySecId[p.securityId] = barsBySymbol[sym]!;
+      }
+    }
+    const dateSet = new Set<string>();
+    const benchPts = factorSeries[benchmarkSymbol] ?? [];
+    for (const pt of benchPts) dateSet.add(pt.date);
+    for (const bars of Object.values(posBarsBySecId)) {
+      for (const b of bars) dateSet.add(b.date);
+    }
+    const start = port.portfolio?.inceptionDate ?? bookedTrades[0]?.tradeDate ?? null;
+    const dates = [...dateSet].filter((d) => !start || d >= start).sort();
+    const curve = buildHistoricalPortfolioCurve({
+      startingCapital: port.portfolio?.startingCapital ?? "10000",
+      baseCurrency: port.portfolio?.baseCurrency ?? "GBP",
+      inceptionDate: start,
+      trades,
+      dates,
+      posBarsBySecId,
+      fxBarsByCcy,
+      liveFx: prices.fx,
+    });
+    const risk = computeActualPerformanceRisk(curve, benchPts, benchmarkSymbol);
+    return { actualCurve: curve, actualRisk: risk };
+  }, [bookedTrades, trades, activePositions, barsBySymbol, closedBarsBySecId, fxBarsByCcy, factorSeries, benchmarkSymbol, port.portfolio?.inceptionDate, port.portfolio?.startingCapital, port.portfolio?.baseCurrency, prices.fx]);
+
+  const factorSnapshot = useMemo<CurrentFactorSnapshot | null>(() => {
+    if (positions.length === 0) return null;
+    const proxy: MarketProxy = (MARKET_PROXIES as readonly string[]).includes(benchmarkSymbol)
+      ? (benchmarkSymbol as MarketProxy)
+      : "SPY";
+    const model = computeFactorModel({
+      positions,
+      positionSeries: returnSeries,
+      factorSeries,
+      navGbp,
+      marketProxy: proxy,
+      enabledMacros: ["rates"],
+      lookbackDays,
+    });
+    if (!model.portfolio) return null;
+    const mktIdx = model.factors.findIndex((f) => f.key === "market");
+    const ratesIdx = model.factors.findIndex((f) => f.key === "rates");
+    const etfMap = new Map<string, { etf: string; sector: string; beta: number }>();
+    for (const h of model.holdings) {
+      const indBeta = h.betaByKey["industry"];
+      if (indBeta === null || indBeta === undefined || !Number.isFinite(indBeta)) continue;
+      const contrib = (h.weightPct / 100) * indBeta;
+      const sector = h.sector || "Unclassified";
+      const existing = etfMap.get(h.sectorEtf);
+      if (existing) existing.beta += contrib;
+      else etfMap.set(h.sectorEtf, { etf: h.sectorEtf, sector, beta: contrib });
+    }
+    return {
+      marketProxy: model.marketProxy,
+      marketBeta: mktIdx >= 0 ? (model.portfolio.betas[mktIdx] ?? 0) : 0,
+      ratesBeta: ratesIdx >= 0 ? (model.portfolio.betas[ratesIdx] ?? null) : null,
+      industryBetas: [...etfMap.values()].sort((a, b) => Math.abs(b.beta) - Math.abs(a.beta)),
+      r2: model.portfolio.r2,
+      systematicPct: model.portfolio.decomp.factorTotalVarPct,
+      idioPct: model.portfolio.decomp.idioVarPct,
+      factorAlphaAnnPct: model.portfolio.alphaAnnPct,
+      observations: model.observations,
+    };
+  }, [positions, returnSeries, factorSeries, navGbp, benchmarkSymbol, lookbackDays]);
+
+  const structure = useMemo<PortfolioStructureMetrics>(() => {
+    const summary = computePortfolioRisk(positions, returnSeries, 95, navGbp);
+    return computePortfolioStructure(positions, navGbp, valuation.freeCashGbp, valuation.foreignCashGbp, summary);
+  }, [positions, returnSeries, navGbp, valuation.freeCashGbp, valuation.foreignCashGbp]);
+
   const error = port.error?.message ?? posRes.error?.message ?? null;
   const loading = port.loading || (posRes.loading && !posRes.data);
 
@@ -388,6 +565,13 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       pricesAt: prices.fetchedAt,
     },
     positions,
+    trades,
+    valuation,
+    benchmarkSymbol,
+    actualCurve,
+    actualRisk,
+    factorSnapshot,
+    structure,
     unpricedCount,
     navGbp,
     returnSeries,

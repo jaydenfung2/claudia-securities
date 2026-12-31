@@ -161,4 +161,72 @@ describe("RISK API (/api/risk/limits)", () => {
     );
     expect(badMetric.status).toBe(400);
   });
+
+  it("supports expanded actual-performance limits including zero/negative alpha floors", async () => {
+    const { app, env, headers } = await setup();
+
+    const dd = await app.request(
+      "/api/risk/limits",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Actual DD Cap",
+          metric: "actual_drawdown_pct",
+          threshold: 10,
+          severity: "breach",
+        }),
+      },
+      env,
+    );
+    expect(dd.status).toBe(201);
+
+    const alpha = await app.request(
+      "/api/risk/limits",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Min Alpha Floor",
+          metric: "min_alpha_pct",
+          threshold: -2,
+          severity: "warn",
+        }),
+      },
+      env,
+    );
+    expect(alpha.status).toBe(201);
+
+    const sharpe = await app.request(
+      "/api/risk/limits",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Min Sharpe",
+          metric: "min_sharpe",
+          threshold: 0.5,
+          severity: "warn",
+        }),
+      },
+      env,
+    );
+    expect(sharpe.status).toBe(201);
+
+    // Negative threshold rejected for cap metric
+    const negCap = await app.request(
+      "/api/risk/limits",
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          name: "Bad Cap",
+          metric: "actual_drawdown_pct",
+          threshold: -5,
+        }),
+      },
+      env,
+    );
+    expect(negCap.status).toBe(400);
+  });
 });

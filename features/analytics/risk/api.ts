@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { mountCrudResource } from "../../../worker/db/crud";
 import type { AppEnv } from "../../../worker/types";
-import type { RiskLimit, RiskLimitMetric, RiskLimitSeverity } from "./types";
+import { RISK_LIMIT_METRICS, RISK_LIMIT_METRIC_ORDER, type RiskLimit, type RiskLimitMetric, type RiskLimitSeverity } from "./types";
 
 interface LimitRow {
   limit_id: string;
@@ -23,29 +23,53 @@ const SELECT = `SELECT l.limit_id, l.name, l.metric, l.threshold, l.severity, l.
                   FROM risk_limits l
                   LEFT JOIN users u ON u.user_id = l.created_by`;
 
-const metricSchema = z.enum(["max_weight_pct", "var_95_pct", "max_drawdown_pct", "gross_exposure_pct", "days_to_liquidate"]);
+const metricSchema = z.enum(RISK_LIMIT_METRIC_ORDER as unknown as [RiskLimitMetric, ...RiskLimitMetric[]]);
 const severitySchema = z.enum(["warn", "breach"]);
 
-const createSchema = z.strictObject({
-  name: z.string().trim().min(1).max(100),
-  metric: metricSchema,
-  threshold: z.number().finite().positive(),
-  severity: severitySchema.default("warn"),
-  active: z.boolean().default(true),
-  note: z.string().trim().max(500).nullish(),
-});
+function validateThreshold(metric: RiskLimitMetric, threshold: number, ctx: z.RefinementCtx) {
+  const meta = RISK_LIMIT_METRICS[metric];
+  if (!Number.isFinite(threshold) || threshold < -100 || threshold > 10_000) {
+    ctx.addIssue({ code: "custom", path: ["threshold"], message: "Threshold must be between -100 and 10,000." });
+    return;
+  }
+  if (!meta.allowNegative && threshold < 0) {
+    ctx.addIssue({ code: "custom", path: ["threshold"], message: `${meta.label} threshold cannot be negative.` });
+    return;
+  }
+  if (!meta.allowZero && !meta.allowNegative && threshold <= 0) {
+    ctx.addIssue({ code: "custom", path: ["threshold"], message: `${meta.label} threshold must be above zero.` });
+  }
+}
+
+const createSchema = z
+  .strictObject({
+    name: z.string().trim().min(1).max(100),
+    metric: metricSchema,
+    threshold: z.number().finite(),
+    severity: severitySchema.default("warn"),
+    active: z.boolean().default(true),
+    note: z.string().trim().max(500).nullish(),
+  })
+  .superRefine((body, ctx) => validateThreshold(body.metric, body.threshold, ctx));
 
 const patchSchema = z
   .strictObject({
     version: z.number().int().min(1),
     name: z.string().trim().min(1).max(100).optional(),
     metric: metricSchema.optional(),
-    threshold: z.number().finite().positive().optional(),
+    threshold: z.number().finite().optional(),
     severity: severitySchema.optional(),
     active: z.boolean().optional(),
     note: z.string().trim().max(500).nullable().optional(),
   })
-  .refine((b) => Object.keys(b).some((k) => k !== "version"), "Nothing to change.");
+  .refine((b) => Object.keys(b).some((k) => k !== "version"), "Nothing to change.")
+  .superRefine((body, ctx) => {
+    if (body.metric !== undefined && body.threshold !== undefined) {
+      validateThreshold(body.metric, body.threshold, ctx);
+    } else if (body.threshold !== undefined && (body.threshold < -100 || body.threshold > 10_000)) {
+      ctx.addIssue({ code: "custom", path: ["threshold"], message: "Threshold must be between -100 and 10,000." });
+    }
+  });
 
 export const riskApp = new Hono<AppEnv>();
 

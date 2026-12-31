@@ -87,6 +87,7 @@ export interface TearsheetMetrics {
   activeReturnPct: number | null;
   annualisedVolPct: number | null;
   sharpe: number | null;
+  alphaAnnPct: number | null;
   maxDrawdownPct: number | null;
   var10d95Pct: number | null;
   var10d99Pct: number | null;
@@ -101,6 +102,77 @@ export interface TearsheetMetrics {
   netExposurePct: number;
   cashGbp: number;
   cashPct: number;
+}
+
+export interface WeeklyTradeRow {
+  tradeId: string;
+  tradeDate: string;
+  side: string;
+  symbol: string;
+  exchange: string;
+  currency: string;
+  quantity: number;
+  priceLocal: number;
+  fxToGbp: number;
+  notionalGbp: number;
+  feesGbp: number;
+  note: string | null;
+}
+
+export interface WeeklyActivitySummary {
+  tradeCount: number;
+  buyNotionalGbp: number;
+  sellNotionalGbp: number;
+  shortNotionalGbp: number;
+  coverNotionalGbp: number;
+  totalNotionalGbp: number;
+  totalFeesGbp: number;
+  turnoverPctNav: number;
+}
+
+export interface WeeklyPnlSummary {
+  totalPnlGbp: number;
+  localPnlGbp: number;
+  fxPnlGbp: number;
+  crossPnlGbp: number;
+  longPnlGbp: number;
+  shortPnlGbp: number;
+  marketPnlGbp: number | null;
+  industryPnlGbp: number | null;
+  macroPnlGbp: number | null;
+  alphaPnlGbp: number | null;
+}
+
+export interface WeeklyInvestorReportData {
+  fundName: string;
+  strategy: string | null;
+  baseCurrency: string;
+  benchmarkSymbol: string;
+  fromDate: string;
+  toDate: string;
+  generatedAtIso: string;
+  navGbp: number;
+  weeklyReturnPct: number | null;
+  benchmarkReturnPct: number | null;
+  activeReturnPct: number | null;
+  currentSharpe: number | null;
+  currentAlphaAnnPct: number | null;
+  currentDrawdownPct: number | null;
+  annualVolPct: number | null;
+  grossExposurePct: number;
+  netExposurePct: number;
+  cashPct: number;
+  pnl: WeeklyPnlSummary;
+  activity: WeeklyActivitySummary;
+  trades: WeeklyTradeRow[];
+  movers: HoldingPeriodMove[];
+  topLongs: HoldingSummary[];
+  topShorts: HoldingSummary[];
+  sectorExposure: ExposureBucket[];
+  currencyExposure: ExposureBucket[];
+  factors: TearsheetFactors | null;
+  curve: CurvePoint[];
+  commentaryText: string;
 }
 
 export interface TearsheetData {

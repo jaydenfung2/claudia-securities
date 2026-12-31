@@ -28,6 +28,10 @@ import {
   type TearsheetFactors,
   type TearsheetIndustryBeta,
   type TearsheetMetrics,
+  type WeeklyActivitySummary,
+  type WeeklyInvestorReportData,
+  type WeeklyPnlSummary,
+  type WeeklyTradeRow,
 } from "./types";
 
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
@@ -206,6 +210,7 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
   activeReturnPct: number | null;
   annualisedVolPct: number | null;
   sharpe: number | null;
+  alphaAnnPct: number | null;
   maxDrawdownPct: number | null;
   var10d95Pct: number | null;
   var10d99Pct: number | null;
@@ -218,6 +223,7 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
       activeReturnPct: null,
       annualisedVolPct: null,
       sharpe: null,
+      alphaAnnPct: null,
       maxDrawdownPct: null,
       var10d95Pct: null,
       var10d99Pct: null,
@@ -239,12 +245,30 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
   const activeReturnPct = benchmarkReturnPct !== null ? periodReturnPct - benchmarkReturnPct : null;
 
   const dailyReturns: number[] = [];
+  const pAligned: number[] = [];
+  const bAligned: number[] = [];
   let peak = valid[0]!.nav;
   let maxDd = 0;
   for (let i = 1; i < valid.length; i++) {
-    const prev = valid[i - 1]!.nav;
-    const cur = valid[i]!.nav;
-    if (prev > 0) dailyReturns.push((cur - prev) / prev);
+    const prevPt = valid[i - 1]!;
+    const curPt = valid[i]!;
+    const prev = prevPt.nav;
+    const cur = curPt.nav;
+    if (prev > 0) {
+      const rp = (cur - prev) / prev;
+      dailyReturns.push(rp);
+      if (
+        prevPt.benchmark !== null &&
+        prevPt.benchmark !== undefined &&
+        curPt.benchmark !== null &&
+        curPt.benchmark !== undefined &&
+        prevPt.benchmark > 0 &&
+        curPt.benchmark > 0
+      ) {
+        pAligned.push(rp);
+        bAligned.push((curPt.benchmark - prevPt.benchmark) / prevPt.benchmark);
+      }
+    }
     if (cur > peak) peak = cur;
     if (peak > 0) {
       const dd = ((cur - peak) / peak) * 100;
@@ -252,6 +276,7 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
     }
   }
 
+  const dailyRf = 0.04 / 252;
   let annualisedVolPct: number | null = null;
   let sharpe: number | null = null;
   if (dailyReturns.length >= 2) {
@@ -260,7 +285,25 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
       dailyReturns.reduce((acc, r) => acc + (r - mean) * (r - mean), 0) / (dailyReturns.length - 1);
     const std = Math.sqrt(Math.max(0, variance));
     annualisedVolPct = std * Math.sqrt(252) * 100;
-    sharpe = std > 1e-12 ? (mean / std) * Math.sqrt(252) : null;
+    sharpe = std > 1e-12 ? ((mean - dailyRf) / std) * Math.sqrt(252) : null;
+  }
+
+  let alphaAnnPct: number | null = null;
+  if (pAligned.length >= 3) {
+    const mp = pAligned.reduce((a, b) => a + b, 0) / pAligned.length;
+    const mb = bAligned.reduce((a, b) => a + b, 0) / bAligned.length;
+    let cov = 0;
+    let bVar = 0;
+    for (let i = 0; i < pAligned.length; i++) {
+      const dp = pAligned[i]! - mp;
+      const db = bAligned[i]! - mb;
+      cov += dp * db;
+      bVar += db * db;
+    }
+    if (bVar > 1e-14) {
+      const beta = cov / bVar;
+      alphaAnnPct = (mp - dailyRf - beta * (mb - dailyRf)) * 252 * 100;
+    }
   }
 
   const { var10d95Pct, var10d99Pct } = computeVar10d(dailyReturns);
@@ -271,6 +314,7 @@ export function computeCurveRiskStats(curve: readonly CurvePoint[]): {
     activeReturnPct,
     annualisedVolPct,
     sharpe,
+    alphaAnnPct,
     maxDrawdownPct: maxDd,
     var10d95Pct,
     var10d99Pct,
@@ -595,6 +639,7 @@ export function buildTearsheetData(params: {
     activeReturnPct: curveStats.activeReturnPct,
     annualisedVolPct: curveStats.annualisedVolPct,
     sharpe: curveStats.sharpe,
+    alphaAnnPct: curveStats.alphaAnnPct,
     maxDrawdownPct: curveStats.maxDrawdownPct,
     var10d95Pct: curveStats.var10d95Pct,
     var10d99Pct: curveStats.var10d99Pct,
@@ -669,6 +714,7 @@ export function buildMarkdownTearsheet(data: TearsheetData): string {
   lines.push(`| Active Return | ${fmtOptPct(m.activeReturnPct)} |`);
   lines.push(`| Annualised Vol | ${fmtOptPct(m.annualisedVolPct, false)} |`);
   lines.push(`| Sharpe | ${fmtOptNum(m.sharpe)} |`);
+  lines.push(`| Alpha (Ann.) | ${fmtOptPct(m.alphaAnnPct)} |`);
   lines.push(`| Max Drawdown | ${fmtOptPct(m.maxDrawdownPct)} |`);
   lines.push(`| 10D VaR (95%) | ${fmtOptPct(m.var10d95Pct, false)} |`);
   lines.push(`| 10D VaR (99%) | ${fmtOptPct(m.var10d99Pct, false)} |`);
@@ -1049,6 +1095,7 @@ export function buildHtmlTearsheet(data: TearsheetData): string {
     <div class="kpi"><div class="kpi-label">Active Return</div><div class="kpi-value ${m.activeReturnPct === null ? "" : m.activeReturnPct >= 0 ? "up" : "down"}">${escapeHtml(fmtOptPct(m.activeReturnPct))}</div></div>
     <div class="kpi"><div class="kpi-label">Annualised Vol</div><div class="kpi-value">${escapeHtml(fmtOptPct(m.annualisedVolPct, false))}</div></div>
     <div class="kpi"><div class="kpi-label">Sharpe</div><div class="kpi-value">${escapeHtml(fmtOptNum(m.sharpe))}</div></div>
+    <div class="kpi"><div class="kpi-label">Alpha (Ann.)</div><div class="kpi-value ${m.alphaAnnPct === null ? "" : m.alphaAnnPct >= 0 ? "up" : "down"}">${escapeHtml(fmtOptPct(m.alphaAnnPct))}</div></div>
     <div class="kpi"><div class="kpi-label">Max Drawdown</div><div class="kpi-value down">${escapeHtml(fmtOptPct(m.maxDrawdownPct))}</div></div>
     <div class="kpi"><div class="kpi-label">10D VaR (95 / 99)</div><div class="kpi-value down">${escapeHtml(fmtOptPct(m.var10d95Pct, false))} / ${escapeHtml(fmtOptPct(m.var10d99Pct, false))}</div></div>
     <div class="kpi"><div class="kpi-label">Gross / Net</div><div class="kpi-value">${escapeHtml(fmtOptPct(m.grossExposurePct, false))} / ${escapeHtml(fmtOptPct(m.netExposurePct, true))}</div></div>
@@ -1092,4 +1139,269 @@ export function buildHtmlTearsheet(data: TearsheetData): string {
   </footer>
 </body>
 </html>`;
+}
+
+/**
+ * Builds the consolidated weekly investor report combining NAV/return KPIs, realised Sharpe/alpha,
+ * factor P&L attribution, executed trades in [fromDate, toDate], weekly movers, and commentary.
+ */
+export function buildWeeklyInvestorReportData(params: {
+  fundName: string;
+  strategy: string | null;
+  baseCurrency: string;
+  benchmarkSymbol: string;
+  fromDate: string;
+  toDate: string;
+  valuation: PortfolioValuation;
+  trades: readonly Trade[];
+  rawCurve: readonly CurvePoint[];
+  sectorBySymbol?: Record<string, string | undefined>;
+  movers?: HoldingPeriodMove[];
+  factors?: TearsheetFactors | null;
+  factorPnlBreakdown?: {
+    marketPnlGbp: number;
+    industryPnlGbp: number;
+    macroPnlGbp: number;
+    alphaPnlGbp: number;
+  } | null;
+  commentaryText?: string;
+  generatedAtIso?: string;
+  liveFx?: Record<string, { rate: string }>;
+}): WeeklyInvestorReportData {
+  const { valuation, fromDate, toDate, baseCurrency, benchmarkSymbol } = params;
+  const navGbp = valuation.totalNavGbp;
+
+  // Full-history stats for current realised Sharpe, Alpha, Vol, Drawdown
+  const fullStats = computeCurveRiskStats(params.rawCurve);
+  let currentDrawdownPct: number | null = null;
+  const validFull = params.rawCurve.filter((p) => Number.isFinite(p.nav) && p.nav > 0).sort((a, b) => a.date.localeCompare(b.date));
+  if (validFull.length > 0) {
+    let peak = validFull[0]!.nav;
+    for (const pt of validFull) if (pt.nav > peak) peak = pt.nav;
+    const lastNav = validFull[validFull.length - 1]!.nav;
+    if (peak > 0) currentDrawdownPct = Math.max(0, ((peak - lastNav) / peak) * 100);
+  }
+
+  // Weekly curve slice (keep prior point before fromDate as baseline)
+  let prior: CurvePoint | null = null;
+  const inside: CurvePoint[] = [];
+  for (const pt of validFull) {
+    if (pt.date < fromDate) prior = pt;
+    else if (pt.date <= toDate) inside.push(pt);
+  }
+  const weekCurve = prior ? [prior, ...inside] : inside;
+  const weekStats = computeCurveRiskStats(weekCurve);
+
+  // Filter booked trades executed within [fromDate, toDate] (excluding auto-linked CASH legs for display)
+  const booked = effectiveBookedTrades(params.trades).filter(
+    (t) => t.tradeDate >= fromDate && t.tradeDate <= toDate && !(t.exchange.toUpperCase() === "CASH" && t.linkedTradeId),
+  );
+
+  let buyNotionalGbp = 0;
+  let sellNotionalGbp = 0;
+  let shortNotionalGbp = 0;
+  let coverNotionalGbp = 0;
+  let totalFeesGbp = 0;
+
+  const weeklyTrades: WeeklyTradeRow[] = booked.map((t) => {
+    const qty = Number(t.quantity) || 0;
+    const px = Number(t.price) || 0;
+    const fees = Number(t.fees) || 0;
+    const ccy = t.currency.toUpperCase();
+    const fxRaw = t.fxRate ? Number(t.fxRate) : NaN;
+    const fxLive = params.liveFx?.[ccy] ? Number(params.liveFx[ccy]!.rate) : NaN;
+    const fxToGbp =
+      ccy === baseCurrency.toUpperCase()
+        ? 1
+        : ccy === "GBX"
+          ? 0.01
+          : Number.isFinite(fxRaw) && fxRaw > 0
+            ? fxRaw
+            : Number.isFinite(fxLive) && fxLive > 0
+              ? fxLive
+              : 1;
+    const notionalGbp = qty * px * fxToGbp;
+    const feesGbp = fees * fxToGbp;
+    if (t.side === "buy") buyNotionalGbp += notionalGbp;
+    else if (t.side === "sell") sellNotionalGbp += notionalGbp;
+    else if (t.side === "short") shortNotionalGbp += notionalGbp;
+    else if (t.side === "cover") coverNotionalGbp += notionalGbp;
+    totalFeesGbp += feesGbp;
+    return {
+      tradeId: t.tradeId,
+      tradeDate: t.tradeDate,
+      side: t.side.toUpperCase(),
+      symbol: t.symbol.toUpperCase(),
+      exchange: t.exchange.toUpperCase(),
+      currency: ccy,
+      quantity: qty,
+      priceLocal: px,
+      fxToGbp,
+      notionalGbp,
+      feesGbp,
+      note: t.note,
+    };
+  });
+
+  const totalNotionalGbp = buyNotionalGbp + sellNotionalGbp + shortNotionalGbp + coverNotionalGbp;
+  const activity: WeeklyActivitySummary = {
+    tradeCount: weeklyTrades.length,
+    buyNotionalGbp,
+    sellNotionalGbp,
+    shortNotionalGbp,
+    coverNotionalGbp,
+    totalNotionalGbp,
+    totalFeesGbp,
+    turnoverPctNav: navGbp > 0 ? (totalNotionalGbp / navGbp) * 100 : 0,
+  };
+
+  const movers = params.movers ?? [];
+  let localPnlGbp = 0;
+  let fxPnlGbp = 0;
+  let totalPnlGbp = 0;
+  let longPnlGbp = 0;
+  let shortPnlGbp = 0;
+  for (const m of movers) {
+    localPnlGbp += m.localPnlGbp;
+    fxPnlGbp += m.fxPnlGbp;
+    totalPnlGbp += m.periodPnlGbp;
+    if (m.side === "SHORT") shortPnlGbp += m.periodPnlGbp;
+    else longPnlGbp += m.periodPnlGbp;
+  }
+  const crossPnlGbp = totalPnlGbp - localPnlGbp - fxPnlGbp;
+
+  const pnl: WeeklyPnlSummary = {
+    totalPnlGbp,
+    localPnlGbp,
+    fxPnlGbp,
+    crossPnlGbp,
+    longPnlGbp,
+    shortPnlGbp,
+    marketPnlGbp: params.factorPnlBreakdown?.marketPnlGbp ?? null,
+    industryPnlGbp: params.factorPnlBreakdown?.industryPnlGbp ?? null,
+    macroPnlGbp: params.factorPnlBreakdown?.macroPnlGbp ?? null,
+    alphaPnlGbp: params.factorPnlBreakdown?.alphaPnlGbp ?? null,
+  };
+
+  const pctOfNav = (v: number) => (Math.abs(navGbp) > 1e-9 ? (v / navGbp) * 100 : 0);
+  const toHolding = (p: ValuatedPosition): HoldingSummary => ({
+    symbol: p.symbol,
+    name: p.name,
+    currency: p.currency,
+    sector: params.sectorBySymbol?.[p.symbol.toUpperCase()]?.trim() || "Unclassified",
+    side: p.side === "SHORT" ? "SHORT" : "LONG",
+    quantity: p.quantity,
+    marketValueGbp: p.marketValueGbp,
+    weightNavPct: p.weightNavPct,
+    unrealisedPnlPct: p.unrealisedPnlPct,
+  });
+
+  const equities = valuation.openPositions.filter((p) => !p.isCash && p.side !== "FLAT");
+  const topLongs = equities.filter((p) => p.side === "LONG").sort((a, b) => b.marketValueGbp - a.marketValueGbp).slice(0, 8).map(toHolding);
+  const topShorts = equities.filter((p) => p.side === "SHORT").sort((a, b) => Math.abs(b.marketValueGbp) - Math.abs(a.marketValueGbp)).slice(0, 8).map(toHolding);
+
+  const sectorMap = new Map<string, number>();
+  for (const p of equities) {
+    const sector = params.sectorBySymbol?.[p.symbol.toUpperCase()]?.trim() || "Unclassified";
+    sectorMap.set(sector, (sectorMap.get(sector) ?? 0) + Math.abs(p.marketValueGbp));
+  }
+  const sectorExposure = [...sectorMap.entries()].sort((a, b) => b[1] - a[1]).map(([label, valueGbp]) => ({
+    label,
+    valueGbp,
+    weightNavPct: pctOfNav(valueGbp),
+  }));
+  const currencyExposure = valuation.currencyBreakdown.map((c) => ({
+    label: c.currency,
+    valueGbp: c.valueGbp,
+    weightNavPct: c.weightNavPct,
+  }));
+
+  const cashGbp = valuation.freeCashGbp + valuation.foreignCashGbp;
+  return {
+    fundName: params.fundName,
+    strategy: params.strategy,
+    baseCurrency,
+    benchmarkSymbol,
+    fromDate,
+    toDate,
+    generatedAtIso: params.generatedAtIso ?? new Date().toISOString(),
+    navGbp,
+    weeklyReturnPct: weekStats.periodReturnPct,
+    benchmarkReturnPct: weekStats.benchmarkReturnPct,
+    activeReturnPct: weekStats.activeReturnPct,
+    currentSharpe: fullStats.sharpe,
+    currentAlphaAnnPct: fullStats.alphaAnnPct,
+    currentDrawdownPct,
+    annualVolPct: fullStats.annualisedVolPct,
+    grossExposurePct: valuation.grossExposurePct,
+    netExposurePct: valuation.netExposurePct,
+    cashPct: pctOfNav(cashGbp),
+    pnl,
+    activity,
+    trades: weeklyTrades,
+    movers,
+    topLongs,
+    topShorts,
+    sectorExposure,
+    currencyExposure,
+    factors: params.factors ?? null,
+    curve: weekCurve.length >= 2 ? weekCurve : validFull.slice(-22),
+    commentaryText: params.commentaryText?.trim() ?? "",
+  };
+}
+
+export function buildWeeklyMarkdown(r: WeeklyInvestorReportData): string {
+  const ccy = r.baseCurrency;
+  const lines: string[] = [];
+  lines.push(`# ${r.fundName} — Weekly Investor Report`);
+  lines.push(`**Period:** ${r.fromDate} to ${r.toDate} · **Benchmark:** ${r.benchmarkSymbol} · **Generated:** ${formatTimestamp(r.generatedAtIso)}`);
+  lines.push("");
+  lines.push("## Executive Summary");
+  lines.push("| Metric | Value |");
+  lines.push("| --- | ---: |");
+  lines.push(`| Ending NAV | ${fmtMoneyVal(r.navGbp, ccy)} |`);
+  lines.push(`| Weekly Return | ${fmtOptPct(r.weeklyReturnPct)} |`);
+  lines.push(`| Weekly P&L | ${fmtMoneyVal(r.pnl.totalPnlGbp, ccy)} |`);
+  lines.push(`| Benchmark (${escapeMdCell(r.benchmarkSymbol)}) | ${fmtOptPct(r.benchmarkReturnPct)} |`);
+  lines.push(`| Active Return | ${fmtOptPct(r.activeReturnPct)} |`);
+  lines.push(`| Current Sharpe | ${fmtOptNum(r.currentSharpe)} |`);
+  lines.push(`| Current Alpha (Ann.) | ${fmtOptPct(r.currentAlphaAnnPct)} |`);
+  lines.push(`| Current Drawdown | ${fmtOptPct(r.currentDrawdownPct, false)} |`);
+  lines.push(`| Gross / Net Exposure | ${fmtOptPct(r.grossExposurePct, false)} / ${fmtOptPct(r.netExposurePct)} |`);
+  lines.push("");
+  lines.push("## P&L Decomposition");
+  lines.push(`- Local Return P&L: ${fmtMoneyVal(r.pnl.localPnlGbp, ccy)}`);
+  lines.push(`- FX Translation P&L: ${fmtMoneyVal(r.pnl.fxPnlGbp, ccy)}`);
+  lines.push(`- Cross Term P&L: ${fmtMoneyVal(r.pnl.crossPnlGbp, ccy)}`);
+  if (r.pnl.marketPnlGbp !== null) {
+    lines.push(`- Factor Drivers — Market: ${fmtMoneyVal(r.pnl.marketPnlGbp, ccy)} · Industry: ${fmtMoneyVal(r.pnl.industryPnlGbp ?? 0, ccy)} · Macro: ${fmtMoneyVal(r.pnl.macroPnlGbp ?? 0, ccy)} · Selection Alpha: ${fmtMoneyVal(r.pnl.alphaPnlGbp ?? 0, ccy)}`);
+  }
+  lines.push("");
+  lines.push(`## Trades Executed (${r.activity.tradeCount} · Turnover ${r.activity.turnoverPctNav.toFixed(1)}% NAV)`);
+  if (r.trades.length === 0) {
+    lines.push("_No trades executed during this period._");
+  } else {
+    lines.push(`| Date | Side | Ticker | Qty | Price | FX | Notional (${ccy}) | Fees (${ccy}) | Note |`);
+    lines.push("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |");
+    for (const t of r.trades) {
+      lines.push(`| ${t.tradeDate} | ${t.side} | ${escapeMdCell(t.symbol)} | ${t.quantity} | ${t.priceLocal.toFixed(2)} ${t.currency} | ${t.fxToGbp.toFixed(4)} | ${fmtMoneyVal(t.notionalGbp, ccy)} | ${fmtMoneyVal(t.feesGbp, ccy)} | ${escapeMdCell(t.note ?? "")} |`);
+    }
+  }
+  lines.push("");
+  if (r.movers.length > 0) {
+    lines.push("## Weekly Movers");
+    lines.push(`| Ticker | Side | Weight | Move % | Local P&L | FX P&L | Total P&L (${ccy}) | bps |`);
+    lines.push("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    for (const m of r.movers) {
+      const bps = m.contribBps !== null ? `${m.contribBps >= 0 ? "+" : ""}${m.contribBps.toFixed(1)}` : "—";
+      lines.push(`| ${escapeMdCell(m.symbol)} | ${m.side} | ${fmtOptPct(m.weightNavPct, false)} | ${fmtOptPct(m.periodMovePct)} | ${fmtMoneyVal(m.localPnlGbp, ccy)} | ${fmtMoneyVal(m.fxPnlGbp, ccy)} | ${fmtMoneyVal(m.periodPnlGbp, ccy)} | ${bps} |`);
+    }
+    lines.push("");
+  }
+  if (r.commentaryText) {
+    lines.push("## PM Commentary");
+    lines.push(r.commentaryText);
+    lines.push("");
+  }
+  return lines.join("\n");
 }

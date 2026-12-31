@@ -44,6 +44,7 @@
 /features/analytics/corr/   @jaydenfung2
 /features/operations/cash/  @jaydenfung2
 /features/operations/audit/ @jaydenfung2
+/features/operations/data/  @jaydenfung2
 /desktop/                   @jaydenfung2
 /.github/ @jaydenfung2
 /CODEOWNERS @jaydenfung2

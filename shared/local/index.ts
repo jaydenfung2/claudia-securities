@@ -4,7 +4,7 @@
  */
 import { useConnectivityStore } from "../api/connectivity";
 import { getPlatform } from "../platform";
-import { closeDb, dbBatch, dbGet, dbGetAll, dbGetAllByIndex, getStoreVersion, hasIndexedDb, kvGet, kvSet, openDb } from "./db";
+import { closeDb, dbBatch, dbCount, dbGet, dbGetAll, dbGetAllByIndex, getStoreVersion, hasIndexedDb, kvGet, kvSet, openDb } from "./db";
 import { refreshDirectoryIfStale, type DirectoryRow } from "./directory";
 import { exchangeToMic } from "./exchanges";
 import { ME_CACHE_KEY, setLocalMe, type LocalMe } from "./me";
@@ -193,6 +193,155 @@ export async function stopLocalDataForTests(): Promise<void> {
   resetDirectoryCache();
   resetSecuritiesCache();
   await closeDb();
+}
+
+export interface BlobCategoryStat {
+  count: number;
+  bytes: number;
+}
+
+export interface LocalStorageStats {
+  available: boolean;
+  cursor: number | null;
+  lastSyncAt: string | null;
+  counts: {
+    portfolios: number;
+    securities: number;
+    trades: number;
+    positions: number;
+    pricesDaily: number;
+    users: number;
+    directory: number;
+    blobs: number;
+  };
+  blobCategories: {
+    quotes: BlobCategoryStat;
+    history: BlobCategoryStat;
+    fundamentals: BlobCategoryStat;
+    logos: BlobCategoryStat;
+    usage: BlobCategoryStat;
+    other: BlobCategoryStat;
+  };
+  totalBlobBytes: number;
+}
+
+/** Summarises IndexedDB row counts, sync cursor, and cached blob sizes by category. */
+export async function getLocalStorageStats(): Promise<LocalStorageStats> {
+  const emptyCat = (): BlobCategoryStat => ({ count: 0, bytes: 0 });
+  const blobCategories = {
+    quotes: emptyCat(),
+    history: emptyCat(),
+    fundamentals: emptyCat(),
+    logos: emptyCat(),
+    usage: emptyCat(),
+    other: emptyCat(),
+  };
+  if (!hasIndexedDb()) {
+    return {
+      available: false,
+      cursor: null,
+      lastSyncAt: null,
+      counts: {
+        portfolios: 0,
+        securities: 0,
+        trades: 0,
+        positions: 0,
+        pricesDaily: 0,
+        users: 0,
+        directory: 0,
+        blobs: 0,
+      },
+      blobCategories,
+      totalBlobBytes: 0,
+    };
+  }
+  await openDb();
+  const [
+    cursor,
+    lastSyncAt,
+    portfolios,
+    securities,
+    trades,
+    positions,
+    pricesDaily,
+    users,
+    directory,
+    allBlobs,
+  ] = await Promise.all([
+    kvGet<number>("cursor"),
+    kvGet<string>("lastSyncAt"),
+    dbCount("portfolios"),
+    dbCount("securities"),
+    dbCount("trades"),
+    dbCount("positions"),
+    dbCount("pricesDaily"),
+    dbCount("users"),
+    dbCount("directory"),
+    dbGetAll<{ key: string; text: string }>("blobs"),
+  ]);
+  let totalBlobBytes = 0;
+  for (const b of allBlobs) {
+    const bytes = typeof b.text === "string" ? b.text.length : 0;
+    totalBlobBytes += bytes;
+    const k = b.key;
+    let bucket: BlobCategoryStat;
+    if (k.startsWith("quote:") || k.startsWith("yahoo:quote:") || k.startsWith("fx:") || k.startsWith("yahoo:fx:")) {
+      bucket = blobCategories.quotes;
+    } else if (k.startsWith("history/")) {
+      bucket = blobCategories.history;
+    } else if (k.startsWith("fundamentals/") || k.startsWith("filings/") || k.startsWith("sec/")) {
+      bucket = blobCategories.fundamentals;
+    } else if (k.startsWith("logo/")) {
+      bucket = blobCategories.logos;
+    } else if (k.startsWith("usage/")) {
+      bucket = blobCategories.usage;
+    } else {
+      bucket = blobCategories.other;
+    }
+    bucket.count += 1;
+    bucket.bytes += bytes;
+  }
+  return {
+    available: true,
+    cursor: typeof cursor === "number" ? cursor : null,
+    lastSyncAt: lastSyncAt ?? null,
+    counts: {
+      portfolios,
+      securities,
+      trades,
+      positions,
+      pricesDaily,
+      users,
+      directory,
+      blobs: allBlobs.length,
+    },
+    blobCategories,
+    totalBlobBytes,
+  };
+}
+
+/**
+ * Deletes cached market quote, FX, and price-history blobs from IndexedDB so fresh data is pulled.
+ * Keeps daily Twelve Data credit counters (`usage/*`), ticker directory, and synced fund tables intact.
+ */
+export async function clearMarketBlobCache(): Promise<number> {
+  if (!hasIndexedDb()) return 0;
+  await openDb();
+  const allBlobs = await dbGetAll<{ key: string; text: string }>("blobs");
+  const toDelete = allBlobs
+    .map((b) => b.key)
+    .filter(
+      (k) =>
+        k.startsWith("quote:") ||
+        k.startsWith("yahoo:") ||
+        k.startsWith("fx:") ||
+        k.startsWith("history/"),
+    );
+  if (toDelete.length > 0) {
+    await dbBatch([{ store: "blobs", delete: toDelete }]);
+    bumpLocalVersion();
+  }
+  return toDelete.length;
 }
 
 

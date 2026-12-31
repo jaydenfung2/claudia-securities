@@ -3,7 +3,88 @@ export type RiskLimitMetric =
   | "var_95_pct"
   | "max_drawdown_pct"
   | "gross_exposure_pct"
-  | "days_to_liquidate";
+  | "days_to_liquidate"
+  | "actual_drawdown_pct"
+  | "actual_max_drawdown_pct"
+  | "actual_vol_pct"
+  | "min_sharpe"
+  | "min_alpha_pct"
+  | "net_exposure_abs_pct"
+  | "short_exposure_pct"
+  | "top5_concentration_pct"
+  | "min_cash_pct"
+  | "market_beta_abs";
+
+export type RiskLimitCategory = "Actual Performance" | "Portfolio Structure" | "Historical / Liquidity";
+export type RiskLimitDirection = "max" | "min";
+
+export interface RiskLimitMetricMeta {
+  label: string;
+  shortLabel: string;
+  category: RiskLimitCategory;
+  direction: RiskLimitDirection;
+  unit: "%" | "d" | "" | "x";
+  defaultThreshold: number;
+  allowNegative?: boolean;
+  allowZero?: boolean;
+}
+
+export const RISK_LIMIT_METRICS: Readonly<Record<RiskLimitMetric, RiskLimitMetricMeta>> = {
+  // Actual realised performance limits
+  actual_drawdown_pct: { label: "Actual current drawdown %", shortLabel: "Current DD", category: "Actual Performance", direction: "max", unit: "%", defaultThreshold: 10 },
+  actual_max_drawdown_pct: { label: "Actual peak-to-trough max DD %", shortLabel: "Actual Max DD", category: "Actual Performance", direction: "max", unit: "%", defaultThreshold: 15 },
+  actual_vol_pct: { label: "Actual realised ann. vol %", shortLabel: "Actual Vol", category: "Actual Performance", direction: "max", unit: "%", defaultThreshold: 20 },
+  min_sharpe: { label: "Min current Sharpe ratio", shortLabel: "Min Sharpe", category: "Actual Performance", direction: "min", unit: "", defaultThreshold: 0.5, allowNegative: true, allowZero: true },
+  min_alpha_pct: { label: "Min current ann. alpha %", shortLabel: "Min Alpha", category: "Actual Performance", direction: "min", unit: "%", defaultThreshold: 0, allowNegative: true, allowZero: true },
+  // Portfolio structure & factor limits
+  max_weight_pct: { label: "Max single-name weight %", shortLabel: "Max Weight", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 20 },
+  gross_exposure_pct: { label: "Gross exposure %", shortLabel: "Gross Exp", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 150 },
+  net_exposure_abs_pct: { label: "Abs net exposure %", shortLabel: "|Net| Exp", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 100 },
+  short_exposure_pct: { label: "Short exposure %", shortLabel: "Short Exp", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 50 },
+  top5_concentration_pct: { label: "Top-5 concentration %", shortLabel: "Top 5 Conc", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 60 },
+  min_cash_pct: { label: "Min free cash buffer %", shortLabel: "Min Cash", category: "Portfolio Structure", direction: "min", unit: "%", defaultThreshold: 5, allowZero: true },
+  market_beta_abs: { label: "Abs market beta", shortLabel: "|Beta|", category: "Portfolio Structure", direction: "max", unit: "x", defaultThreshold: 1.3 },
+  // Historical simulation & liquidity limits
+  var_95_pct: { label: "1D historical VaR (95%) %", shortLabel: "1D VaR 95%", category: "Historical / Liquidity", direction: "max", unit: "%", defaultThreshold: 3 },
+  max_drawdown_pct: { label: "Historical backcast max DD %", shortLabel: "Hist Max DD", category: "Historical / Liquidity", direction: "max", unit: "%", defaultThreshold: 25 },
+  days_to_liquidate: { label: "Days to liquidate (10% ADV)", shortLabel: "Exit Days", category: "Historical / Liquidity", direction: "max", unit: "d", defaultThreshold: 5 },
+};
+
+export const RISK_LIMIT_METRIC_ORDER: readonly RiskLimitMetric[] = [
+  "actual_drawdown_pct",
+  "actual_max_drawdown_pct",
+  "actual_vol_pct",
+  "min_sharpe",
+  "min_alpha_pct",
+  "max_weight_pct",
+  "gross_exposure_pct",
+  "net_exposure_abs_pct",
+  "short_exposure_pct",
+  "top5_concentration_pct",
+  "min_cash_pct",
+  "market_beta_abs",
+  "var_95_pct",
+  "max_drawdown_pct",
+  "days_to_liquidate",
+];
+
+export interface RiskLimitPreset {
+  name: string;
+  metric: RiskLimitMetric;
+  threshold: number;
+  severity: RiskLimitSeverity;
+  note: string;
+}
+
+export const RISK_LIMIT_PRESETS: readonly RiskLimitPreset[] = [
+  { name: "Actual Drawdown <= 10%", metric: "actual_drawdown_pct", threshold: 10, severity: "breach", note: "Actual NAV drawdown from peak" },
+  { name: "Min Actual Sharpe >= 0.5", metric: "min_sharpe", threshold: 0.5, severity: "warn", note: "Realised risk-adjusted return floor" },
+  { name: "Min Ann. Alpha >= 0%", metric: "min_alpha_pct", threshold: 0, severity: "warn", note: "CAPM alpha vs benchmark floor" },
+  { name: "Gross Exposure <= 150%", metric: "gross_exposure_pct", threshold: 150, severity: "breach", note: "Fund leverage cap" },
+  { name: "Single Name <= 15%", metric: "max_weight_pct", threshold: 15, severity: "warn", note: "Single-issuer concentration limit" },
+  { name: "Min Cash Buffer >= 5%", metric: "min_cash_pct", threshold: 5, severity: "warn", note: "Minimum cash liquidity reserve" },
+  { name: "Market Beta <= 1.2x", metric: "market_beta_abs", threshold: 1.2, severity: "warn", note: "Portfolio market sensitivity cap" },
+];
 
 export type RiskLimitSeverity = "warn" | "breach";
 
@@ -143,12 +224,70 @@ export interface LiquidityRow {
   tier: LiquidityTier;
 }
 
+export interface ActualPerformanceRisk {
+  observations: number;
+  startDate: string | null;
+  endDate: string | null;
+  totalReturnPct: number | null;
+  annualReturnPct: number | null;
+  annualVolPct: number | null;
+  sharpe: number | null;
+  sortino: number | null;
+  calmar: number | null;
+  /** Positive % distance below peak (0 when at high-water mark). */
+  currentDrawdownPct: number | null;
+  /** Positive % worst peak-to-trough drawdown across actual NAV history. */
+  maxDrawdownPct: number | null;
+  beta: number | null;
+  /** Annualised CAPM Jensen alpha (%) vs benchmark. */
+  alphaAnnPct: number | null;
+  trackingErrorPct: number | null;
+  infoRatio: number | null;
+  winRatePct: number | null;
+  downsideDevPct: number | null;
+  skewness: number | null;
+  excessKurtosis: number | null;
+  benchmarkSymbol: string;
+  benchmarkReturnPct: number | null;
+}
+
+export interface PortfolioStructureMetrics {
+  top5ConcentrationPct: number;
+  shortExposurePct: number;
+  netExposureAbsPct: number;
+  cashPct: number;
+  effectiveN: number;
+  diversificationRatio: number | null;
+}
+
+export interface CurrentFactorSnapshot {
+  marketProxy: string;
+  marketBeta: number;
+  ratesBeta: number | null;
+  industryBetas: { etf: string; sector: string; beta: number }[];
+  r2: number;
+  systematicPct: number;
+  idioPct: number;
+  factorAlphaAnnPct: number;
+  observations: number;
+}
+
 export interface LimitMetrics {
   max_weight_pct: number | null;
   var_95_pct: number | null;
   max_drawdown_pct: number | null;
   gross_exposure_pct: number | null;
   days_to_liquidate: number | null;
+  actual_drawdown_pct?: number | null;
+  actual_max_drawdown_pct?: number | null;
+  actual_vol_pct?: number | null;
+  min_sharpe?: number | null;
+  min_alpha_pct?: number | null;
+  net_exposure_abs_pct?: number | null;
+  short_exposure_pct?: number | null;
+  top5_concentration_pct?: number | null;
+  min_cash_pct?: number | null;
+  market_beta_abs?: number | null;
 }
 
 export interface LimitBreach {
@@ -158,6 +297,7 @@ export interface LimitBreach {
   threshold: number;
   actual: number;
   severity: RiskLimitSeverity;
+  direction: RiskLimitDirection;
   excess: number;
   message: string;
 }

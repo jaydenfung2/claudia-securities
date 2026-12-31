@@ -10,7 +10,9 @@ import {
 } from "@shared/api";
 import { todayUk } from "@shared/format";
 import { fetchAssetProfile, fetchYahooChart, toYahooSymbol } from "@shared/market";
-import { effectiveBookedTrades, evaluatePortfolio } from "@shared/portfolio/valuation";
+import { effectiveBookedTrades, evaluatePortfolio, buildHistoricalPortfolioCurve, type PortfolioValuation } from "@shared/portfolio/valuation";
+import { computeActualPerformanceRisk } from "@features/analytics/risk/riskMath";
+import type { ActualPerformanceRisk } from "@features/analytics/risk/types";
 import {
   computePnlDecomposition,
   fixedFxToGbp,
@@ -27,12 +29,14 @@ interface RawPnlSnapshot {
   portfolioId: string;
   portfolioName: string;
   baseCurrency: string;
+  benchmarkSymbol: string;
   positions: Position[];
   trades: Trade[];
   quotes: QuotesResponse["quotes"];
   fxLive: QuotesResponse["fx"];
   histByListing: Record<string, { bars: Bar[]; source: string | null; stale: boolean }>;
   fxHistByCcy: Record<string, { pair: string; bars: Bar[]; stale: boolean }>;
+  benchBars: Bar[];
   sectorsBySymbol: Record<string, string | null>;
   updatedAt: string;
   anyStale: boolean;
@@ -62,6 +66,7 @@ async function loadSnapshot(
   portfolioId: string,
   portfolioName: string,
   baseCurrency: string,
+  benchmarkSymbol: string,
   force: boolean,
 ): Promise<RawPnlSnapshot> {
   if (!force && cachedSnap && cachedSnap.portfolioId === portfolioId && Date.now() - cachedSnap.at <= CACHE_TTL_MS) {
@@ -102,7 +107,7 @@ async function loadSnapshot(
     ),
   ];
 
-  const [histSettled, fxSettled, sectorSettled] = await Promise.allSettled([
+  const [histSettled, fxSettled, sectorSettled, benchChart] = await Promise.allSettled([
     Promise.allSettled(
       openNonCash.map(async (p) => {
         const listingId = `${p.exchange.trim().toUpperCase()}:${p.symbol.trim().toUpperCase()}`;
@@ -120,6 +125,7 @@ async function loadSnapshot(
         return { symbol: p.symbol.trim().toUpperCase(), sector: prof?.sector ?? null };
       }),
     ),
+    fetchYahooChart(benchmarkSymbol, { range: "2y" }),
   ]);
 
   const histByListing: RawPnlSnapshot["histByListing"] = {};
@@ -160,12 +166,14 @@ async function loadSnapshot(
     portfolioId,
     portfolioName,
     baseCurrency,
+    benchmarkSymbol,
     positions,
     trades,
     quotes,
     fxLive,
     histByListing,
     fxHistByCcy,
+    benchBars: benchChart.status === "fulfilled" && benchChart.value ? benchChart.value.bars : [],
     sectorsBySymbol,
     updatedAt: new Date().toISOString(),
     anyStale,
@@ -176,6 +184,10 @@ async function loadSnapshot(
 
 export interface UsePnlDataResult {
   decomp: PnlDecompositionResult | null;
+  valuation: PortfolioValuation | null;
+  actualRisk: ActualPerformanceRisk | null;
+  histByListing: Record<string, { bars: Bar[]; source: string | null; stale: boolean }>;
+  benchmarkSymbol: string;
   portfolioName: string | null;
   loading: boolean;
   error: string | null;
@@ -210,7 +222,8 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
     setLoading(true);
     setError(null);
     const p = pf.portfolio;
-    void loadSnapshot(p.portfolioId, p.name, p.baseCurrency, tick > 0)
+    const benchSym = (p.benchmarkSymbol ?? "SPY").trim().toUpperCase();
+    void loadSnapshot(p.portfolioId, p.name, p.baseCurrency, benchSym, tick > 0)
       .then((next) => {
         if (cancelled) return;
         setSnap(next);
@@ -352,16 +365,58 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
 
     const decomp = computePnlDecomposition(inputs, extraRealisedGbp);
     const sectorsLoaded = decomp.rows.filter((r) => Boolean(snap.sectorsBySymbol[r.symbol])).length;
+
+    // Build actual realised NAV curve & Sharpe / Alpha against benchmark
+    const booked = effectiveBookedTrades(snap.trades);
+    let actualRisk: ActualPerformanceRisk | null = null;
+    if (booked.length > 0) {
+      const posBarsBySecId: Record<string, Bar[]> = {};
+      for (const p of snap.positions) {
+        if (p.exchange.toUpperCase() === "CASH") continue;
+        const lid = `${p.exchange.trim().toUpperCase()}:${p.symbol.trim().toUpperCase()}`;
+        const bars = snap.histByListing[lid]?.bars;
+        if (bars && bars.length > 0) posBarsBySecId[p.securityId] = bars;
+      }
+      const dateSet = new Set<string>();
+      for (const b of snap.benchBars) dateSet.add(b.date);
+      for (const bars of Object.values(posBarsBySecId)) for (const b of bars) dateSet.add(b.date);
+      const start = pf.portfolio?.inceptionDate ?? booked[0]?.tradeDate ?? null;
+      const dates = [...dateSet].filter((d) => !start || d >= start).sort();
+      const fxPlain: Record<string, Bar[]> = {};
+      for (const [ccy, entry] of Object.entries(snap.fxHistByCcy)) fxPlain[ccy] = entry.bars;
+      const curve = buildHistoricalPortfolioCurve({
+        startingCapital: pf.portfolio?.startingCapital ?? "10000",
+        baseCurrency: snap.baseCurrency,
+        inceptionDate: start,
+        trades: snap.trades,
+        dates,
+        posBarsBySecId,
+        fxBarsByCcy: fxPlain,
+        liveFx: snap.fxLive,
+      });
+      actualRisk = computeActualPerformanceRisk(
+        curve,
+        snap.benchBars.map((b) => ({ date: b.date, close: b.close })),
+        snap.benchmarkSymbol,
+      );
+    }
+
     return {
       decomp,
+      valuation: val,
+      actualRisk,
       anyTruncated,
       sectorsLoaded,
       sectorsTotal: decomp.rows.length,
     };
-  }, [snap, windowKey, tickerFilter, pf.portfolio?.startingCapital]);
+  }, [snap, windowKey, tickerFilter, pf.portfolio?.startingCapital, pf.portfolio?.inceptionDate]);
 
   return {
     decomp: computed?.decomp ?? null,
+    valuation: computed?.valuation ?? null,
+    actualRisk: computed?.actualRisk ?? null,
+    histByListing: snap?.histByListing ?? {},
+    benchmarkSymbol: snap?.benchmarkSymbol ?? (pf.portfolio?.benchmarkSymbol ?? "SPY").trim().toUpperCase(),
     portfolioName: snap?.portfolioName ?? pf.portfolio?.name ?? null,
     loading: pf.loading || (loading && !snap),
     error,

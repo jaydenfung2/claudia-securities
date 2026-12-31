@@ -23,6 +23,11 @@ export function toYahooSymbol(symbol: string, mic: string): string {
   const sym = symbol.trim().toUpperCase();
   const upperMic = mic.trim().toUpperCase();
   if (US_MICS.has(upperMic)) return sym.replace(/\./g, "-");
+  if (upperMic === "XLON") {
+    let base = sym.endsWith(".L") ? sym.slice(0, -2) : sym;
+    base = base.replace(/\.+$/, "").replace(/\./g, "-");
+    return `${base}.L`;
+  }
   const suffix = MIC_TO_YAHOO_SUFFIX[upperMic];
   if (suffix) {
     if (sym.toUpperCase().endsWith(suffix)) return sym;
@@ -38,11 +43,24 @@ export function normalizeYahooCurrency(raw: string | undefined | null, fallback:
   return raw.toUpperCase();
 }
 
-function toDecStr(v: unknown): string | null {
+/** Computes price multiplier and output currency when Yahoo's unit (GBp vs GBP) differs from expected currency. */
+export function scaleYahooCurrency(
+  yahooRawCcy: string | undefined | null,
+  expectedCcy: string,
+): { factor: number; currency: string } {
+  const exp = expectedCcy.trim().toUpperCase();
+  const norm = normalizeYahooCurrency(yahooRawCcy, exp);
+  if (norm === "GBX" && exp === "GBP") return { factor: 0.01, currency: "GBP" };
+  if (norm === "GBP" && exp === "GBX") return { factor: 100, currency: "GBX" };
+  return { factor: 1, currency: norm };
+}
+
+function toDecStr(v: unknown, factor = 1): string | null {
   const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
   if (!Number.isFinite(n)) return null;
+  const scaled = factor === 1 ? n : n * factor;
   // Avoid scientific notation and noisy float tails.
-  const rounded = Number(n.toPrecision(10));
+  const rounded = Number(scaled.toPrecision(10));
   return String(rounded);
 }
 
@@ -103,7 +121,8 @@ export async function fetchYahooQuote(
     const hit = json.chart?.result?.[0];
     const meta = hit?.meta;
     if (!meta) return null;
-    const price = toDecStr(meta.regularMarketPrice);
+    const { factor, currency } = scaleYahooCurrency(meta.currency, expectedCurrency);
+    const price = toDecStr(meta.regularMarketPrice, factor);
     if (!price || Number(price) <= 0) return null;
 
     // Prefer the penultimate daily close for 1-day previousClose when chartPreviousClose spans 5d.
@@ -122,18 +141,18 @@ export async function fetchYahooQuote(
     const asOfSec = typeof meta.regularMarketTime === "number" && Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime : Math.floor(nowMs / 1000);
     return {
       price,
-      previousClose: prevCloseNum !== null ? toDecStr(prevCloseNum) : null,
-      currency: normalizeYahooCurrency(meta.currency, expectedCurrency),
+      previousClose: prevCloseNum !== null ? toDecStr(prevCloseNum, factor) : null,
+      currency,
       asOf: new Date(asOfSec * 1000).toISOString(),
       marketOpen: isMarketOpenNow(meta, nowMs),
       detail: {
-        open: lastOpen !== null && lastOpen !== undefined ? toDecStr(lastOpen) : null,
-        high: toDecStr(meta.regularMarketDayHigh),
-        low: toDecStr(meta.regularMarketDayLow),
+        open: lastOpen !== null && lastOpen !== undefined ? toDecStr(lastOpen, factor) : null,
+        high: toDecStr(meta.regularMarketDayHigh, factor),
+        low: toDecStr(meta.regularMarketDayLow, factor),
         volume: toDecStr(meta.regularMarketVolume),
         averageVolume: null,
-        week52Low: toDecStr(meta.fiftyTwoWeekLow),
-        week52High: toDecStr(meta.fiftyTwoWeekHigh),
+        week52Low: toDecStr(meta.fiftyTwoWeekLow, factor),
+        week52High: toDecStr(meta.fiftyTwoWeekHigh, factor),
       },
     };
   } catch {
@@ -183,6 +202,8 @@ export async function fetchYahooHistory(
     const timestamps = hit.timestamp ?? [];
     const q = hit.indicators?.quote?.[0];
     if (!q || timestamps.length === 0) return null;
+    const { factor, currency } = scaleYahooCurrency(hit.meta?.currency, fallbackCurrency);
+    const scaleNum = (x: number): number => (factor === 1 ? x : Number((x * factor).toPrecision(10)));
     const barsByDate = new Map<string, Bar>();
     for (let i = 0; i < timestamps.length; i++) {
       const ts = timestamps[i];
@@ -193,13 +214,13 @@ export async function fetchYahooHistory(
       const h = typeof q.high?.[i] === "number" && Number.isFinite(q.high[i]) ? (q.high[i] as number) : Math.max(o, c);
       const l = typeof q.low?.[i] === "number" && Number.isFinite(q.low[i]) ? (q.low[i] as number) : Math.min(o, c);
       const v = typeof q.volume?.[i] === "number" && Number.isFinite(q.volume[i]) ? (q.volume[i] as number) : null;
-      barsByDate.set(date, { date, open: o, high: h, low: l, close: c, volume: v });
+      barsByDate.set(date, { date, open: scaleNum(o), high: scaleNum(h), low: scaleNum(l), close: scaleNum(c), volume: v });
     }
     const bars = [...barsByDate.values()].sort((a, b) => a.date.localeCompare(b.date));
     if (bars.length === 0) return null;
     return {
       bars,
-      currency: normalizeYahooCurrency(hit.meta?.currency, fallbackCurrency),
+      currency,
     };
   } catch {
     return null;

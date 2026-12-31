@@ -363,18 +363,19 @@ function retryAfter(now: Date): number | null {
 const inflightHistory = new Map<string, Promise<HistoryResponse>>();
 
 /** Coalesces concurrent history requests for the same listing or FX pair. */
-function history(rawListingId: string): Promise<HistoryResponse> {
-  const inflightKey = rawListingId.trim().toUpperCase();
+function history(rawListingId: string, query?: URLSearchParams): Promise<HistoryResponse> {
+  const refresh = query?.get("refresh") === "1";
+  const inflightKey = `${rawListingId.trim().toUpperCase()}|${refresh ? "1" : "0"}`;
   const existing = inflightHistory.get(inflightKey);
   if (existing) return existing;
-  const p = fetchHistory(rawListingId).finally(() => {
+  const p = fetchHistory(rawListingId, refresh).finally(() => {
     if (inflightHistory.get(inflightKey) === p) inflightHistory.delete(inflightKey);
   });
   inflightHistory.set(inflightKey, p);
   return p;
 }
 
-async function fetchHistory(rawListingId: string): Promise<HistoryResponse> {
+async function fetchHistory(rawListingId: string, refresh = false): Promise<HistoryResponse> {
   const rawId = rawListingId.trim();
   const cfg = marketConfig();
   const now = clockNow();
@@ -395,7 +396,7 @@ async function fetchHistory(rawListingId: string): Promise<HistoryResponse> {
   const yahooSym = fx ? `${fx.from}${fx.to}=X` : toYahooSymbol(listing?.symbol ?? "", listing?.exchange ?? "");
   const tryYahooHistory = async (fallbackCurrency: string): Promise<HistoryResponse | null> => {
     const storedY = readStored<StoredHistory>(await blobs.get(yahooKey), (v) => typeof v["fetchedAt"] === "string" && Array.isArray(v["bars"]));
-    if (storedY && new Date(storedY.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) {
+    if (!refresh && storedY && new Date(storedY.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) {
       return { listingId, currency: storedY.currency, bars: storedY.bars, source: "yahoo", fetchedAt: storedY.fetchedAt, stale: false, reason: null, retryAfterSeconds: null };
     }
     const fetched = await fetchYahooHistory(yahooSym, fallbackCurrency, platformFetch);
@@ -435,7 +436,7 @@ async function fetchHistory(rawListingId: string): Promise<HistoryResponse> {
     return { ...empty(currency, reason), source: "twelvedata", retryAfterSeconds: retry };
   };
 
-  if (stored && new Date(stored.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) return serve(stored, false, null);
+  if (!refresh && stored && new Date(stored.fetchedAt).getTime() >= lastUsCloseBoundary(now).getTime()) return serve(stored, false, null);
   if (!(await hasKey())) return fallback("no_key");
 
   const provider = makeProvider();
@@ -486,7 +487,7 @@ async function logo(rawListingId: string): Promise<LogoResponse> {
 
 export const marketRoutes: LocalRoute[] = [
   { pattern: "/api/market/quotes", handler: async (req) => quotes(req.query) },
-  { pattern: "/api/market/history/:listingId", handler: async (req) => history(req.params["listingId"] ?? "") },
+  { pattern: "/api/market/history/:listingId", handler: async (req) => history(req.params["listingId"] ?? "", req.query) },
   { pattern: "/api/market/logo/:listingId", handler: async (req) => logo(req.params["listingId"] ?? "") },
   { pattern: "/api/market/prices/:securityId", handler: async (req) => prices(req.params["securityId"] ?? "", req.query) },
 ];

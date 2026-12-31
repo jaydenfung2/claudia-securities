@@ -28,9 +28,11 @@ import {
   LoadingRows,
   PriceChart,
   useSetOptions,
+  useSetSubpage,
   useWindowStatus,
   type ChartSeries,
 } from "@shared/ui";
+import { buildOnePageTearsheetPdf } from "../pdf";
 import {
   buildHtmlTearsheet,
   buildMarkdownTearsheet,
@@ -114,6 +116,7 @@ async function fetchFxPairBars(ccy: string): Promise<{ pair: string; bars: Bar[]
 
 export default function Tearsheet({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
+  const setSubpage = useSetSubpage();
   const [period, setPeriod] = useState<ReportPeriod>(() => parseReportPeriod(options["period"]));
   const [msg, setMsg] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
 
@@ -473,6 +476,24 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     setMsg({ kind: "success", text: `Downloaded ${a.download}.` });
   };
 
+  const downloadPdf = (doc: Document) => {
+    try {
+      const pdf = buildOnePageTearsheetPdf(doc, tearsheet);
+      const url = URL.createObjectURL(pdf);
+      const a = doc.createElement("a");
+      const slug = tearsheet.fundName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "fund";
+      a.href = url;
+      a.download = `${slug}-tearsheet-${period.toLowerCase()}-${todayUk()}.pdf`;
+      doc.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setMsg({ kind: "success", text: `Downloaded 1-page PDF ${a.download}.` });
+    } catch {
+      setMsg({ kind: "error", text: "Could not create the 1-page PDF. Refresh and retry." });
+    }
+  };
+
   const renderHoldings = (rows: readonly HoldingSummary[]) => {
     if (rows.length === 0) return <EmptyState>No open positions.</EmptyState>;
     return (
@@ -554,9 +575,11 @@ export default function Tearsheet({ options }: FeaturePageProps) {
               </option>
             ))}
           </select>
+          <Button onClick={() => setSubpage("WEEKLY")}>Weekly Report</Button>
           <Button onClick={() => void copyMarkdown()}>Copy Markdown</Button>
-          <Button primary onClick={downloadHtml}>
-            Download HTML
+          <Button onClick={downloadHtml}>Download HTML</Button>
+          <Button primary onClick={(e) => downloadPdf(e.currentTarget.ownerDocument)}>
+            Download 1-Page PDF
           </Button>
         </div>
       </div>
@@ -612,6 +635,12 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         <div className="rp-kpi">
           <span className="rp-kpi__label">Sharpe</span>
           <span className="rp-kpi__val">{m.sharpe !== null ? m.sharpe.toFixed(2) : "—"}</span>
+        </div>
+        <div className="rp-kpi">
+          <span className="rp-kpi__label">Alpha (Ann.)</span>
+          <span className={`rp-kpi__val${m.alphaAnnPct === null ? "" : m.alphaAnnPct >= 0 ? " rp-up" : " rp-down"}`}>
+            {m.alphaAnnPct !== null ? formatPct(m.alphaAnnPct, { signed: true }) : "—"}
+          </span>
         </div>
         <div className="rp-kpi">
           <span className="rp-kpi__label">Max Drawdown</span>
