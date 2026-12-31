@@ -3,10 +3,12 @@ import { themes } from "@shared/theme/themes";
 export const A4_WIDTH = 595;
 export const A4_HEIGHT = 842;
 export const A4_SCALE = 3;
-export const A4_MARGIN = 28;
+export const A4_MARGIN = 34;
 export const A4_INNER_W = A4_WIDTH - A4_MARGIN * 2;
 
 export const pdfInk = themes.light;
+
+const PDF_FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
 export interface PdfJpegPage {
   jpeg: Uint8Array<ArrayBuffer>;
@@ -140,7 +142,7 @@ export function drawText(
 ): void {
   const size = opts.size ?? 8.5;
   ctx.fillStyle = opts.color ?? pdfInk.text;
-  ctx.font = `${opts.bold ? "bold " : ""}${size}px Arial, sans-serif`;
+  ctx.font = `${opts.bold ? "bold " : ""}${size}px ${PDF_FONT}`;
   ctx.textAlign = opts.align ?? "left";
   let value = text.replace(/\s+/g, " ").trim();
   if (ctx.measureText(value).width > maxWidth) {
@@ -164,7 +166,7 @@ export function wrapTextLines(
   size = 8,
   maxLines = 40,
 ): string[] {
-  ctx.font = `${size}px Arial, sans-serif`;
+  ctx.font = `${size}px ${PDF_FONT}`;
   const paragraphs = text.replace(/\r/g, "").split("\n");
   const out: string[] = [];
   for (const para of paragraphs) {
@@ -196,13 +198,26 @@ export function drawHeader(
   kicker: string,
   title: string,
   subtitle: string,
+  rightTag?: string,
 ): number {
-  drawRect(ctx, 0, 0, A4_WIDTH, 5, pdfInk.accent);
-  drawText(ctx, kicker, A4_MARGIN, 25, A4_INNER_W, { size: 8, bold: true, color: pdfInk.accent });
-  drawText(ctx, title, A4_MARGIN, 46, A4_INNER_W, { size: 17, bold: true, color: pdfInk.text });
-  drawText(ctx, subtitle, A4_MARGIN, 59, A4_INNER_W, { size: 7.5, color: pdfInk.textMuted });
-  drawRect(ctx, A4_MARGIN, 65, A4_INNER_W, 0.7, pdfInk.border);
-  return 73;
+  drawRect(ctx, A4_MARGIN, 22, A4_INNER_W, 2.5, pdfInk.accent);
+  drawText(ctx, kicker, A4_MARGIN, 36, rightTag ? A4_INNER_W - 110 : A4_INNER_W, {
+    size: 7.2,
+    bold: true,
+    color: pdfInk.accent,
+  });
+  if (rightTag) {
+    drawText(ctx, rightTag, A4_MARGIN + A4_INNER_W, 36, 108, {
+      size: 7.2,
+      bold: true,
+      color: pdfInk.textMuted,
+      align: "right",
+    });
+  }
+  drawText(ctx, title, A4_MARGIN, 56, A4_INNER_W, { size: 18, bold: true, color: pdfInk.text });
+  drawText(ctx, subtitle, A4_MARGIN, 69, A4_INNER_W, { size: 7.6, color: pdfInk.textMuted });
+  drawRect(ctx, A4_MARGIN, 76, A4_INNER_W, 0.85, pdfInk.border);
+  return 86;
 }
 
 export function drawFooter(
@@ -211,10 +226,10 @@ export function drawFooter(
   pageNum: number,
   pageCount: number,
 ): void {
-  drawRect(ctx, A4_MARGIN, 809, A4_INNER_W, 0.5, pdfInk.border);
-  drawText(ctx, left, A4_MARGIN, 822, A4_INNER_W - 44, { size: 7, color: pdfInk.textMuted });
-  drawText(ctx, `${pageNum} / ${pageCount}`, A4_WIDTH - A4_MARGIN, 822, 40, {
-    size: 7.5,
+  drawRect(ctx, A4_MARGIN, 808, A4_INNER_W, 0.6, pdfInk.border);
+  drawText(ctx, left, A4_MARGIN, 821, A4_INNER_W - 48, { size: 6.8, color: pdfInk.textMuted });
+  drawText(ctx, `${pageNum} / ${pageCount}`, A4_WIDTH - A4_MARGIN, 821, 44, {
+    size: 7.2,
     bold: true,
     color: pdfInk.text,
     align: "right",
@@ -229,27 +244,27 @@ export function drawSectionBand(
   x = A4_MARGIN,
   w = A4_INNER_W,
 ): number {
-  drawRect(ctx, x, y, w, 14, pdfInk.accentSoft);
-  drawRect(ctx, x, y, 2.5, 14, pdfInk.accent);
-  drawText(ctx, title.toUpperCase(), x + 7, y + 10, w - (rightNote ? 105 : 12), {
-    size: 7.5,
+  drawText(ctx, title.toUpperCase(), x, y + 9, w - (rightNote ? 120 : 4), {
+    size: 7.6,
     bold: true,
-    color: pdfInk.accent,
+    color: pdfInk.text,
   });
   if (rightNote) {
-    drawText(ctx, rightNote, x + w - 6, y + 10, 96, {
-      size: 6.8,
-      bold: true,
+    drawText(ctx, rightNote, x + w, y + 9, 118, {
+      size: 6.6,
       color: pdfInk.textMuted,
       align: "right",
     });
   }
-  return y + 18;
+  drawRect(ctx, x, y + 12.5, w, 0.6, pdfInk.border);
+  drawRect(ctx, x, y + 12.2, Math.min(28, w * 0.2), 1.3, pdfInk.accent);
+  return y + 19;
 }
 
 export interface PdfKpiItem {
   label: string;
   value: string;
+  sub?: string;
   tone?: "up" | "down" | "accent" | "default";
 }
 
@@ -260,38 +275,49 @@ export function drawKpiGrid(
   y: number,
   w: number,
   cols = 5,
-  rowH = 29,
+  rowH = 34,
 ): number {
   const rows = Math.ceil(items.length / cols);
-  const gap = 3;
-  const cellW = (w - gap * (cols - 1)) / cols;
-  items.forEach((item, idx) => {
-    const r = Math.floor(idx / cols);
-    const c = idx % cols;
-    const cx = x + c * (cellW + gap);
-    const cy = y + r * (rowH + gap);
-    drawRect(ctx, cx, cy, cellW, rowH, pdfInk.surface);
-    drawStrokeRect(ctx, cx, cy, cellW, rowH, pdfInk.border, 0.5);
-    drawText(ctx, item.label.toUpperCase(), cx + 5, cy + 9.5, cellW - 10, {
-      size: 5.8,
-      bold: true,
-      color: pdfInk.textMuted,
+  const cellW = w / cols;
+  drawRect(ctx, x, y, w, 0.85, pdfInk.text);
+
+  for (let r = 0; r < rows; r++) {
+    const ry = y + r * rowH;
+    const rowItems = items.slice(r * cols, (r + 1) * cols);
+    rowItems.forEach((item, c) => {
+      const cx = x + c * cellW;
+      if (c > 0) {
+        drawRect(ctx, cx, ry + 5, 0.45, rowH - 10, pdfInk.border);
+      }
+      const padX = c === 0 ? 2 : 8;
+      drawText(ctx, item.label.toUpperCase(), cx + padX, ry + 11, cellW - padX - 4, {
+        size: 6,
+        bold: true,
+        color: pdfInk.textMuted,
+      });
+      const color =
+        item.tone === "up"
+          ? pdfInk.up
+          : item.tone === "down"
+            ? pdfInk.down
+            : item.tone === "accent"
+              ? pdfInk.accent
+              : pdfInk.text;
+      drawText(ctx, item.value, cx + padX, ry + (item.sub ? 23.5 : 25), cellW - padX - 4, {
+        size: item.sub ? 10.5 : 11,
+        bold: true,
+        color,
+      });
+      if (item.sub) {
+        drawText(ctx, item.sub, cx + padX, ry + 32.5, cellW - padX - 4, {
+          size: 5.9,
+          color: pdfInk.textMuted,
+        });
+      }
     });
-    const color =
-      item.tone === "up"
-        ? pdfInk.up
-        : item.tone === "down"
-          ? pdfInk.down
-          : item.tone === "accent"
-            ? pdfInk.accent
-            : pdfInk.text;
-    drawText(ctx, item.value, cx + 5, cy + 22, cellW - 10, {
-      size: 9.5,
-      bold: true,
-      color,
-    });
-  });
-  return y + rows * (rowH + gap) + 2;
+    drawRect(ctx, x, ry + rowH, w, r === rows - 1 ? 0.85 : 0.45, r === rows - 1 ? pdfInk.border : pdfInk.border);
+  }
+  return y + rows * rowH + 6;
 }
 
 export interface PdfBarItem {
@@ -308,26 +334,27 @@ export function drawHorizontalBars(
   x: number,
   y: number,
   w: number,
-  rowStep = 13,
+  rowStep = 14,
 ): number {
-  drawText(ctx, title, x, y + 8, w, { size: 7.5, bold: true, color: pdfInk.text });
-  drawRect(ctx, x, y + 11, w, 0.5, pdfInk.border);
+  drawText(ctx, title.toUpperCase(), x, y + 8, w, { size: 6.8, bold: true, color: pdfInk.textMuted });
+  drawRect(ctx, x, y + 11.5, w, 0.55, pdfInk.border);
+  drawRect(ctx, x, y + 11.2, Math.min(20, w * 0.2), 1.1, pdfInk.accent);
   const max = Math.max(...bars.map((b) => Math.abs(b.value)), 1e-6);
-  const labelW = Math.min(72, w * 0.30);
-  const valW = Math.min(54, w * 0.24);
+  const labelW = Math.min(72, w * 0.32);
+  const valW = Math.min(54, w * 0.26);
   const trackX = x + labelW + 4;
   const trackW = Math.max(20, w - labelW - valW - 8);
 
   if (bars.length === 0) {
-    drawText(ctx, "No data", x, y + 23, w, { size: 7, color: pdfInk.textMuted });
-    return y + 30;
+    drawText(ctx, "No data", x, y + 24, w, { size: 7, color: pdfInk.textMuted });
+    return y + 32;
   }
 
   bars.forEach((bar, i) => {
-    const ry = y + 22 + i * rowStep;
+    const ry = y + 24 + i * rowStep;
     drawText(ctx, bar.label, x, ry, labelW, { size: 6.8, color: pdfInk.text });
-    drawRect(ctx, trackX, ry - 5.5, trackW, 5.5, pdfInk.surface);
-    const barW = Math.max(bar.value !== 0 ? 1 : 0, (Math.abs(bar.value) / max) * trackW);
+    drawRect(ctx, trackX, ry - 4.8, trackW, 4.5, pdfInk.surface);
+    const barW = Math.max(bar.value !== 0 ? 1.2 : 0, (Math.abs(bar.value) / max) * trackW);
     const fill =
       bar.tone === "up"
         ? pdfInk.up
@@ -338,7 +365,7 @@ export function drawHorizontalBars(
             : bar.value < 0
               ? pdfInk.down
               : pdfInk.accent;
-    drawRect(ctx, trackX, ry - 5.5, barW, 5.5, fill);
+    drawRect(ctx, trackX, ry - 4.8, barW, 4.5, fill);
     drawText(ctx, bar.valueText ?? bar.value.toFixed(2), x + w, ry, valW, {
       size: 6.8,
       bold: true,
@@ -346,7 +373,7 @@ export function drawHorizontalBars(
       align: "right",
     });
   });
-  return y + 20 + bars.length * rowStep + 2;
+  return y + 22 + bars.length * rowStep + 2;
 }
 
 export interface PdfLineSeries {
@@ -366,11 +393,10 @@ export function drawMiniLineChart(
   series: readonly PdfLineSeries[],
   opts: { baseLine?: number; unit?: string } = {},
 ): number {
-  drawStrokeRect(ctx, x, y, w, h, pdfInk.border, 0.5);
   const padL = 32;
-  const padR = 8;
-  const padT = 14;
-  const padB = 14;
+  const padR = 6;
+  const padT = 16;
+  const padB = 15;
   const plotX = x + padL;
   const plotY = y + padT;
   const plotW = w - padL - padR;
@@ -384,7 +410,7 @@ export function drawMiniLineChart(
   }
   if (opts.baseLine !== undefined) allVals.push(opts.baseLine);
   if (dates.length < 2 || allVals.length < 2) {
-    drawText(ctx, "Insufficient price history to render chart.", x + 10, y + h / 2, w - 20, {
+    drawText(ctx, "Insufficient price history to render chart.", x + 4, y + h / 2, w - 8, {
       size: 7.5,
       color: pdfInk.textMuted,
     });
@@ -397,19 +423,19 @@ export function drawMiniLineChart(
     minV -= 1;
     maxV += 1;
   }
-  const padV = (maxV - minV) * 0.08;
+  const padV = (maxV - minV) * 0.1;
   minV -= padV;
   maxV += padV;
   const xAt = (i: number) => plotX + (i / Math.max(1, dates.length - 1)) * plotW;
   const yAt = (v: number) => plotY + ((maxV - v) / (maxV - minV)) * plotH;
 
-  // Grid & Y labels
+  // Light horizontal gridlines & Y labels
   const ticks = [minV, (minV + maxV) / 2, maxV];
   ticks.forEach((tv) => {
     const ty = yAt(tv);
     drawRect(ctx, plotX, ty, plotW, 0.35, pdfInk.border);
-    drawText(ctx, tv.toFixed(1), plotX - 3, ty + 2, padL - 5, {
-      size: 5.8,
+    drawText(ctx, tv.toFixed(1), plotX - 4, ty + 2, padL - 6, {
+      size: 6,
       color: pdfInk.textMuted,
       align: "right",
     });
@@ -420,7 +446,7 @@ export function drawMiniLineChart(
     ctx.save();
     ctx.setLineDash([2, 2]);
     ctx.strokeStyle = pdfInk.textMuted;
-    ctx.lineWidth = 0.5;
+    ctx.lineWidth = 0.55;
     ctx.beginPath();
     ctx.moveTo(plotX, by);
     ctx.lineTo(plotX + plotW, by);
@@ -432,8 +458,8 @@ export function drawMiniLineChart(
   series.forEach((s) => {
     ctx.save();
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.dashed ? 0.9 : 1.3;
-    if (s.dashed) ctx.setLineDash([3, 2]);
+    ctx.lineWidth = s.dashed ? 1.0 : 1.6;
+    if (s.dashed) ctx.setLineDash([3, 2.2]);
     ctx.beginPath();
     let started = false;
     s.values.forEach((v, i) => {
@@ -454,40 +480,43 @@ export function drawMiniLineChart(
     ctx.restore();
   });
 
-  // Legend
+  // Top legend with final values
   let lx = plotX;
   series.forEach((s) => {
-    drawRect(ctx, lx, y + 5, 10, 2.2, s.color);
-    drawText(ctx, s.label, lx + 13, y + 8.5, 90, { size: 6.2, bold: true, color: pdfInk.text });
-    lx += 82;
+    const lastVal = [...s.values].reverse().find((v): v is number => v !== null && Number.isFinite(v));
+    const txt = lastVal !== undefined ? `${s.label} ${lastVal.toFixed(1)}` : s.label;
+    drawRect(ctx, lx, y + 5, 11, s.dashed ? 1.2 : 2.2, s.color);
+    drawText(ctx, txt, lx + 14, y + 8.5, 120, { size: 6.4, bold: true, color: pdfInk.text });
+    lx += Math.min(130, 32 + txt.length * 4.2);
   });
   if (opts.unit) {
-    drawText(ctx, opts.unit, x + w - 6, y + 8.5, 80, {
-      size: 5.8,
+    drawText(ctx, opts.unit, x + w, y + 8.5, 90, {
+      size: 6,
       color: pdfInk.textMuted,
       align: "right",
     });
   }
 
-  // X date labels
-  drawText(ctx, dates[0] ?? "", plotX, y + h - 4, 65, { size: 5.8, color: pdfInk.textMuted });
-  drawText(ctx, dates[Math.floor(dates.length / 2)] ?? "", plotX + plotW / 2, y + h - 4, 65, {
-    size: 5.8,
+  // Baseline axis + X date labels
+  drawRect(ctx, plotX, plotY + plotH, plotW, 0.55, pdfInk.border);
+  drawText(ctx, dates[0] ?? "", plotX, y + h - 3, 68, { size: 6, color: pdfInk.textMuted });
+  drawText(ctx, dates[Math.floor(dates.length / 2)] ?? "", plotX + plotW / 2, y + h - 3, 68, {
+    size: 6,
     color: pdfInk.textMuted,
     align: "center",
   });
-  drawText(ctx, dates[dates.length - 1] ?? "", plotX + plotW, y + h - 4, 65, {
-    size: 5.8,
+  drawText(ctx, dates[dates.length - 1] ?? "", plotX + plotW, y + h - 3, 68, {
+    size: 6,
     color: pdfInk.textMuted,
     align: "right",
   });
 
-  return y + h + 4;
+  return y + h + 6;
 }
 
 export interface PdfTableColumn {
   header: string;
-  width: number; // fraction or points (points summed to table width)
+  width: number;
   align?: "left" | "right";
 }
 
@@ -505,19 +534,19 @@ export function drawTable(
   y: number,
   opts: { rowH?: number; fontSize?: number; headerH?: number } = {},
 ): number {
-  const rowH = opts.rowH ?? 12.5;
-  const headerH = opts.headerH ?? 12.5;
-  const fontSize = opts.fontSize ?? 6.5;
+  const rowH = opts.rowH ?? 14;
+  const headerH = opts.headerH ?? 13.5;
+  const fontSize = opts.fontSize ?? 7;
   const totalW = columns.reduce((s, c) => s + c.width, 0);
 
   // Header
   drawRect(ctx, x, y, totalW, headerH, pdfInk.surface);
-  drawRect(ctx, x, y + headerH - 0.6, totalW, 0.6, pdfInk.border);
+  drawRect(ctx, x, y + headerH - 0.85, totalW, 0.85, pdfInk.border);
   let cx = x;
   for (const col of columns) {
     const tx = col.align === "right" ? cx + col.width - 3 : cx + 3;
-    drawText(ctx, col.header.toUpperCase(), tx, y + headerH - 3.6, col.width - 6, {
-      size: fontSize - 0.6,
+    drawText(ctx, col.header.toUpperCase(), tx, y + headerH - 4, col.width - 6, {
+      size: Math.max(5.5, fontSize - 0.7),
       bold: true,
       color: pdfInk.textMuted,
       align: col.align ?? "left",
@@ -526,7 +555,8 @@ export function drawTable(
   }
 
   let cy = y + headerH;
-  for (const row of rows) {
+  for (let ri = 0; ri < rows.length; ri++) {
+    const row = rows[ri]!;
     cx = x;
     row.forEach((raw, idx) => {
       const col = columns[idx];
@@ -543,7 +573,7 @@ export function drawTable(
               : cell.tone === "muted"
                 ? pdfInk.textMuted
                 : pdfInk.text;
-      drawText(ctx, cell.text, tx, cy + rowH - 3.5, col.width - 6, {
+      drawText(ctx, cell.text, tx, cy + rowH - 4, col.width - 6, {
         size: fontSize,
         bold: cell.bold,
         color,
@@ -554,5 +584,5 @@ export function drawTable(
     drawRect(ctx, x, cy + rowH - 0.35, totalW, 0.35, pdfInk.border);
     cy += rowH;
   }
-  return cy + 2;
+  return cy + 3;
 }

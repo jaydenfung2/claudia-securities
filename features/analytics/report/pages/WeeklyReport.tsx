@@ -277,12 +277,13 @@ export default function WeeklyReport() {
         positions: valuation.openPositions,
         navGbp: valuation.totalNavGbp,
         period: "1W",
+        fromDateIso: fromDate,
         refDateIso: toDate,
         posBarsBySecId,
         fxBarsByCcy,
         trades,
       }),
-    [valuation.openPositions, valuation.totalNavGbp, toDate, posBarsBySecId, fxBarsByCcy, trades],
+    [valuation.openPositions, valuation.totalNavGbp, fromDate, toDate, posBarsBySecId, fxBarsByCcy, trades],
   );
 
   const factors = useMemo(
@@ -418,6 +419,10 @@ export default function WeeklyReport() {
     <div className="rp-root">
       <div className="rp-toolbar">
         <div className="rp-group">
+          <div className="rp-group" role="tablist" aria-label="Report type">
+            <Button onClick={() => setSubpage("TEARSHEET")}>Tearsheet</Button>
+            <Button primary onClick={() => setSubpage("WEEKLY")}>Weekly Report</Button>
+          </div>
           <Button onClick={() => setPreset(7, 0)}>This Week (7D)</Button>
           <Button onClick={() => setPreset(7, -7)}>Last Week</Button>
           <Button onClick={() => setPreset(14, 0)}>14D</Button>
@@ -426,7 +431,6 @@ export default function WeeklyReport() {
           <input type="date" className="rp-date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
         </div>
         <div className="rp-group">
-          <Button onClick={() => setSubpage("")}>Tearsheet</Button>
           <Button onClick={() => void copyMarkdown()}>Copy Markdown</Button>
           <Button primary onClick={(e) => downloadPdf(e.currentTarget.ownerDocument)}>
             Download Weekly PDF
@@ -467,19 +471,21 @@ export default function WeeklyReport() {
           </span>
         </div>
         <div className="rp-kpi">
-          <span className="rp-kpi__label">Current Sharpe</span>
-          <span className="rp-kpi__val">{report.currentSharpe !== null ? report.currentSharpe.toFixed(2) : "—"}</span>
-        </div>
-        <div className="rp-kpi">
-          <span className="rp-kpi__label">Current Alpha (Ann.)</span>
-          <span className={`rp-kpi__val${report.currentAlphaAnnPct === null ? "" : report.currentAlphaAnnPct >= 0 ? " rp-up" : " rp-down"}`}>
-            {report.currentAlphaAnnPct !== null ? formatPct(report.currentAlphaAnnPct, { signed: true }) : "—"}
+          <span className="rp-kpi__label">Bench ({benchmarkSymbol})</span>
+          <span className="rp-kpi__val">
+            {report.benchmarkReturnPct !== null ? formatPct(report.benchmarkReturnPct, { signed: true }) : "—"}
           </span>
         </div>
         <div className="rp-kpi">
-          <span className="rp-kpi__label">Current Drawdown</span>
-          <span className="rp-kpi__val rp-down">
-            {report.currentDrawdownPct !== null ? formatPct(report.currentDrawdownPct) : "—"}
+          <span className="rp-kpi__label">Active (1W)</span>
+          <span className={`rp-kpi__val${report.activeReturnPct === null ? "" : report.activeReturnPct >= 0 ? " rp-up" : " rp-down"}`}>
+            {report.activeReturnPct !== null ? formatPct(report.activeReturnPct, { signed: true }) : "—"}
+          </span>
+        </div>
+        <div className="rp-kpi">
+          <span className="rp-kpi__label">Overall Return</span>
+          <span className={`rp-kpi__val${report.overallReturnPct === null ? "" : report.overallReturnPct >= 0 ? " rp-up" : " rp-down"}`}>
+            {report.overallReturnPct !== null ? formatPct(report.overallReturnPct, { signed: true }) : "—"}
           </span>
         </div>
         <div className="rp-kpi">

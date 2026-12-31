@@ -15,24 +15,33 @@ import {
 } from "@shared/ui";
 import type { MeetingItem } from "../../meet/types";
 import {
-  RISK_LIMIT_METRIC_ORDER,
+  ACTUAL_LIMIT_METRICS,
+  limitScopeOf,
+  partitionRiskLimits,
   RISK_LIMIT_METRICS,
   RISK_LIMIT_PRESETS,
+  TESTING_LIMIT_METRICS,
   type RiskLimit,
   type RiskLimitMetric,
   type RiskLimitPreset,
+  type RiskLimitScope,
   type RiskLimitSeverity,
 } from "../../risk/types";
 import { fmtGbp, fmtPct, useRiskData } from "../../risk/useRiskData";
 import { Chart } from "./Charts";
 import { Referrals } from "./Referrals";
 import { committeePdf } from "../pdf";
-import { committeeRisk, escalations, limitValues, type Bar } from "../report";
+import { committeeRisk, escalations, limitValues, type Bar, type RiskRow } from "../report";
 import "../ic.css";
 
-const METRIC_OPTIONS = RISK_LIMIT_METRIC_ORDER.map((metric) => ({
+const ACTUAL_METRIC_OPTIONS = ACTUAL_LIMIT_METRICS.map((metric) => ({
   value: metric,
-  label: `[${RISK_LIMIT_METRICS[metric].category === "Actual Performance" ? "Actual" : RISK_LIMIT_METRICS[metric].category === "Portfolio Structure" ? "Structure" : "Hist"}] ${RISK_LIMIT_METRICS[metric].label}`,
+  label: `[${RISK_LIMIT_METRICS[metric].category === "Actual Performance" ? "Perf" : "Structure"}] ${RISK_LIMIT_METRICS[metric].label}`,
+}));
+
+const TESTING_METRIC_OPTIONS = TESTING_LIMIT_METRICS.map((metric) => ({
+  value: metric,
+  label: RISK_LIMIT_METRICS[metric].label,
 }));
 
 const SEVERITY_OPTIONS: { value: RiskLimitSeverity; label: string }[] = [
@@ -40,9 +49,93 @@ const SEVERITY_OPTIONS: { value: RiskLimitSeverity; label: string }[] = [
   { value: "breach", label: "Breach" },
 ];
 
+const ACTUAL_PRESETS = RISK_LIMIT_PRESETS.filter((p) => limitScopeOf(p.metric) === "actual");
+const TESTING_PRESETS = RISK_LIMIT_PRESETS.filter((p) => limitScopeOf(p.metric) === "testing");
+
 export default function Committee() {
   const [revision, refresh] = useState(0);
   return <Report key={revision} reload={() => refresh((n) => n + 1)} />;
+}
+
+function LimitTable({
+  rows,
+  editable,
+  online,
+  onEdit,
+  onToggle,
+  onRemove,
+}: {
+  rows: RiskRow[];
+  editable: boolean;
+  online: boolean;
+  onEdit: (row: RiskRow) => void;
+  onToggle: (row: RiskRow) => void;
+  onRemove: (row: RiskRow) => void;
+}) {
+  if (rows.length === 0) {
+    return <p className="ic-empty">No active limits in this section.</p>;
+  }
+  return (
+    <div className="ic-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Limit</th>
+            <th>Category</th>
+            <th className="ic-num">Rule</th>
+            <th className="ic-num">Current</th>
+            <th>Utilisation</th>
+            <th>Status</th>
+            {editable && <th>Actions</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const v = limitValues(row);
+            const meterClass =
+              row.status === "Breach"
+                ? "ic-meter__fill ic-meter__fill--breach"
+                : row.status === "Warning"
+                  ? "ic-meter__fill ic-meter__fill--warn"
+                  : row.status === "Within limit"
+                    ? "ic-meter__fill ic-meter__fill--ok"
+                    : "ic-meter__fill";
+            return (
+              <tr key={row.limitId}>
+                <td><strong>{row.name}</strong></td>
+                <td><span className="rs-tag">{row.category === "Actual Performance" ? "Perf" : row.category === "Portfolio Structure" ? "Structure" : "Test"}</span></td>
+                <td className="ic-num">{v.threshold}</td>
+                <td className="ic-num">{v.actual}</td>
+                <td>
+                  {v.used === null ? (
+                    <span className="rs-muted">—</span>
+                  ) : (
+                    <div className="ic-meter" aria-label={`${row.name} utilisation ${Math.round(v.used)}%`}>
+                      <span className={meterClass} style={{ width: `${Math.max(2, Math.min(100, v.used))}%` }} />
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <strong className={row.status === "Breach" ? "rs-down" : row.status === "Warning" ? "rs-accent" : row.status === "Within limit" ? "rs-up" : "rs-muted"}>
+                    {row.status}
+                  </strong>
+                </td>
+                {editable && (
+                  <td>
+                    <div className="rs-actions">
+                      <Button disabled={!online} onClick={() => onEdit(row)}>Edit</Button>
+                      <Button disabled={!online} onClick={() => onToggle(row)}>Pause</Button>
+                      <Button disabled={!online} onClick={() => onRemove(row)}>Delete</Button>
+                    </div>
+                  </td>
+                )}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function Report({ reload }: { reload: () => void }) {
@@ -55,14 +148,22 @@ function Report({ reload }: { reload: () => void }) {
   const [tab, setTab] = useState("Overview");
   const [pdfError, setPdfError] = useState(false);
 
-  // Limit editor state
-  const [newName, setNewName] = useState("");
-  const [newMetric, setNewMetric] = useState<RiskLimitMetric>("actual_drawdown_pct");
-  const [newThreshold, setNewThreshold] = useState("10");
-  const [newSeverity, setNewSeverity] = useState<RiskLimitSeverity>("breach");
-  const [newNote, setNewNote] = useState("");
+  // Scoped limit editor state (actual vs testing)
+  const [actualName, setActualName] = useState("");
+  const [actualMetric, setActualMetric] = useState<RiskLimitMetric>("actual_drawdown_pct");
+  const [actualThreshold, setActualThreshold] = useState("10");
+  const [actualSeverity, setActualSeverity] = useState<RiskLimitSeverity>("breach");
+  const [actualNote, setActualNote] = useState("");
+
+  const [testingName, setTestingName] = useState("");
+  const [testingMetric, setTestingMetric] = useState<RiskLimitMetric>("var_95_pct");
+  const [testingThreshold, setTestingThreshold] = useState("3");
+  const [testingSeverity, setTestingSeverity] = useState<RiskLimitSeverity>("warn");
+  const [testingNote, setTestingNote] = useState("");
+
   const [editing, setEditing] = useState<{ limit: RiskLimit; threshold: string; severity: RiskLimitSeverity; note: string } | null>(null);
-  const [limitMsg, setLimitMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [actualMsg, setActualMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [testingMsg, setTestingMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const history = (meetings.data?.items ?? [])
     .filter((m) => m.icResult)
@@ -81,7 +182,17 @@ function Report({ reload }: { reload: () => void }) {
     structure,
   } = data;
 
-  const { summary, rows, complete, exceptions, holdings, exposure } = useMemo(
+  const {
+    summary,
+    rows,
+    actualRows,
+    testingRows,
+    complete,
+    actualExceptions,
+    testingExceptions,
+    holdings,
+    exposure,
+  } = useMemo(
     () =>
       committeeRisk(
         {
@@ -100,6 +211,11 @@ function Report({ reload }: { reload: () => void }) {
     [positions, navGbp, returnSeries, adv20BySymbol, limits, unpricedCount, actualRisk, factorSnapshot, structure, report.incompletePrices],
   );
 
+  const { actual: pausedActual, testing: pausedTesting } = useMemo(
+    () => partitionRiskLimits(limits.filter((l) => !l.active)),
+    [limits],
+  );
+
   const items = escalations(meetings.data?.items ?? []);
   const coreError = report.error;
   const meetError = meetings.error?.message ?? null;
@@ -115,10 +231,19 @@ function Report({ reload }: { reload: () => void }) {
   if (coreError) return <ErrorState message="Committee report unavailable" details={coreError} onRetry={reload} />;
   if (pending) return <LoadingRows rows={6} />;
 
-  const breachCount = rows.filter((r) => r.status === "Breach").length;
-  const warnCount = rows.filter((r) => r.status === "Warning").length;
-  const postureLabel = breachCount > 0 ? `${breachCount} Breach${breachCount === 1 ? "" : "es"}` : warnCount > 0 ? `${warnCount} Warning${warnCount === 1 ? "" : "s"}` : "Within Mandate";
-  const postureClass = breachCount > 0 ? "ic-posture--breach" : warnCount > 0 ? "ic-posture--warn" : "ic-posture--ok";
+  const actualBreaches = actualRows.filter((r) => r.status === "Breach").length;
+  const actualWarns = actualRows.filter((r) => r.status === "Warning").length;
+  const testingAlerts = testingRows.filter((r) => r.status === "Breach" || r.status === "Warning").length;
+  const postureLabel =
+    actualBreaches > 0
+      ? `${actualBreaches} Actual Breach${actualBreaches === 1 ? "" : "es"}`
+      : actualWarns > 0
+        ? `${actualWarns} Actual Warning${actualWarns === 1 ? "" : "s"}`
+        : testingAlerts > 0
+          ? `${testingAlerts} Test Alert${testingAlerts === 1 ? "" : "s"}`
+          : "Within Mandate";
+  const postureClass =
+    actualBreaches > 0 ? "ic-posture--breach" : actualWarns > 0 || testingAlerts > 0 ? "ic-posture--warn" : "ic-posture--ok";
 
   const factorBars: Bar[] = factorSnapshot
     ? [
@@ -128,15 +253,15 @@ function Report({ reload }: { reload: () => void }) {
       ]
     : [];
 
-  const stats: [string, string][] = [
+  const pdfStats: [string, string][] = [
     ["NAV", fmtGbp(complete ? navGbp : null)],
     ["Gross / Net", `${fmtPct(complete ? summary.grossExposurePct : null, 0)} / ${fmtPct(complete ? summary.netExposurePct : null, 0, true)}`],
     ["Overall Sharpe", actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"],
     ["Current Alpha (Ann.)", actualRisk.alphaAnnPct !== null ? fmtPct(actualRisk.alphaAnnPct, 2, true) : "—"],
     ["Current DD (Actual)", actualRisk.currentDrawdownPct !== null ? fmtPct(actualRisk.currentDrawdownPct, 2) : "—"],
     ["Actual Ann. Vol", actualRisk.annualVolPct !== null ? fmtPct(actualRisk.annualVolPct, 1) : "—"],
-    ["Top-5 Conc", fmtPct(complete ? structure.top5ConcentrationPct : null, 1)],
-    ["Exceptions", String(exceptions.length)],
+    ["Actual Alerts", String(actualExceptions.length)],
+    ["Testing Alerts", String(testingExceptions.length)],
   ];
 
   const warning = complete
@@ -155,11 +280,13 @@ function Report({ reload }: { reload: () => void }) {
       const pdf = committeePdf(doc, {
         fund: report.fund,
         prepared,
-        stats,
+        stats: pdfStats,
         exposure,
         holdings,
         factorBars,
         rows,
+        actualRows,
+        testingRows,
         items,
         warning,
       });
@@ -176,34 +303,47 @@ function Report({ reload }: { reload: () => void }) {
     }
   }
 
-  async function addLimit() {
-    setLimitMsg(null);
-    const meta = RISK_LIMIT_METRICS[newMetric];
-    const threshold = Number(newThreshold);
-    if (!newName.trim()) return setLimitMsg({ kind: "error", text: "Enter a limit name." });
+  async function addScopedLimit(scope: RiskLimitScope) {
+    const isTest = scope === "testing";
+    const setMsg = isTest ? setTestingMsg : setActualMsg;
+    const name = isTest ? testingName : actualName;
+    const metric = isTest ? testingMetric : actualMetric;
+    const rawThreshold = isTest ? testingThreshold : actualThreshold;
+    const severity = isTest ? testingSeverity : actualSeverity;
+    const note = isTest ? testingNote : actualNote;
+    setMsg(null);
+    const meta = RISK_LIMIT_METRICS[metric];
+    const threshold = Number(rawThreshold);
+    if (!name.trim()) return setMsg({ kind: "error", text: "Enter a limit name." });
     if (!Number.isFinite(threshold) || (!meta.allowNegative && threshold < 0) || (!meta.allowNegative && !meta.allowZero && threshold <= 0)) {
-      return setLimitMsg({ kind: "error", text: `Enter a valid threshold for ${meta.label}.` });
+      return setMsg({ kind: "error", text: `Enter a valid threshold for ${meta.label}.` });
     }
     try {
       await api.post("/api/risk/limits", {
-        name: newName.trim(),
-        metric: newMetric,
+        name: name.trim(),
+        metric,
         threshold,
-        severity: newSeverity,
+        severity,
         active: true,
-        note: newNote.trim() || null,
+        note: note.trim() || null,
       });
-      setNewName("");
-      setNewNote("");
-      setLimitMsg({ kind: "success", text: "Added mandate risk limit." });
+      if (isTest) {
+        setTestingName("");
+        setTestingNote("");
+      } else {
+        setActualName("");
+        setActualNote("");
+      }
+      setMsg({ kind: "success", text: isTest ? "Added testing limit." : "Added actual mandate limit." });
       data.reloadLimits();
     } catch (e) {
-      setLimitMsg({ kind: "error", text: errorText(e) });
+      setMsg({ kind: "error", text: errorText(e) });
     }
   }
 
   async function addPreset(preset: RiskLimitPreset) {
-    setLimitMsg(null);
+    const setMsg = limitScopeOf(preset.metric) === "testing" ? setTestingMsg : setActualMsg;
+    setMsg(null);
     try {
       await api.post("/api/risk/limits", {
         name: preset.name,
@@ -213,18 +353,19 @@ function Report({ reload }: { reload: () => void }) {
         active: true,
         note: preset.note,
       });
-      setLimitMsg({ kind: "success", text: `Added preset: ${preset.name}.` });
+      setMsg({ kind: "success", text: `Added preset: ${preset.name}.` });
       data.reloadLimits();
     } catch (e) {
-      setLimitMsg({ kind: "error", text: errorText(e) });
+      setMsg({ kind: "error", text: errorText(e) });
     }
   }
 
   async function saveEdit() {
     if (!editing) return;
-    setLimitMsg(null);
+    const setMsg = limitScopeOf(editing.limit.metric) === "testing" ? setTestingMsg : setActualMsg;
+    setMsg(null);
     const threshold = Number(editing.threshold);
-    if (!Number.isFinite(threshold)) return setLimitMsg({ kind: "error", text: "Invalid threshold." });
+    if (!Number.isFinite(threshold)) return setMsg({ kind: "error", text: "Invalid threshold." });
     try {
       await api.patch(`/api/risk/limits/${encodeURIComponent(editing.limit.limitId)}`, {
         version: editing.limit.version,
@@ -233,15 +374,16 @@ function Report({ reload }: { reload: () => void }) {
         note: editing.note.trim() || null,
       });
       setEditing(null);
-      setLimitMsg({ kind: "success", text: "Updated risk limit." });
+      setMsg({ kind: "success", text: "Updated risk limit." });
       data.reloadLimits();
     } catch (e) {
-      setLimitMsg({ kind: "error", text: errorText(e) });
+      setMsg({ kind: "error", text: errorText(e) });
     }
   }
 
   async function toggleLimit(l: RiskLimit) {
-    setLimitMsg(null);
+    const setMsg = limitScopeOf(l.metric) === "testing" ? setTestingMsg : setActualMsg;
+    setMsg(null);
     try {
       await api.patch(`/api/risk/limits/${encodeURIComponent(l.limitId)}`, {
         version: l.version,
@@ -249,17 +391,18 @@ function Report({ reload }: { reload: () => void }) {
       });
       data.reloadLimits();
     } catch (e) {
-      setLimitMsg({ kind: "error", text: errorText(e) });
+      setMsg({ kind: "error", text: errorText(e) });
     }
   }
 
   async function removeLimit(l: RiskLimit) {
-    setLimitMsg(null);
+    const setMsg = limitScopeOf(l.metric) === "testing" ? setTestingMsg : setActualMsg;
+    setMsg(null);
     try {
       await api.delete(`/api/risk/limits/${encodeURIComponent(l.limitId)}`);
       data.reloadLimits();
     } catch (e) {
-      setLimitMsg({ kind: "error", text: errorText(e) });
+      setMsg({ kind: "error", text: errorText(e) });
     }
   }
 
@@ -267,69 +410,118 @@ function Report({ reload }: { reload: () => void }) {
 
   return (
     <div className="page">
-      <div className="rs-head">
-        <div className="rs-actions">
-          {tabs.map((name) => (
-            <Button
-              key={name}
-              aria-pressed={name === tab}
-              className={tab === name ? "rs-on" : ""}
-              onClick={() => setTab(name)}
-            >
-              {name}
-              {name === "Open" ? " (" + items.length + ")" : ""}
-            </Button>
-          ))}
-        </div>
-        <div className="rs-actions">
-          <Button onClick={() => openCommand("RISK", { mode: "tab" })}>RISK</Button>
-          <Button onClick={() => openCommand("PNL", { subpage: "FACTOR", mode: "tab" })}>PNL FACTOR</Button>
-          <Button onClick={() => openCommand("REPORT", { subpage: "WEEKLY", mode: "tab" })}>Weekly PDF</Button>
-          <Button onClick={reload}>Refresh</Button>
-          <Button primary onClick={(e) => download(e.currentTarget.ownerDocument)}>
-            Download PDF
-          </Button>
-        </div>
-      </div>
-
-      {pdfError && <p role="alert">Could not create the PDF. Refresh and retry.</p>}
-
       <article className="ic-report">
-        <div className="ic-banner">
-          <div>
+        <header className="ic-header">
+          <div className="ic-header__meta">
             <h2 className="rs-head__title">Investment committee report</h2>
-            <p className="rs-head__sub">{report.fund} / {prepared}</p>
+            <p className="rs-head__sub">{report.fund} · {prepared}</p>
           </div>
-          <span className={`ic-posture ${postureClass}`}>{postureLabel}</span>
-        </div>
+          <div className="ic-header__right">
+            <span className={`ic-posture ${postureClass}`}>{postureLabel}</span>
+            <Button onClick={reload}>Refresh</Button>
+            <Button primary onClick={(e) => download(e.currentTarget.ownerDocument)}>
+              Download PDF
+            </Button>
+          </div>
+        </header>
+
+        <nav className="ic-tabs" aria-label="Committee sections">
+          <div className="ic-tabs__list">
+            {tabs.map((name) => (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={name === tab}
+                className={`ic-tab${tab === name ? " ic-tab--active" : ""}`}
+                onClick={() => setTab(name)}
+              >
+                {name}
+                {name === "Open" && <span className="ic-tab__count">{items.length}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="ic-tabs__links">
+            <Button onClick={() => openCommand("RISK", { mode: "tab" })}>RISK</Button>
+            <Button onClick={() => openCommand("PNL", { subpage: "FACTOR", mode: "tab" })}>PNL FACTOR</Button>
+            <Button onClick={() => openCommand("REPORT", { subpage: "WEEKLY", mode: "tab" })}>Weekly PDF</Button>
+          </div>
+        </nav>
+
+        {pdfError && <p role="alert">Could not create the PDF. Refresh and retry.</p>}
 
         {tab === "Overview" && (
           <>
-            <div className="rs-strip">
-              {stats.map(([label, value]) => (
-                <div className="rs-cell" key={label}>
-                  <span className="rs-cell__label">{label}</span>
-                  <span className="rs-cell__value">{value}</span>
-                </div>
-              ))}
+            <div className="ic-kpi-grid">
+              <div className="ic-kpi">
+                <span className="ic-kpi__label">NAV</span>
+                <span className="ic-kpi__value">{fmtGbp(complete ? navGbp : null)}</span>
+                <span className="ic-kpi__sub">
+                  Gross {fmtPct(complete ? summary.grossExposurePct : null, 0)} · Net {fmtPct(complete ? summary.netExposurePct : null, 0, true)}
+                </span>
+              </div>
+              <div className="ic-kpi">
+                <span className="ic-kpi__label">Overall Sharpe</span>
+                <span className={`ic-kpi__value${actualRisk.sharpe !== null ? (actualRisk.sharpe >= 0 ? " rs-up" : " rs-down") : ""}`}>
+                  {actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"}
+                </span>
+                <span className="ic-kpi__sub">
+                  Ann. Alpha {actualRisk.alphaAnnPct !== null ? fmtPct(actualRisk.alphaAnnPct, 2, true) : "—"}
+                </span>
+              </div>
+              <div className="ic-kpi">
+                <span className="ic-kpi__label">Current Drawdown</span>
+                <span className="ic-kpi__value rs-down">
+                  {actualRisk.currentDrawdownPct !== null ? fmtPct(actualRisk.currentDrawdownPct, 2) : "—"}
+                </span>
+                <span className="ic-kpi__sub">
+                  Actual Vol {actualRisk.annualVolPct !== null ? fmtPct(actualRisk.annualVolPct, 1) : "—"}
+                </span>
+              </div>
+              <div className="ic-kpi">
+                <span className="ic-kpi__label">Market Beta</span>
+                <span className="ic-kpi__value">
+                  {factorSnapshot ? `${factorSnapshot.marketBeta.toFixed(2)}x` : "—"}
+                </span>
+                <span className="ic-kpi__sub">
+                  Top-5 Conc {fmtPct(complete ? structure.top5ConcentrationPct : null, 1)}
+                </span>
+              </div>
+              <div className="ic-kpi">
+                <span className="ic-kpi__label">Actual Limits</span>
+                <span className={`ic-kpi__value${actualBreaches > 0 ? " rs-down" : actualWarns > 0 ? " rs-accent" : " rs-up"}`}>
+                  {actualBreaches > 0 ? `${actualBreaches} Breach` : actualWarns > 0 ? `${actualWarns} Warn` : "OK"}
+                </span>
+                <span className="ic-kpi__sub">{actualRows.length} active mandate rules</span>
+              </div>
+              <div className="ic-kpi">
+                <span className="ic-kpi__label">Testing Limits</span>
+                <span className={`ic-kpi__value${testingAlerts > 0 ? " rs-accent" : " rs-up"}`}>
+                  {testingAlerts > 0 ? `${testingAlerts} Alert` : "OK"}
+                </span>
+                <span className="ic-kpi__sub">{testingRows.length} historical / ADV tests</span>
+              </div>
             </div>
 
             {warning ? (
               <p role="status">{warning}</p>
             ) : (
-              <div className="ic-grid-2">
-                <Chart title="Exposure / % NAV" bars={exposure} />
-                <Chart title="Largest positions / % NAV" bars={holdings} />
-                {factorBars.length > 0 ? (
-                  <Chart title="Current factor betas (x)" bars={factorBars} />
-                ) : (
-                  <div className="ic-chart">
-                    <h3 className="rs-card__title">Current factor exposures</h3>
-                    <p className="rs-note">Insufficient aligned factor series to compute current betas.</p>
+              <div className="ic-overview-grid">
+                <section className="ic-panel">
+                  <div className="ic-panel__head">
+                    <h3 className="ic-panel__title">Exposure &amp; Top Holdings</h3>
+                    <span className="ic-panel__sub">% of NAV</span>
                   </div>
-                )}
-                <div className="ic-chart">
-                  <h3 className="rs-card__title">Actual vs Backcast Risk ({actualRisk.benchmarkSymbol})</h3>
+                  <div className="ic-sub-grid">
+                    <Chart title="Portfolio Exposure" bars={exposure} />
+                    <Chart title="Largest Positions" bars={holdings} />
+                  </div>
+                </section>
+
+                <section className="ic-panel">
+                  <div className="ic-panel__head">
+                    <h3 className="ic-panel__title">Actual Realised vs Backcast</h3>
+                    <span className="ic-panel__sub">Benchmark {actualRisk.benchmarkSymbol}</span>
+                  </div>
                   <div className="ic-table">
                     <table>
                       <thead>
@@ -340,33 +532,264 @@ function Report({ reload }: { reload: () => void }) {
                         <tr><td>Ann. Alpha</td><td className="ic-num">{fmtPct(actualRisk.alphaAnnPct, 2, true)}</td><td className="ic-num">{factorSnapshot ? fmtPct(factorSnapshot.factorAlphaAnnPct, 2, true) : "—"}</td></tr>
                         <tr><td>Ann. Volatility</td><td className="ic-num">{fmtPct(actualRisk.annualVolPct, 1)}</td><td className="ic-num">{fmtPct(summary.annualVolPct, 1)}</td></tr>
                         <tr><td>Max Drawdown</td><td className="ic-num">{fmtPct(actualRisk.maxDrawdownPct, 2)}</td><td className="ic-num">{fmtPct(summary.maxDrawdownPct, 2)}</td></tr>
-                        <tr><td>Current Drawdown</td><td className="ic-num">{fmtPct(actualRisk.currentDrawdownPct, 2)}</td><td className="ic-num">—</td></tr>
-                        <tr><td>Realised Beta</td><td className="ic-num">{actualRisk.beta !== null ? `${actualRisk.beta.toFixed(2)}x` : "—"}</td><td className="ic-num">{factorSnapshot ? `${factorSnapshot.marketBeta.toFixed(2)}x` : "—"}</td></tr>
+                        <tr><td>Market Beta</td><td className="ic-num">{actualRisk.beta !== null ? `${actualRisk.beta.toFixed(2)}x` : "—"}</td><td className="ic-num">{factorSnapshot ? `${factorSnapshot.marketBeta.toFixed(2)}x` : "—"}</td></tr>
                       </tbody>
                     </table>
                   </div>
-                </div>
+                  {factorBars.length > 0 ? (
+                    <Chart title="Current Factor Betas" bars={factorBars} format={(v) => `${v.toFixed(2)}x`} />
+                  ) : (
+                    <p className="ic-empty">Insufficient aligned factor series to compute current betas.</p>
+                  )}
+                </section>
               </div>
             )}
+
+            <section className="ic-panel">
+              <div className="ic-panel__head">
+                <h3 className="ic-panel__title">Actual Mandate Limits</h3>
+                <span className="ic-panel__sub">
+                  {actualRows.length} active · Realised NAV ({actualRisk.observations}d) &amp; live portfolio structure
+                </span>
+              </div>
+              <LimitTable
+                rows={actualRows}
+                editable={false}
+                online={online}
+                onEdit={() => undefined}
+                onToggle={() => undefined}
+                onRemove={() => undefined}
+              />
+            </section>
+
+            <section className="ic-panel ic-panel--testing">
+              <div className="ic-panel__head">
+                <h3 className="ic-panel__title">Historical &amp; Model Testing Limits</h3>
+                <span className="ic-panel__sub">
+                  {testingRows.length} active · Historical backcast ({summary.observations}d) &amp; ADV liquidity tests
+                </span>
+              </div>
+              <LimitTable
+                rows={testingRows}
+                editable={false}
+                online={online}
+                onEdit={() => undefined}
+                onToggle={() => undefined}
+                onRemove={() => undefined}
+              />
+            </section>
+          </>
+        )}
+
+        {tab === "Limits" && (
+          <>
+            {editing && (
+              <section className="ic-panel">
+                <div className="ic-panel__head">
+                  <h3 className="ic-panel__title">Editing {editing.limit.name}</h3>
+                  <span className="ic-panel__sub">
+                    {limitScopeOf(editing.limit.metric) === "testing" ? "Testing limit" : "Actual mandate limit"}
+                  </span>
+                </div>
+                <div className="ic-limit-form">
+                  <NumberField
+                    label="Threshold"
+                    value={editing.threshold}
+                    onChange={(v) => setEditing({ ...editing, threshold: v })}
+                    allowNegative
+                  />
+                  <Select
+                    label="Severity"
+                    value={editing.severity}
+                    onChange={(v) => setEditing({ ...editing, severity: v as RiskLimitSeverity })}
+                    options={SEVERITY_OPTIONS}
+                  />
+                  <TextField
+                    label="Note"
+                    value={editing.note}
+                    onChange={(v) => setEditing({ ...editing, note: v })}
+                    maxLength={500}
+                  />
+                  <Button primary disabled={!online} onClick={() => void saveEdit()}>Save Changes</Button>
+                  <Button onClick={() => setEditing(null)}>Cancel</Button>
+                </div>
+              </section>
+            )}
+
+            <section className="ic-panel">
+              <div className="ic-panel__head">
+                <h3 className="ic-panel__title">Actual Mandate Limits</h3>
+                <span className="ic-panel__sub">
+                  {actualRows.length} active · Realised NAV performance &amp; live exposure caps
+                </span>
+              </div>
+              <LimitTable
+                rows={actualRows}
+                editable={canEditLimits}
+                online={online}
+                onEdit={(row) =>
+                  setEditing({
+                    limit: row,
+                    threshold: String(row.threshold),
+                    severity: row.severity,
+                    note: row.note ?? "",
+                  })
+                }
+                onToggle={(row) => void toggleLimit(row)}
+                onRemove={(row) => void removeLimit(row)}
+              />
+              {pausedActual.length > 0 && (
+                <div className="ic-table">
+                  <table>
+                    <thead><tr><th>Paused Actual Limit</th><th>Metric</th><th className="ic-num">Threshold</th><th>Actions</th></tr></thead>
+                    <tbody>
+                      {pausedActual.map((l) => (
+                        <tr key={l.limitId}>
+                          <td>{l.name}</td>
+                          <td>{RISK_LIMIT_METRICS[l.metric].label}</td>
+                          <td className="ic-num">{l.threshold.toFixed(2)}{RISK_LIMIT_METRICS[l.metric].unit}</td>
+                          <td>
+                            {canEditLimits && (
+                              <div className="rs-actions">
+                                <Button disabled={!online} onClick={() => void toggleLimit(l)}>Enable</Button>
+                                <Button disabled={!online} onClick={() => void removeLimit(l)}>Delete</Button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {canEditLimits && (
+                <>
+                  <div className="ic-presets">
+                    <span className="rs-group__label">Actual Presets</span>
+                    {ACTUAL_PRESETS.map((p) => (
+                      <Button key={p.name} disabled={!online} onClick={() => void addPreset(p)}>
+                        + {p.name}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="ic-limit-form">
+                    <TextField label="Actual limit name" value={actualName} onChange={setActualName} placeholder="e.g. Actual DD <= 10%" maxLength={100} />
+                    <Select
+                      label="Metric"
+                      value={actualMetric}
+                      onChange={(v) => {
+                        const m = v as RiskLimitMetric;
+                        setActualMetric(m);
+                        setActualThreshold(String(RISK_LIMIT_METRICS[m].defaultThreshold));
+                      }}
+                      options={ACTUAL_METRIC_OPTIONS}
+                    />
+                    <NumberField label="Threshold" value={actualThreshold} onChange={setActualThreshold} allowNegative />
+                    <Select label="Severity" value={actualSeverity} onChange={(v) => setActualSeverity(v as RiskLimitSeverity)} options={SEVERITY_OPTIONS} />
+                    <TextField label="Policy note" value={actualNote} onChange={setActualNote} maxLength={500} />
+                    <Button primary disabled={!online} onClick={() => void addScopedLimit("actual")}>Add Actual Limit</Button>
+                  </div>
+                </>
+              )}
+              {actualMsg && <FormMessage kind={actualMsg.kind}>{actualMsg.text}</FormMessage>}
+            </section>
+
+            <section className="ic-panel ic-panel--testing">
+              <div className="ic-panel__head">
+                <h3 className="ic-panel__title">Historical &amp; Model Testing Limits</h3>
+                <span className="ic-panel__sub">
+                  {testingRows.length} active · Historical VaR, backcast drawdown, and ADV exit tests
+                </span>
+              </div>
+              <LimitTable
+                rows={testingRows}
+                editable={canEditLimits}
+                online={online}
+                onEdit={(row) =>
+                  setEditing({
+                    limit: row,
+                    threshold: String(row.threshold),
+                    severity: row.severity,
+                    note: row.note ?? "",
+                  })
+                }
+                onToggle={(row) => void toggleLimit(row)}
+                onRemove={(row) => void removeLimit(row)}
+              />
+              {pausedTesting.length > 0 && (
+                <div className="ic-table">
+                  <table>
+                    <thead><tr><th>Paused Testing Limit</th><th>Metric</th><th className="ic-num">Threshold</th><th>Actions</th></tr></thead>
+                    <tbody>
+                      {pausedTesting.map((l) => (
+                        <tr key={l.limitId}>
+                          <td>{l.name}</td>
+                          <td>{RISK_LIMIT_METRICS[l.metric].label}</td>
+                          <td className="ic-num">{l.threshold.toFixed(2)}{RISK_LIMIT_METRICS[l.metric].unit}</td>
+                          <td>
+                            {canEditLimits && (
+                              <div className="rs-actions">
+                                <Button disabled={!online} onClick={() => void toggleLimit(l)}>Enable</Button>
+                                <Button disabled={!online} onClick={() => void removeLimit(l)}>Delete</Button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {canEditLimits && (
+                <>
+                  <div className="ic-presets">
+                    <span className="rs-group__label">Testing Presets</span>
+                    {TESTING_PRESETS.map((p) => (
+                      <Button key={p.name} disabled={!online} onClick={() => void addPreset(p)}>
+                        + {p.name}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="ic-limit-form">
+                    <TextField label="Testing limit name" value={testingName} onChange={setTestingName} placeholder="e.g. 1D VaR Test <= 3%" maxLength={100} />
+                    <Select
+                      label="Testing metric"
+                      value={testingMetric}
+                      onChange={(v) => {
+                        const m = v as RiskLimitMetric;
+                        setTestingMetric(m);
+                        setTestingThreshold(String(RISK_LIMIT_METRICS[m].defaultThreshold));
+                      }}
+                      options={TESTING_METRIC_OPTIONS}
+                    />
+                    <NumberField label="Threshold" value={testingThreshold} onChange={setTestingThreshold} allowNegative />
+                    <Select label="Severity" value={testingSeverity} onChange={(v) => setTestingSeverity(v as RiskLimitSeverity)} options={SEVERITY_OPTIONS} />
+                    <TextField label="Test note" value={testingNote} onChange={setTestingNote} maxLength={500} />
+                    <Button disabled={!online} onClick={() => void addScopedLimit("testing")}>Add Testing Limit</Button>
+                  </div>
+                </>
+              )}
+              {testingMsg && <FormMessage kind={testingMsg.kind}>{testingMsg.text}</FormMessage>}
+            </section>
           </>
         )}
 
         {tab === "Perf & Factors" && (
-          <div className="rs-card">
-            <h3 className="rs-card__title">Actual Realised Performance &amp; Factor Profile</h3>
-            <div className="rs-strip">
-              <div className="rs-cell"><span className="rs-cell__label">Observations</span><span className="rs-cell__value">{actualRisk.observations}d</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Actual Return</span><span className="rs-cell__value">{fmtPct(actualRisk.totalReturnPct, 2, true)}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Benchmark ({actualRisk.benchmarkSymbol})</span><span className="rs-cell__value">{fmtPct(actualRisk.benchmarkReturnPct, 2, true)}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Overall Sharpe</span><span className="rs-cell__value">{actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Current Alpha (Ann.)</span><span className="rs-cell__value">{fmtPct(actualRisk.alphaAnnPct, 2, true)}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Sortino</span><span className="rs-cell__value">{actualRisk.sortino !== null ? actualRisk.sortino.toFixed(2) : "—"}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Calmar</span><span className="rs-cell__value">{actualRisk.calmar !== null ? actualRisk.calmar.toFixed(2) : "—"}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Info Ratio</span><span className="rs-cell__value">{actualRisk.infoRatio !== null ? actualRisk.infoRatio.toFixed(2) : "—"}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Tracking Error</span><span className="rs-cell__value">{fmtPct(actualRisk.trackingErrorPct, 2)}</span></div>
-              <div className="rs-cell"><span className="rs-cell__label">Win Rate</span><span className="rs-cell__value">{fmtPct(actualRisk.winRatePct, 1)}</span></div>
+          <section className="ic-panel">
+            <div className="ic-panel__head">
+              <h3 className="ic-panel__title">Actual Realised Performance &amp; Factor Profile</h3>
+              <span className="ic-panel__sub">{actualRisk.observations} daily NAV returns vs {actualRisk.benchmarkSymbol}</span>
             </div>
-            <h4 className="rs-card__title">Windowed Sharpe &amp; Alpha (vs {actualRisk.benchmarkSymbol})</h4>
+            <div className="ic-kpi-grid">
+              <div className="ic-kpi"><span className="ic-kpi__label">Overall Sharpe</span><span className="ic-kpi__value">{actualRisk.sharpe !== null ? actualRisk.sharpe.toFixed(2) : "—"}</span><span className="ic-kpi__sub">Sortino {actualRisk.sortino !== null ? actualRisk.sortino.toFixed(2) : "—"}</span></div>
+              <div className="ic-kpi"><span className="ic-kpi__label">Actual Return</span><span className="ic-kpi__value">{fmtPct(actualRisk.totalReturnPct, 2, true)}</span><span className="ic-kpi__sub">Bench {fmtPct(actualRisk.benchmarkReturnPct, 2, true)}</span></div>
+              <div className="ic-kpi"><span className="ic-kpi__label">Current Alpha (Ann.)</span><span className="ic-kpi__value">{fmtPct(actualRisk.alphaAnnPct, 2, true)}</span><span className="ic-kpi__sub">Info Ratio {actualRisk.infoRatio !== null ? actualRisk.infoRatio.toFixed(2) : "—"}</span></div>
+              <div className="ic-kpi"><span className="ic-kpi__label">Calmar / TE</span><span className="ic-kpi__value">{actualRisk.calmar !== null ? actualRisk.calmar.toFixed(2) : "—"}</span><span className="ic-kpi__sub">TE {fmtPct(actualRisk.trackingErrorPct, 2)}</span></div>
+              <div className="ic-kpi"><span className="ic-kpi__label">Win Rate</span><span className="ic-kpi__value">{fmtPct(actualRisk.winRatePct, 1)}</span><span className="ic-kpi__sub">Obs {actualRisk.observations}d</span></div>
+            </div>
+            <div className="ic-panel__head">
+              <h4 className="ic-panel__title">Windowed Sharpe &amp; Alpha (vs {actualRisk.benchmarkSymbol})</h4>
+            </div>
             <div className="ic-table">
               <table>
                 <thead>
@@ -415,174 +838,9 @@ function Report({ reload }: { reload: () => void }) {
                 </table>
               </div>
             ) : (
-              <p className="rs-note">Insufficient aligned price history for current factor decomposition.</p>
+              <p className="ic-empty">Insufficient aligned price history for current factor decomposition.</p>
             )}
-          </div>
-        )}
-
-        {(tab === "Overview" || tab === "Limits") && (
-          <div className="rs-card">
-            <h3 className="rs-card__title">Active risk limits ({rows.length})</h3>
-            {rows.length === 0 ? (
-              <p>No active limits.</p>
-            ) : (
-              <div className="ic-table">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Limit</th>
-                      <th>Category</th>
-                      <th>Rule</th>
-                      <th>Actual</th>
-                      <th>Limit used</th>
-                      <th>Status</th>
-                      {tab === "Limits" && canEditLimits && <th>Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => {
-                      const v = limitValues(row);
-                      return (
-                        <tr key={row.limitId}>
-                          <td><strong>{row.name}</strong></td>
-                          <td><span className="rs-tag">{row.category === "Actual Performance" ? "Actual" : row.category === "Portfolio Structure" ? "Structure" : "Hist"}</span></td>
-                          <td>{v.threshold}</td>
-                          <td>{v.actual}</td>
-                          <td>
-                            {v.used === null ? (
-                              "-"
-                            ) : (
-                              <progress
-                                value={v.used}
-                                max={100}
-                                aria-label={row.name}
-                                className={row.status === "Breach" ? "breached" : ""}
-                              />
-                            )}
-                          </td>
-                          <td>
-                            <strong className={row.status === "Breach" ? "rs-down" : row.status === "Warning" ? "rs-accent" : undefined}>
-                              {row.status}
-                            </strong>
-                          </td>
-                          {tab === "Limits" && canEditLimits && (
-                            <td>
-                              <div className="rs-actions">
-                                <Button
-                                  disabled={!online}
-                                  onClick={() =>
-                                    setEditing({
-                                      limit: row,
-                                      threshold: String(row.threshold),
-                                      severity: row.severity,
-                                      note: row.note ?? "",
-                                    })
-                                  }
-                                >
-                                  Edit
-                                </Button>
-                                <Button disabled={!online} onClick={() => void toggleLimit(row)}>Pause</Button>
-                                <Button disabled={!online} onClick={() => void removeLimit(row)}>Delete</Button>
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {tab === "Limits" && limits.some((l) => !l.active) && (
-              <>
-                <h4 className="rs-card__title">Paused limits ({limits.filter((l) => !l.active).length})</h4>
-                <div className="ic-table">
-                  <table>
-                    <thead><tr><th>Limit</th><th>Metric</th><th>Threshold</th><th>Actions</th></tr></thead>
-                    <tbody>
-                      {limits.filter((l) => !l.active).map((l) => (
-                        <tr key={l.limitId}>
-                          <td>{l.name}</td>
-                          <td>{RISK_LIMIT_METRICS[l.metric].label}</td>
-                          <td>{l.threshold.toFixed(2)}{RISK_LIMIT_METRICS[l.metric].unit}</td>
-                          <td>
-                            {canEditLimits && (
-                              <div className="rs-actions">
-                                <Button disabled={!online} onClick={() => void toggleLimit(l)}>Enable</Button>
-                                <Button disabled={!online} onClick={() => void removeLimit(l)}>Delete</Button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-
-            {tab === "Limits" && editing && (
-              <div className="rs-controls">
-                <span className="rs-group__label">Editing: {editing.limit.name}</span>
-                <NumberField
-                  label="Threshold"
-                  value={editing.threshold}
-                  onChange={(v) => setEditing({ ...editing, threshold: v })}
-                  allowNegative
-                />
-                <Select
-                  label="Severity"
-                  value={editing.severity}
-                  onChange={(v) => setEditing({ ...editing, severity: v as RiskLimitSeverity })}
-                  options={SEVERITY_OPTIONS}
-                />
-                <TextField
-                  label="Note"
-                  value={editing.note}
-                  onChange={(v) => setEditing({ ...editing, note: v })}
-                  maxLength={500}
-                />
-                <Button primary disabled={!online} onClick={() => void saveEdit()}>Save Changes</Button>
-                <Button onClick={() => setEditing(null)}>Cancel</Button>
-              </div>
-            )}
-
-            {tab === "Limits" && canEditLimits && (
-              <>
-                <div className="ic-presets">
-                  <span className="rs-group__label">Quick Presets</span>
-                  {RISK_LIMIT_PRESETS.map((p) => (
-                    <Button key={p.name} disabled={!online} onClick={() => void addPreset(p)}>
-                      + {p.name}
-                    </Button>
-                  ))}
-                </div>
-                <div className="rs-controls">
-                  <TextField label="Limit name" value={newName} onChange={setNewName} placeholder="e.g. Actual DD <= 10%" maxLength={100} />
-                  <Select
-                    label="Metric"
-                    value={newMetric}
-                    onChange={(v) => {
-                      const m = v as RiskLimitMetric;
-                      setNewMetric(m);
-                      setNewThreshold(String(RISK_LIMIT_METRICS[m].defaultThreshold));
-                    }}
-                    options={METRIC_OPTIONS}
-                  />
-                  <NumberField label="Threshold" value={newThreshold} onChange={setNewThreshold} allowNegative />
-                  <Select label="Severity" value={newSeverity} onChange={(v) => setNewSeverity(v as RiskLimitSeverity)} options={SEVERITY_OPTIONS} />
-                  <TextField label="Policy note" value={newNote} onChange={setNewNote} maxLength={500} />
-                  <Button primary disabled={!online} onClick={() => void addLimit()}>Add Limit</Button>
-                </div>
-              </>
-            )}
-
-            {limitMsg && <FormMessage kind={limitMsg.kind}>{limitMsg.text}</FormMessage>}
-            <p className="rs-note">
-              Actual performance uses {actualRisk.observations} daily NAV returns vs {actualRisk.benchmarkSymbol}. Historical VaR uses 252 trading days ({summary.observations} aligned returns).
-            </p>
-          </div>
+          </section>
         )}
 
         {tab !== "Limits" && tab !== "Perf & Factors" && (

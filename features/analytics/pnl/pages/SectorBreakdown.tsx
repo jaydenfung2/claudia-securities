@@ -214,7 +214,7 @@ export default function SectorBreakdown({ ticker, options }: FeaturePageProps) {
     <div className="page">
       <div className="rs-head">
         <div>
-          <h2 className="rs-head__title">Sector &amp; Side Breakdown — {windowKey}</h2>
+          <h2 className="rs-head__title">Sector &amp; Side Breakdown — {windowKey === "SI" ? "Since Inception" : windowKey}</h2>
           <span className="rs-head__sub">
             Grouped by live Yahoo Finance sector (fallback: asset class / Other)
             {data.updatedAt ? ` · ${formatTimestamp(data.updatedAt)}` : ""}

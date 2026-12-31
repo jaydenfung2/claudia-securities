@@ -35,7 +35,11 @@ function toneOf(v: number | null | undefined): "up" | "down" | undefined {
   return v > 0 ? "up" : "down";
 }
 
-function buildRebasedChart(curve: readonly { date: string; nav: number; benchmark?: number | null }[], fundName: string, benchSym: string) {
+function buildRebasedChart(
+  curve: readonly { date: string; nav: number; benchmark?: number | null }[],
+  fundName: string,
+  benchSym: string,
+) {
   const dates = curve.map((p) => p.date);
   const series: PdfLineSeries[] = [];
   if (curve.length >= 2 && curve[0]!.nav > 0) {
@@ -59,7 +63,7 @@ function buildRebasedChart(curve: readonly { date: string; nav: number; benchmar
 }
 
 /**
- * Exports a dense, institutional single-page A4 PDF tearsheet from live TearsheetData.
+ * Redesigned single-page A4 overall / monthly institutional fund tearsheet (`REPORT TEARSHEET`).
  */
 export function buildOnePageTearsheetPdf(doc: Document, data: TearsheetData): Blob {
   const { canvas, ctx } = createA4Page(doc);
@@ -68,33 +72,59 @@ export function buildOnePageTearsheetPdf(doc: Document, data: TearsheetData): Bl
 
   let y = drawHeader(
     ctx,
-    `CLAUDIA SECURITIES    /    ${data.period} FUND TEARSHEET`,
+    `CLAUDIA SECURITIES  /  FUND TEARSHEET`,
     data.fundName || "Portfolio Tearsheet",
-    `${data.strategy ? `${data.strategy}  ·  ` : ""}Window: ${data.periodStart ?? "—"} to ${data.periodEnd ?? "—"}  ·  Bench: ${data.benchmarkSymbol}  ·  ${formatTimestamp(data.generatedAtIso)}`,
+    `${data.strategy ? `${data.strategy}  ·  ` : ""}${data.periodStart ?? "—"} to ${data.periodEnd ?? "—"}  ·  Benchmark ${data.benchmarkSymbol}  ·  ${formatTimestamp(data.generatedAtIso)}`,
+    `${data.period} REPORT`,
   );
 
+  // Clean 2x3 executive metric strip
   const kpis: PdfKpiItem[] = [
-    { label: `NAV (${ccy})`, value: formatMoneyShort(m.navGbp, ccy), tone: "accent" },
-    { label: `${data.period} Return`, value: optPct(m.periodReturnPct), tone: toneOf(m.periodReturnPct) },
-    { label: `Bench (${data.benchmarkSymbol})`, value: optPct(m.benchmarkReturnPct) },
-    { label: "Active Return", value: optPct(m.activeReturnPct), tone: toneOf(m.activeReturnPct) },
-    { label: "Gross / Net", value: `${formatPct(m.grossExposurePct)} / ${formatPct(m.netExposurePct, { signed: true })}` },
-    { label: "Ann. Vol", value: optPct(m.annualisedVolPct, false) },
-    { label: "Current Sharpe", value: optNum(m.sharpe), tone: toneOf(m.sharpe) },
-    { label: "Alpha (Ann.)", value: optPct(m.alphaAnnPct), tone: toneOf(m.alphaAnnPct) },
-    { label: "Max Drawdown", value: optPct(m.maxDrawdownPct), tone: "down" },
-    { label: "10D VaR (95 / 99)", value: `${optPct(m.var10d95Pct, false)} / ${optPct(m.var10d99Pct, false)}`, tone: "down" },
+    {
+      label: `NAV (${ccy})`,
+      value: formatMoneyShort(m.navGbp, ccy),
+      sub: `Start Cap ${formatMoneyShort(m.startingCapitalGbp, ccy)}`,
+      tone: "accent",
+    },
+    {
+      label: `${data.period} Return`,
+      value: optPct(m.periodReturnPct),
+      sub: `${data.benchmarkSymbol} ${optPct(m.benchmarkReturnPct)} · Active ${optPct(m.activeReturnPct)}`,
+      tone: toneOf(m.periodReturnPct),
+    },
+    {
+      label: "Sharpe Ratio",
+      value: optNum(m.sharpe),
+      sub: `Ann. Alpha ${optPct(m.alphaAnnPct)}`,
+      tone: toneOf(m.sharpe),
+    },
+    {
+      label: "Ann. Volatility",
+      value: optPct(m.annualisedVolPct, false),
+      sub: `Max Drawdown ${optPct(m.maxDrawdownPct)}`,
+    },
+    {
+      label: "10D VaR (95 / 99)",
+      value: `${optPct(m.var10d95Pct, false)} / ${optPct(m.var10d99Pct, false)}`,
+      sub: `Positive Months ${optPct(m.positiveMonthsPct, false)}`,
+      tone: "down",
+    },
+    {
+      label: "Gross / Net Exp",
+      value: `${formatPct(m.grossExposurePct)} / ${formatPct(m.netExposurePct, { signed: true })}`,
+      sub: `Cash Buffer ${formatPct(m.cashPct)}`,
+    },
   ];
-  y = drawKpiGrid(ctx, kpis, A4_MARGIN, y, A4_INNER_W, 5, 28) + 4;
+  y = drawKpiGrid(ctx, kpis, A4_MARGIN, y, A4_INNER_W, 3, 38) + 4;
 
   // NAV vs Benchmark chart
-  y = drawSectionBand(ctx, `NAV vs ${data.benchmarkSymbol} (Rebased = 100)`, y);
+  y = drawSectionBand(ctx, `Performance vs ${data.benchmarkSymbol}`, y, "Rebased = 100");
   const { dates, series } = buildRebasedChart(data.curve, data.fundName, data.benchmarkSymbol);
-  y = drawMiniLineChart(ctx, A4_MARGIN, y, A4_INNER_W, 118, dates, series, { baseLine: 100, unit: "Rebased = 100" }) + 5;
+  y = drawMiniLineChart(ctx, A4_MARGIN, y, A4_INNER_W, 134, dates, series, { baseLine: 100, unit: "Rebased = 100" }) + 6;
 
-  // Monthly returns matrix OR holding moves when period === "1W"
+  // Monthly returns matrix
   if (data.monthlyReturns.length > 0 && data.period !== "1W") {
-    y = drawSectionBand(ctx, "Monthly Returns (%)", y);
+    y = drawSectionBand(ctx, "Monthly Returns (%)", y, "Compounded monthly NAV");
     const colW = (A4_INNER_W - 36 - 42) / 12;
     const cols = [
       { header: "Year", width: 36 },
@@ -106,18 +136,18 @@ export function buildOnePageTearsheetPdf(doc: Document, data: TearsheetData): Bl
       ...yr.months.map((v) => ({ text: v === null ? "—" : optPct(v), tone: toneOf(v) ?? "muted" }) as PdfTableCell),
       { text: optPct(yr.ytdPct), bold: true, tone: toneOf(yr.ytdPct) ?? "muted" } as PdfTableCell,
     ]);
-    y = drawTable(ctx, cols, rows, A4_MARGIN, y, { rowH: 12, headerH: 11.5, fontSize: 5.8 }) + 5;
+    y = drawTable(ctx, cols, rows, A4_MARGIN, y, { rowH: 13.5, headerH: 12.5, fontSize: 6.1 }) + 8;
   } else if (data.holdingMoves.length > 0) {
-    y = drawSectionBand(ctx, `Top Holding Moves (${data.period})`, y, `${data.holdingMoves.length} holdings`);
+    y = drawSectionBand(ctx, `Holding Moves (${data.period})`, y, `${data.holdingMoves.length} holdings`);
     const cols = [
-      { header: "Ticker", width: 62 },
-      { header: "Side", width: 38 },
-      { header: "Weight", width: 52, align: "right" as const },
-      { header: "Move %", width: 58, align: "right" as const },
-      { header: `Local P&L`, width: 82, align: "right" as const },
-      { header: `FX P&L`, width: 78, align: "right" as const },
-      { header: `Total P&L (${ccy})`, width: 96, align: "right" as const },
-      { header: "bps", width: A4_INNER_W - 466, align: "right" as const },
+      { header: "Ticker", width: 64 },
+      { header: "Side", width: 42 },
+      { header: "Weight", width: 56, align: "right" as const },
+      { header: "Move %", width: 60, align: "right" as const },
+      { header: "Local P&L", width: 82, align: "right" as const },
+      { header: "FX P&L", width: 78, align: "right" as const },
+      { header: `Total (${ccy})`, width: 92, align: "right" as const },
+      { header: "bps", width: A4_INNER_W - 474, align: "right" as const },
     ];
     const rows = data.holdingMoves.slice(0, 6).map((r) => [
       { text: r.symbol, bold: true },
@@ -129,44 +159,42 @@ export function buildOnePageTearsheetPdf(doc: Document, data: TearsheetData): Bl
       { text: formatMoneyShort(r.periodPnlGbp, ccy), bold: true, tone: toneOf(r.periodPnlGbp) },
       { text: r.contribBps !== null ? `${r.contribBps >= 0 ? "+" : ""}${r.contribBps.toFixed(1)}` : "—", tone: toneOf(r.contribBps) },
     ]);
-    y = drawTable(ctx, cols, rows, A4_MARGIN, y, { rowH: 11.5, headerH: 11, fontSize: 6.2 }) + 5;
+    y = drawTable(ctx, cols, rows, A4_MARGIN, y, { rowH: 13.5, headerH: 12.5, fontSize: 6.4 }) + 8;
   }
 
-  // Two-column Top Longs & Top Shorts
-  const colGap = 12;
+  // Two-column Top Longs & Top Shorts (clean 4-column layout)
+  const colGap = 16;
   const halfW = (A4_INNER_W - colGap) / 2;
   const holdStartY = y;
   const longBandY = drawSectionBand(ctx, "Top Long Holdings", holdStartY, `${data.topLongs.length}`, A4_MARGIN, halfW);
   const shortBandY = drawSectionBand(ctx, "Top Short Holdings", holdStartY, `${data.topShorts.length}`, A4_MARGIN + halfW + colGap, halfW);
   const holdCols = [
     { header: "Ticker", width: 52 },
-    { header: "Sector", width: 72 },
-    { header: `MV (${ccy})`, width: 62, align: "right" as const },
-    { header: "Wt%", width: 38, align: "right" as const },
-    { header: "Unrl%", width: halfW - 224, align: "right" as const },
+    { header: "Sector", width: halfW - 146 },
+    { header: "Weight", width: 46, align: "right" as const },
+    { header: "Unrl. %", width: 48, align: "right" as const },
   ];
   const mapHold = (h: TearsheetData["topLongs"][number]): PdfTableCell[] => [
     { text: h.symbol, bold: true },
     { text: h.sector, tone: "muted" },
-    { text: formatMoneyShort(h.marketValueGbp, ccy) },
     { text: formatPct(h.weightNavPct) },
     { text: optPct(h.unrealisedPnlPct), tone: toneOf(h.unrealisedPnlPct) },
   ];
   const yLong = data.topLongs.length > 0
-    ? drawTable(ctx, holdCols, data.topLongs.slice(0, 7).map(mapHold), A4_MARGIN, longBandY, { rowH: 11.5, headerH: 11, fontSize: 6 })
-    : (drawText(ctx, "No open long positions.", A4_MARGIN + 4, longBandY + 11, halfW - 8, { size: 7, color: pdfInk.textMuted }), longBandY + 20);
+    ? drawTable(ctx, holdCols, data.topLongs.slice(0, 6).map(mapHold), A4_MARGIN, longBandY, { rowH: 13.5, headerH: 12.5, fontSize: 6.5 })
+    : (drawText(ctx, "No open long positions.", A4_MARGIN + 2, longBandY + 10, halfW - 4, { size: 7.2, color: pdfInk.textMuted }), longBandY + 22);
   const yShort = data.topShorts.length > 0
-    ? drawTable(ctx, holdCols, data.topShorts.slice(0, 7).map(mapHold), A4_MARGIN + halfW + colGap, shortBandY, { rowH: 11.5, headerH: 11, fontSize: 6 })
-    : (drawText(ctx, "No open short positions.", A4_MARGIN + halfW + colGap + 4, shortBandY + 11, halfW - 8, { size: 7, color: pdfInk.textMuted }), shortBandY + 20);
-  y = Math.max(yLong, yShort) + 6;
+    ? drawTable(ctx, holdCols, data.topShorts.slice(0, 6).map(mapHold), A4_MARGIN + halfW + colGap, shortBandY, { rowH: 13.5, headerH: 12.5, fontSize: 6.5 })
+    : (drawText(ctx, "No open short positions.", A4_MARGIN + halfW + colGap + 2, shortBandY + 10, halfW - 4, { size: 7.2, color: pdfInk.textMuted }), shortBandY + 22);
+  y = Math.max(yLong, yShort) + 10;
 
   // Exposure & Factor Bars (3 columns)
-  const thirdGap = 10;
+  const thirdGap = 14;
   const thirdW = (A4_INNER_W - thirdGap * 2) / 3;
   const barY = y;
   const yS = drawHorizontalBars(
     ctx,
-    "Sector Exposure (Gross % NAV)",
+    "Sector Exposure (% NAV)",
     data.sectorExposure.slice(0, 6).map((s) => ({
       label: s.label,
       value: s.weightNavPct,
@@ -193,7 +221,7 @@ export function buildOnePageTearsheetPdf(doc: Document, data: TearsheetData): Bl
     ? [
         { label: `Market (${data.factors.marketProxy})`, value: data.factors.marketBeta, valueText: `${data.factors.marketBeta.toFixed(2)}x` },
         ...data.factors.industryBetas.slice(0, 3).map((ib) => ({
-          label: `${ib.etf}`,
+          label: ib.etf,
           value: ib.beta,
           valueText: `${ib.beta.toFixed(2)}x`,
         })),
@@ -204,26 +232,25 @@ export function buildOnePageTearsheetPdf(doc: Document, data: TearsheetData): Bl
       ]
     : [];
   const yF = drawHorizontalBars(ctx, "Multi-Factor Exposures", factorBars, A4_MARGIN + (thirdW + thirdGap) * 2, barY, thirdW);
-  y = Math.max(yS, yC, yF) + 6;
+  y = Math.max(yS, yC, yF) + 10;
 
-  // Optional PM commentary excerpt (fits remaining space on page 1)
-  if (data.commentary && y < 745) {
-    y = drawSectionBand(ctx, `PM Commentary — ${data.commentary.title}`, y, data.commentary.author);
-    const maxLines = Math.max(2, Math.floor((798 - y) / 9.5));
-    const lines = wrapTextLines(ctx, data.commentary.body, A4_INNER_W - 8, 7.2, maxLines);
+  if (data.commentary && y < 735) {
+    y = drawSectionBand(ctx, `PM Commentary  /  ${data.commentary.title}`, y, data.commentary.author);
+    const maxLines = Math.max(2, Math.floor((798 - y) / 10.5));
+    const lines = wrapTextLines(ctx, data.commentary.body, A4_INNER_W - 4, 7.5, maxLines);
     lines.forEach((line, idx) => {
-      drawText(ctx, line, A4_MARGIN + 4, y + 8 + idx * 9.5, A4_INNER_W - 8, { size: 7.2, color: pdfInk.text });
+      drawText(ctx, line, A4_MARGIN + 2, y + 8 + idx * 10.5, A4_INNER_W - 4, { size: 7.5, color: pdfInk.text });
     });
   }
 
-  drawFooter(ctx, `CLAUDIA SECURITIES  ·  ${data.period} TEARSHEET  ·  Amounts in ${ccy}. Internal investor reporting.`, 1, 1);
+  drawFooter(ctx, `CLAUDIA SECURITIES  ·  ${data.period} FUND TEARSHEET  ·  Amounts in ${ccy}. Internal investor reporting.`, 1, 1);
   return buildPdfFromCanvases([canvas]);
 }
 
 /**
- * Exports the complete Weekly Investor Report (KPIs, factor P&L, trades executed, movers,
- * holdings/exposure snapshot, and PM commentary) into ONE downloadable A4 PDF file.
- * Automatically paginates cleanly when trade count or commentary exceeds a single page.
+ * Redesigned Weekly Investor Activity & Movements Report (`REPORT WEEKLY`).
+ * Emphasises executed trades, weekly P&L/movers, overall fund curve context, exposures, and commentary.
+ * Intentionally omits noisy 1-week Sharpe ratios.
  */
 export function buildWeeklyInvestorPdf(doc: Document, report: WeeklyInvestorReportData): Blob {
   const ccy = report.baseCurrency;
@@ -236,61 +263,80 @@ export function buildWeeklyInvestorPdf(doc: Document, report: WeeklyInvestorRepo
     pages.push(current.canvas);
     return drawHeader(
       current.ctx,
-      `CLAUDIA SECURITIES    /    WEEKLY INVESTOR REPORT (CONTINUED)`,
+      "CLAUDIA SECURITIES  /  WEEKLY INVESTOR REPORT",
       report.fundName || "Weekly Report",
       `${continuationTitle}  ·  ${report.fromDate} to ${report.toDate}`,
+      "CONTINUED",
     );
   };
 
   let y = drawHeader(
     current.ctx,
-    "CLAUDIA SECURITIES    /    WEEKLY INVESTOR REPORT",
+    "CLAUDIA SECURITIES  /  WEEKLY INVESTOR REPORT",
     report.fundName || "Weekly Investor Report",
-    `${report.strategy ? `${report.strategy}  ·  ` : ""}Period: ${report.fromDate} to ${report.toDate}  ·  Bench: ${report.benchmarkSymbol}  ·  ${formatTimestamp(report.generatedAtIso)}`,
+    `${report.strategy ? `${report.strategy}  ·  ` : ""}Activity & Movements  ·  ${report.fromDate} to ${report.toDate}  ·  ${formatTimestamp(report.generatedAtIso)}`,
+    "WEEKLY BRIEF",
   );
 
-  // Executive KPI Strip
+  // Weekly-first 2x3 strip (no 1W Sharpe)
   const kpis: PdfKpiItem[] = [
-    { label: `Ending NAV (${ccy})`, value: formatMoneyShort(report.navGbp, ccy), tone: "accent" },
-    { label: "Weekly Return", value: optPct(report.weeklyReturnPct), tone: toneOf(report.weeklyReturnPct) },
-    { label: `Weekly P&L (${ccy})`, value: formatMoneyShort(report.pnl.totalPnlGbp, ccy), tone: toneOf(report.pnl.totalPnlGbp) },
-    { label: `Bench (${report.benchmarkSymbol})`, value: optPct(report.benchmarkReturnPct) },
-    { label: "Active Return", value: optPct(report.activeReturnPct), tone: toneOf(report.activeReturnPct) },
-    { label: "Current Sharpe", value: optNum(report.currentSharpe), tone: toneOf(report.currentSharpe) },
-    { label: "Current Alpha (Ann.)", value: optPct(report.currentAlphaAnnPct), tone: toneOf(report.currentAlphaAnnPct) },
-    { label: "Current Drawdown", value: optPct(report.currentDrawdownPct, false), tone: "down" },
-    { label: "Gross / Net", value: `${formatPct(report.grossExposurePct)} / ${formatPct(report.netExposurePct, { signed: true })}` },
-    { label: "Cash Buffer", value: formatPct(report.cashPct) },
+    {
+      label: `Ending NAV (${ccy})`,
+      value: formatMoneyShort(report.navGbp, ccy),
+      sub: `Overall Return ${optPct(report.overallReturnPct)}`,
+      tone: "accent",
+    },
+    {
+      label: "Weekly Return",
+      value: optPct(report.weeklyReturnPct),
+      sub: `${report.benchmarkSymbol} ${optPct(report.benchmarkReturnPct)} · Active ${optPct(report.activeReturnPct)}`,
+      tone: toneOf(report.weeklyReturnPct),
+    },
+    {
+      label: `Weekly P&L (${ccy})`,
+      value: formatMoneyShort(report.pnl.totalPnlGbp, ccy),
+      sub: `Local ${formatMoneyShort(report.pnl.localPnlGbp, ccy)} / FX ${formatMoneyShort(report.pnl.fxPnlGbp, ccy)}`,
+      tone: toneOf(report.pnl.totalPnlGbp),
+    },
+    {
+      label: "Trades Executed",
+      value: String(report.activity.tradeCount),
+      sub: `Turnover ${report.activity.turnoverPctNav.toFixed(1)}% · Fees ${formatMoneyShort(report.activity.totalFeesGbp, ccy)}`,
+    },
+    {
+      label: "Gross / Net Exp",
+      value: `${formatPct(report.grossExposurePct)} / ${formatPct(report.netExposurePct, { signed: true })}`,
+      sub: `Cash Buffer ${formatPct(report.cashPct)}`,
+    },
+    {
+      label: "Current Drawdown",
+      value: optPct(report.currentDrawdownPct, false),
+      sub: "From peak NAV",
+      tone: "down",
+    },
   ];
-  y = drawKpiGrid(current.ctx, kpis, A4_MARGIN, y, A4_INNER_W, 5, 28) + 4;
+  y = drawKpiGrid(current.ctx, kpis, A4_MARGIN, y, A4_INNER_W, 3, 38) + 4;
 
-  // Weekly P&L & Factor Driver Breakdown
-  y = drawSectionBand(current.ctx, "Weekly P&L & Factor Attribution", y, `All values in ${ccy}`);
+  // Weekly P&L & Factor Driver Strip
+  y = drawSectionBand(current.ctx, "Weekly P&L & Factor Drivers", y, `All values in ${ccy}`);
   const pnlKpis: PdfKpiItem[] = [
-    { label: "Local Return P&L", value: formatMoneyShort(report.pnl.localPnlGbp, ccy), tone: toneOf(report.pnl.localPnlGbp) },
-    { label: "FX Translation", value: formatMoneyShort(report.pnl.fxPnlGbp, ccy), tone: toneOf(report.pnl.fxPnlGbp) },
     { label: "Long P&L", value: formatMoneyShort(report.pnl.longPnlGbp, ccy), tone: toneOf(report.pnl.longPnlGbp) },
     { label: "Short P&L", value: formatMoneyShort(report.pnl.shortPnlGbp, ccy), tone: toneOf(report.pnl.shortPnlGbp) },
-    { label: "Market Factor P&L", value: report.pnl.marketPnlGbp !== null ? formatMoneyShort(report.pnl.marketPnlGbp, ccy) : "—", tone: toneOf(report.pnl.marketPnlGbp) },
-    { label: "Industry Factor P&L", value: report.pnl.industryPnlGbp !== null ? formatMoneyShort(report.pnl.industryPnlGbp, ccy) : "—", tone: toneOf(report.pnl.industryPnlGbp) },
-    { label: "Macro Factor P&L", value: report.pnl.macroPnlGbp !== null ? formatMoneyShort(report.pnl.macroPnlGbp, ccy) : "—", tone: toneOf(report.pnl.macroPnlGbp) },
-    { label: "Selection Alpha P&L", value: report.pnl.alphaPnlGbp !== null ? formatMoneyShort(report.pnl.alphaPnlGbp, ccy) : "—", tone: toneOf(report.pnl.alphaPnlGbp) },
+    { label: "Local Return", value: formatMoneyShort(report.pnl.localPnlGbp, ccy), tone: toneOf(report.pnl.localPnlGbp) },
+    { label: "FX Translation", value: formatMoneyShort(report.pnl.fxPnlGbp, ccy), tone: toneOf(report.pnl.fxPnlGbp) },
+    { label: "Market Factor", value: report.pnl.marketPnlGbp !== null ? formatMoneyShort(report.pnl.marketPnlGbp, ccy) : "—", tone: toneOf(report.pnl.marketPnlGbp) },
+    { label: "Industry Factor", value: report.pnl.industryPnlGbp !== null ? formatMoneyShort(report.pnl.industryPnlGbp, ccy) : "—", tone: toneOf(report.pnl.industryPnlGbp) },
+    { label: "Macro Factors", value: report.pnl.macroPnlGbp !== null ? formatMoneyShort(report.pnl.macroPnlGbp, ccy) : "—", tone: toneOf(report.pnl.macroPnlGbp) },
+    { label: "Selection Alpha", value: report.pnl.alphaPnlGbp !== null ? formatMoneyShort(report.pnl.alphaPnlGbp, ccy) : "—", tone: toneOf(report.pnl.alphaPnlGbp) },
   ];
-  y = drawKpiGrid(current.ctx, pnlKpis, A4_MARGIN, y, A4_INNER_W, 4, 25) + 4;
+  y = drawKpiGrid(current.ctx, pnlKpis, A4_MARGIN, y, A4_INNER_W, 4, 29) + 4;
 
-  // NAV vs Benchmark chart
-  if (report.curve.length >= 2) {
-    y = drawSectionBand(current.ctx, `NAV vs ${report.benchmarkSymbol} (Rebased = 100)`, y);
-    const { dates, series } = buildRebasedChart(report.curve, report.fundName, report.benchmarkSymbol);
-    y = drawMiniLineChart(current.ctx, A4_MARGIN, y, A4_INNER_W, 102, dates, series, { baseLine: 100, unit: "Rebased = 100" }) + 5;
-  }
-
-  // Trades Executed This Period (paginates cleanly!)
+  // Trades Executed This Week (prominent on Page 1, auto-paginating)
   y = drawSectionBand(
     current.ctx,
-    `Trades Executed (${report.activity.tradeCount})`,
+    `Trades Executed This Week (${report.activity.tradeCount})`,
     y,
-    `Turnover ${report.activity.turnoverPctNav.toFixed(1)}% · Fees ${formatMoneyShort(report.activity.totalFeesGbp, ccy)}`,
+    `Notional ${formatMoneyShort(report.activity.totalNotionalGbp, ccy)}`,
   );
   const tradeCols = [
     { header: "Date", width: 52 },
@@ -299,25 +345,25 @@ export function buildWeeklyInvestorPdf(doc: Document, report: WeeklyInvestorRepo
     { header: "Qty", width: 42, align: "right" as const },
     { header: "Price", width: 66, align: "right" as const },
     { header: "FX", width: 36, align: "right" as const },
-    { header: `Notional`, width: 64, align: "right" as const },
+    { header: "Notional", width: 64, align: "right" as const },
     { header: "Fees", width: 44, align: "right" as const },
     { header: "Note / Rationale", width: A4_INNER_W - 384 },
   ];
   if (report.trades.length === 0) {
-    drawText(current.ctx, "No trades executed during this reporting window.", A4_MARGIN + 4, y + 10, A4_INNER_W - 8, {
-      size: 7.2,
+    drawText(current.ctx, "No booked trades executed during this reporting window.", A4_MARGIN + 2, y + 8, A4_INNER_W - 4, {
+      size: 7.4,
       color: pdfInk.textMuted,
     });
-    y += 19;
+    y += 22;
   } else {
     let idx = 0;
     while (idx < report.trades.length) {
-      const avail = 795 - y - 14;
-      if (avail < 26) {
+      const avail = 795 - y - 16;
+      if (avail < 28) {
         y = newPage("Trades Executed (cont.)");
         y = drawSectionBand(current.ctx, "Trades Executed (continued)", y);
       }
-      const maxRows = Math.max(1, Math.floor((795 - y - 14) / 11.5));
+      const maxRows = Math.max(1, Math.floor((795 - y - 16) / 13.5));
       const slice = report.trades.slice(idx, idx + maxRows);
       const rows = slice.map((t): PdfTableCell[] => [
         { text: t.tradeDate },
@@ -330,26 +376,26 @@ export function buildWeeklyInvestorPdf(doc: Document, report: WeeklyInvestorRepo
         { text: formatMoneyShort(t.feesGbp, ccy), tone: "muted" },
         { text: t.note ?? "—", tone: "muted" },
       ]);
-      y = drawTable(current.ctx, tradeCols, rows, A4_MARGIN, y, { rowH: 11.5, headerH: 11, fontSize: 6 }) + 5;
+      y = drawTable(current.ctx, tradeCols, rows, A4_MARGIN, y, { rowH: 13.5, headerH: 12.5, fontSize: 6.3 }) + 8;
       idx += slice.length;
     }
   }
 
-  // Top Weekly Movers
+  // Weekly Movers
   if (report.movers.length > 0) {
-    if (y > 660) y = newPage("Movers, Holdings & Commentary");
-    y = drawSectionBand(current.ctx, "Top Weekly Movers (Contributors & Detractors)", y, `${report.movers.length} holdings`);
+    if (y > 620) y = newPage("Weekly Movers & Overall Context");
+    y = drawSectionBand(current.ctx, "Weekly Movers (Contributors & Detractors)", y, `${report.movers.length} holdings`);
     const mvCols = [
       { header: "Ticker", width: 56 },
       { header: "Side", width: 38 },
       { header: "Weight", width: 48, align: "right" as const },
       { header: "Move %", width: 54, align: "right" as const },
-      { header: `Local P&L`, width: 80, align: "right" as const },
-      { header: `FX P&L`, width: 76, align: "right" as const },
-      { header: `Total P&L (${ccy})`, width: 92, align: "right" as const },
-      { header: "bps", width: A4_INNER_W - 444, align: "right" as const },
+      { header: "Local P&L", width: 78, align: "right" as const },
+      { header: "FX P&L", width: 72, align: "right" as const },
+      { header: `Total (${ccy})`, width: 88, align: "right" as const },
+      { header: "bps", width: A4_INNER_W - 434, align: "right" as const },
     ];
-    const mvRows = report.movers.slice(0, 12).map((m): PdfTableCell[] => [
+    const mvRows = report.movers.slice(0, 10).map((m): PdfTableCell[] => [
       { text: m.symbol, bold: true },
       { text: m.side },
       { text: formatPct(m.weightNavPct) },
@@ -359,12 +405,25 @@ export function buildWeeklyInvestorPdf(doc: Document, report: WeeklyInvestorRepo
       { text: formatMoneyShort(m.periodPnlGbp, ccy), bold: true, tone: toneOf(m.periodPnlGbp) },
       { text: m.contribBps !== null ? `${m.contribBps >= 0 ? "+" : ""}${m.contribBps.toFixed(1)}` : "—", tone: toneOf(m.contribBps) },
     ]);
-    y = drawTable(current.ctx, mvCols, mvRows, A4_MARGIN, y, { rowH: 11.5, headerH: 11, fontSize: 6.1 }) + 5;
+    y = drawTable(current.ctx, mvCols, mvRows, A4_MARGIN, y, { rowH: 13.5, headerH: 12.5, fontSize: 6.4 }) + 8;
   }
 
-  // Portfolio Snapshot & Factor Exposure
-  if (y > 670) y = newPage("Portfolio Snapshot & Commentary");
-  const thirdGap = 10;
+  // Overall Fund Performance Context (since inception chart) & Current Exposures
+  const histCurve = report.historicalCurve.length >= 2 ? report.historicalCurve : report.curve;
+  if (histCurve.length >= 2) {
+    if (y > 620) y = newPage("Overall Performance & Exposures");
+    y = drawSectionBand(
+      current.ctx,
+      `Overall Fund Performance vs ${report.benchmarkSymbol}`,
+      y,
+      `Inception ${optPct(report.overallReturnPct)} · Rebased = 100`,
+    );
+    const { dates, series } = buildRebasedChart(histCurve, report.fundName, report.benchmarkSymbol);
+    y = drawMiniLineChart(current.ctx, A4_MARGIN, y, A4_INNER_W, 114, dates, series, { baseLine: 100, unit: "Rebased = 100" }) + 8;
+  }
+
+  if (y > 660) y = newPage("Exposures & Commentary");
+  const thirdGap = 14;
   const thirdW = (A4_INNER_W - thirdGap * 2) / 3;
   const barY = y;
   const y1 = drawHorizontalBars(
@@ -401,24 +460,22 @@ export function buildWeeklyInvestorPdf(doc: Document, report: WeeklyInvestorRepo
       ]
     : [];
   const y3 = drawHorizontalBars(current.ctx, "Current Factor Exposures", fBars, A4_MARGIN + (thirdW + thirdGap) * 2, barY, thirdW);
-  y = Math.max(y1, y2, y3) + 6;
+  y = Math.max(y1, y2, y3) + 10;
 
-  // PM Weekly Commentary (paginates if long)
   if (report.commentaryText) {
     if (y > 720) y = newPage("PM Weekly Commentary");
     y = drawSectionBand(current.ctx, "PM Weekly Commentary & Outlook", y);
-    const lines = wrapTextLines(current.ctx, report.commentaryText, A4_INNER_W - 8, 7.6, 80);
+    const lines = wrapTextLines(current.ctx, report.commentaryText, A4_INNER_W - 4, 7.8, 80);
     for (const line of lines) {
-      if (y > 798) {
+      if (y > 796) {
         y = newPage("PM Weekly Commentary (cont.)");
         y = drawSectionBand(current.ctx, "PM Weekly Commentary (continued)", y);
       }
-      drawText(current.ctx, line, A4_MARGIN + 4, y + 8, A4_INNER_W - 8, { size: 7.6, color: pdfInk.text });
-      y += 10.5;
+      drawText(current.ctx, line, A4_MARGIN + 2, y + 8, A4_INNER_W - 4, { size: 7.8, color: pdfInk.text });
+      y += 11;
     }
   }
 
-  // Stamp footers on all pages
   const total = pages.length;
   pages.forEach((pCanvas, i) => {
     const pCtx = pCanvas.getContext("2d");

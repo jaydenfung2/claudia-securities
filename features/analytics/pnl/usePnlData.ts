@@ -54,7 +54,7 @@ async function fetchFxHistory(ccy: string): Promise<{ pair: string; bars: Bar[];
   } catch {
     // Fallback to Yahoo via shared cached helper.
   }
-  const chart = await fetchYahooChart(`${pair}=X`, { range: "1y" });
+  const chart = await fetchYahooChart(`${pair}=X`, { range: "5y" });
   if (chart && chart.bars.length > 0) return { pair, bars: chart.bars, stale: false };
   return { pair, bars: [], stale: false };
 }
@@ -210,6 +210,7 @@ export interface UsePnlDataResult {
   fxHistByCcy: Record<string, { pair: string; bars: Bar[]; stale: boolean }>;
   sectorsBySymbol: Record<string, string | null>;
   portfolioName: string | null;
+  inceptionDate: string | null;
   loading: boolean;
   error: string | null;
   updatedAt: string | null;
@@ -264,6 +265,18 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
     const refDate = todayUk();
     const filterUpper = tickerFilter ? tickerFilter.trim().toUpperCase() : null;
 
+    let earliestTradeDate: string | null = null;
+    for (const t of effectiveBookedTrades(snap.trades)) {
+      const ex = t.exchange.trim().toUpperCase();
+      if (ex === "CASH") continue;
+      const sym = t.symbol.trim().toUpperCase();
+      if (filterUpper && sym !== filterUpper && `${ex}:${sym}` !== filterUpper) continue;
+      if (!earliestTradeDate || t.tradeDate < earliestTradeDate) {
+        earliestTradeDate = t.tradeDate;
+      }
+    }
+    const inceptionDate = earliestTradeDate ?? pf.portfolio?.inceptionDate ?? null;
+
     // Use canonical AVCO evaluation for accurate realised/unrealised GBP figures.
     const val = evaluatePortfolio({
       startingCapital: pf.portfolio?.startingCapital ?? "10000",
@@ -313,10 +326,16 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
       const avco = Number(p.avgCost);
 
       const p1 = Number.isFinite(livePx) && livePx > 0 ? livePx : base.endBar?.close ?? (Number.isFinite(avco) && avco > 0 ? avco : NaN);
+      const secTrades = tradesBySecId.get(p.securityId) ?? [];
       let rawP0: number;
       let truncated = false;
       if (windowKey === "1D") {
         rawP0 = Number.isFinite(prevClose) && prevClose > 0 ? prevClose : base.startBar?.close ?? p1;
+      } else if (windowKey === "SI") {
+        rawP0 =
+          base.startBar?.close ??
+          (secTrades.length > 0 && Number.isFinite(avco) && avco > 0 ? avco : Number.isFinite(p1) && p1 > 0 ? p1 : NaN);
+        truncated = false;
       } else {
         rawP0 = base.startBar?.close ?? (Number.isFinite(prevClose) && prevClose > 0 ? prevClose : p1);
         truncated = base.truncated || !base.startBar;
@@ -336,10 +355,13 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
         rawFx0 = histFx0 ?? fx1;
       }
 
-      const secTrades = tradesBySecId.get(p.securityId) ?? [];
-      const windowStartIso = windowStartDate(windowKey, base.endBar?.date ?? refDate);
+      const windowStartIso = windowKey === "SI" ? "1900-01-01" : windowStartDate(windowKey, base.endBar?.date ?? refDate, inceptionDate);
       const baselineDate =
-        windowKey === "1D" ? (base.startBar?.date ?? windowStartIso) : (base.startBar?.date ?? null);
+        windowKey === "SI"
+          ? null
+          : windowKey === "1D"
+            ? (base.startBar?.date ?? windowStartIso)
+            : (base.startBar?.date ?? null);
       const adj = resolveTradeAdjustedBaseline({
         trades: secTrades,
         currency: ccy,
@@ -354,7 +376,7 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
       const p0 = adj.effectiveP0;
       const fx0 = adj.effectiveFx0;
       if (!Number.isFinite(p0) || p0 <= 0 || !Number.isFinite(fx0) || fx0 <= 0) continue;
-      if (adj.addedSinceDate) truncated = false;
+      if (windowKey === "SI" || adj.addedSinceDate) truncated = false;
       if (truncated) anyTruncated = true;
 
       inputs.push({
@@ -388,11 +410,12 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
     return {
       decomp,
       valuation: val,
+      inceptionDate,
       anyTruncated,
       sectorsLoaded,
       sectorsTotal: decomp.rows.length,
     };
-  }, [snap, windowKey, tickerFilter, pf.portfolio?.startingCapital]);
+  }, [snap, windowKey, tickerFilter, pf.portfolio?.startingCapital, pf.portfolio?.inceptionDate]);
 
   return {
     decomp: computed?.decomp ?? null,
@@ -404,6 +427,7 @@ export function usePnlData(windowKey: PnlWindow, tickerFilter: string | null): U
     fxHistByCcy: snap?.fxHistByCcy ?? {},
     sectorsBySymbol: snap?.sectorsBySymbol ?? {},
     portfolioName: snap?.portfolioName ?? pf.portfolio?.name ?? null,
+    inceptionDate: computed?.inceptionDate ?? pf.portfolio?.inceptionDate ?? null,
     loading: pf.loading || (loading && !snap),
     error,
     updatedAt: snap?.updatedAt ?? null,

@@ -5,11 +5,11 @@ export default defineFeature({
   aliases: ["PL"],
   title: "P&L Decomposition",
   description:
-    "Windowed portfolio P&L decomposition (1D, 1W, WTD, 1M, MTD, QTD, YTD, 1Y) separating local asset return, FX translation, and cross-term interaction in GBP with exact GBX scaling, long/short split, realised vs unrealised summary, and sector attribution.",
+    "Windowed portfolio P&L decomposition (1D, 1W, WTD, 1M, MTD, QTD, YTD, 1Y, SI / Since Inception) separating local asset return, FX translation, and cross-term interaction in GBP with exact GBX scaling, long/short split, realised vs unrealised summary, and sector attribution.",
   group: "analytics",
   menuCategory: "Portfolio",
   menuOrder: 15,
-  keywords: ["pnl", "p&l", "profit", "loss", "factor", "alpha", "sharpe", "fx", "sector", "contributors", "detractors", "realised", "unrealised"],
+  keywords: ["pnl", "p&l", "profit", "loss", "factor", "alpha", "sharpe", "fx", "sector", "inception", "si", "contributors", "detractors", "realised", "unrealised"],
   owner: "@jaydenfung2",
   ticker: "optional",
   subpages: {
@@ -23,8 +23,10 @@ export default defineFeature({
   },
   examples: [
     "PNL",
+    "PNL window=SI",
     "PNL FACTOR",
     "PNL FACTOR window=1M",
+    "PNL FACTOR window=SI",
     "PL window=MTD",
     "PNL YTD",
     "PNL FX window=QTD",

@@ -1,7 +1,7 @@
 import { formatMoney } from "@shared/format";
 import { useThemeColours } from "@shared/theme";
 import { Button } from "@shared/ui";
-import { PNL_WINDOWS, type PnlWindow } from "./pnlMath";
+import { PNL_WINDOW_LABELS, PNL_WINDOWS, type PnlWindow } from "./pnlMath";
 import "./pnl.css";
 
 export function WindowSelector({
@@ -19,9 +19,10 @@ export function WindowSelector({
           key={w}
           className={value === w ? "rs-on" : undefined}
           aria-pressed={value === w}
+          title={w === "SI" ? "Since inception (first trade)" : w}
           onClick={() => onChange(w)}
         >
-          {w}
+          {PNL_WINDOW_LABELS[w]}
         </Button>
       ))}
     </div>

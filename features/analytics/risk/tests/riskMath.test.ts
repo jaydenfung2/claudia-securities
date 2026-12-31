@@ -16,7 +16,7 @@ import {
   parametricVarCvar,
   STRESS_SCENARIOS,
 } from "../riskMath";
-import type { DailyClosePoint, RiskLimit, RiskPositionInput } from "../types";
+import { partitionRiskLimits, RISK_LIMIT_METRICS, RISK_LIMIT_METRIC_ORDER, type DailyClosePoint, type RiskLimit, type RiskPositionInput } from "../types";
 
 function makeSeries(closes: number[], dates?: string[]): DailyClosePoint[] {
   return closes.map((close, i) => {
@@ -428,6 +428,28 @@ describe("riskMath", () => {
         0.04,
       );
       expect(shortRows.every((r) => r.sharpe === null && r.alphaAnnPct === null)).toBe(true);
+    });
+
+    it("classifies Actual vs Historical/Model Testing limits and partitions cleanly", () => {
+      for (const m of RISK_LIMIT_METRIC_ORDER) {
+        const meta = RISK_LIMIT_METRICS[m] as { category: string; scope?: string };
+        if (meta.category === "Historical / Liquidity") {
+          expect(meta.scope).toBe("testing");
+        } else {
+          expect(meta.scope).toBe("actual");
+        }
+      }
+
+      const mixed: RiskLimit[] = [
+        { limitId: "a1", name: "DD", metric: "actual_drawdown_pct", threshold: 10, severity: "breach", active: true, note: null, createdBy: "PM", createdAt: "", version: 1 },
+        { limitId: "a2", name: "Wt", metric: "max_weight_pct", threshold: 20, severity: "warn", active: true, note: null, createdBy: "PM", createdAt: "", version: 1 },
+        { limitId: "t1", name: "VaR", metric: "var_95_pct", threshold: 3, severity: "warn", active: true, note: null, createdBy: "PM", createdAt: "", version: 1 },
+        { limitId: "t2", name: "Hist DD", metric: "max_drawdown_pct", threshold: 25, severity: "warn", active: true, note: null, createdBy: "PM", createdAt: "", version: 1 },
+        { limitId: "t3", name: "Liq", metric: "days_to_liquidate", threshold: 5, severity: "warn", active: true, note: null, createdBy: "PM", createdAt: "", version: 1 },
+      ];
+      const { actual, testing } = partitionRiskLimits(mixed);
+      expect(actual.map((l) => l.limitId)).toEqual(["a1", "a2"]);
+      expect(testing.map((l) => l.limitId)).toEqual(["t1", "t2", "t3"]);
     });
   });
 });

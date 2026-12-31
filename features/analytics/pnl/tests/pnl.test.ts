@@ -488,5 +488,99 @@ describe("pnlMath", () => {
       res.localPnlGbp,
       6,
     );
+
+    // Non-market factor drivers (industry & macro) must expose finite avgBeta values.
+    const mktDriver = res.driverRows.find((d) => d.key === "market");
+    const indDriver = res.driverRows.find((d) => d.key === "ind_XLK");
+    const ratesDriver = res.driverRows.find((d) => d.key === "rates");
+    expect(mktDriver?.avgBeta).not.toBeNull();
+    expect(Number.isFinite(mktDriver!.avgBeta!)).toBe(true);
+    expect(indDriver?.avgBeta).not.toBeNull();
+    expect(Number.isFinite(indDriver!.avgBeta!)).toBe(true);
+    expect(ratesDriver?.avgBeta).not.toBeNull();
+    expect(Number.isFinite(ratesDriver!.avgBeta!)).toBe(true);
+
+    // Each stock row exposes finite industryBeta when regression succeeded.
+    expect((nvdaRow as { industryBeta?: number | null }).industryBeta).not.toBeNull();
+    expect(Number.isFinite((nvdaRow as { industryBeta?: number | null }).industryBeta!)).toBe(true);
+  });
+
+  it("supports SI (Since Inception) window across pnlMath and factorPnlMath", () => {
+    expect(parsePnlWindow("si")).toBe("SI");
+    expect(parsePnlWindow("inception")).toBe("SI");
+    expect(parsePnlWindow("all")).toBe("SI");
+
+    expect(windowStartDate("SI" as never, "2026-12-20", "2025-04-10")).toBe("2025-04-10");
+    expect(windowStartDate("SI" as never, "2026-12-20")).toBe("1900-01-01");
+
+    const bars: Bar[] = [
+      { date: "2025-04-10", open: 50, high: 50, low: 50, close: 50, volume: null },
+      { date: "2026-06-01", open: 80, high: 80, low: 80, close: 80, volume: null },
+      { date: "2026-12-19", open: 100, high: 100, low: 100, close: 100, volume: null },
+    ];
+    const siBase = resolveBaselineBar(bars, "SI" as never, "2026-12-20");
+    expect(siBase.startBar?.date).toBe("2025-04-10");
+    expect(siBase.truncated).toBe(false);
+
+    const mkBar = (date: string, close: number): Bar => ({ date, open: close, high: close, low: close, close, volume: null });
+    const dates: string[] = [];
+    const spyBars: Bar[] = [];
+    const xlkBars: Bar[] = [];
+    const tltBars: Bar[] = [];
+    const earlyBars: Bar[] = [];
+    const lateBars: Bar[] = [];
+
+    let sPx = 100;
+    let xPx = 100;
+    let tPx = 100;
+    let ePx = 60;
+    let lPx = 120;
+    for (let i = 0; i < 80; i++) {
+      const d = new Date(Date.UTC(2026, 8, 1 + i)).toISOString().slice(0, 10);
+      dates.push(d);
+      const rs = Math.sin(i * 0.4) * 0.011 + 0.001;
+      const rx = Math.cos(i * 0.35) * 0.008;
+      const rt = Math.sin(i * 0.25) * 0.005;
+      sPx *= 1 + rs;
+      xPx *= 1 + rx;
+      tPx *= 1 + rt;
+      ePx *= 1 + (1.1 * rs + 0.3 * rx + 0.001);
+      lPx *= 1 + (0.8 * rs + 0.5 * rx + 0.002);
+      spyBars.push(mkBar(d, sPx));
+      xlkBars.push(mkBar(d, xPx));
+      tltBars.push(mkBar(d, tPx));
+      earlyBars.push(mkBar(d, ePx));
+      lateBars.push(mkBar(d, lPx));
+    }
+
+    const res = computeFactorPnl({
+      windowKey: "SI" as never,
+      refDateIso: dates[79]!,
+      trades: [
+        mkTrade({ tradeId: "e_open", securityId: "s_e", symbol: "EARLY", side: "buy", quantity: "50", price: String(earlyBars[5]!.close), tradeDate: dates[5]! }),
+        mkTrade({ tradeId: "e_close", securityId: "s_e", symbol: "EARLY", side: "sell", quantity: "50", price: String(earlyBars[35]!.close), tradeDate: dates[35]! }),
+        mkTrade({ tradeId: "l_open", securityId: "s_l", symbol: "LATE", side: "buy", quantity: "30", price: String(lateBars[60]!.close), tradeDate: dates[60]! }),
+      ],
+      posBarsBySecId: { s_e: earlyBars, s_l: lateBars },
+      fxBarsByCcy: { USD: { pair: "USDGBP", bars: dates.map((d) => mkBar(d, 0.8)) } },
+      factorSeries: {
+        SPY: spyBars.map((b) => ({ date: b.date, close: b.close })),
+        XLK: xlkBars.map((b) => ({ date: b.date, close: b.close })),
+        TLT: tltBars.map((b) => ({ date: b.date, close: b.close })),
+      },
+      sectorBySymbol: { EARLY: "Technology", LATE: "Technology" },
+      navGbp: 50_000,
+      marketProxy: "SPY",
+      enabledMacros: ["rates"],
+    });
+
+    expect(res.fromDate).toBe(dates[5]);
+    expect(res.stockRows.find((r) => r.symbol === "EARLY")?.closed).toBe(true);
+    expect(res.stockRows.find((r) => r.symbol === "LATE")?.closed).toBe(false);
+    expect(res.marketPnlGbp + res.industryPnlGbp + res.macroPnlGbp + res.alphaPnlGbp).toBeCloseTo(res.localPnlGbp, 6);
+    expect(res.localPnlGbp + res.fxPnlGbp + res.crossPnlGbp).toBeCloseTo(res.totalPnlGbp, 6);
+    expect(res.driverRows.find((d) => d.key === "market")?.avgBeta).not.toBeNull();
+    expect(res.driverRows.find((d) => d.key === "ind_XLK")?.avgBeta).not.toBeNull();
+    expect(res.driverRows.find((d) => d.key === "rates")?.avgBeta).not.toBeNull();
   });
 });

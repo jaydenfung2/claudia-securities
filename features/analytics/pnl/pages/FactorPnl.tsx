@@ -59,7 +59,7 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     return [...syms];
   }, [marketProxy, data.sectorsBySymbol, enabledMacros]);
 
-  const factorState = useFactorSeries(factorSyms, 252);
+  const factorState = useFactorSeries(factorSyms, windowKey === "SI" ? 756 : 252);
 
   const result = useMemo(() => {
     if (data.trades.length === 0) return null;
@@ -70,6 +70,7 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     return computeFactorPnl({
       windowKey,
       refDateIso: todayUk(),
+      inceptionDateIso: data.inceptionDate,
       trades: filteredTrades,
       posBarsBySecId: data.posBarsBySecId,
       fxBarsByCcy: data.fxHistByCcy,
@@ -84,6 +85,7 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
   }, [
     windowKey,
     ticker,
+    data.inceptionDate,
     data.trades,
     data.posBarsBySecId,
     data.fxHistByCcy,
@@ -189,6 +191,13 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
       render: (r) => (r.marketBeta !== null ? r.marketBeta.toFixed(2) : "—"),
     },
     {
+      key: "indBeta",
+      header: "β Ind",
+      numeric: true,
+      sortValue: (r) => r.industryBeta,
+      render: (r) => (r.industryBeta !== null ? r.industryBeta.toFixed(2) : "—"),
+    },
+    {
       key: "r2",
       header: "R²",
       numeric: true,
@@ -201,7 +210,7 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     <div className="page">
       <div className="rs-head">
         <div>
-          <h2 className="rs-head__title">Factor P&amp;L Attribution — {windowKey}{ticker ? ` (${ticker})` : ""}</h2>
+          <h2 className="rs-head__title">Factor P&amp;L Attribution — {windowKey === "SI" ? "Since Inception" : windowKey}{ticker ? ` (${ticker})` : ""}</h2>
           <span className="rs-head__sub">
             {data.portfolioName ?? "Portfolio"} · Day-by-day holdings replay (includes closed trades, zero attribution before buy)
             {result?.fromDate && result?.toDate ? ` · ${result.fromDate} to ${result.toDate}` : ""}

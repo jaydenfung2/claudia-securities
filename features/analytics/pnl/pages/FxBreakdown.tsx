@@ -192,7 +192,7 @@ export default function FxBreakdown({ ticker, options }: FeaturePageProps) {
     <div className="page">
       <div className="rs-head">
         <div>
-          <h2 className="rs-head__title">FX Decomposition — {windowKey}</h2>
+          <h2 className="rs-head__title">FX Decomposition — {windowKey === "SI" ? "Since Inception" : windowKey}</h2>
           <span className="rs-head__sub">
             Exact identity: q·(P1·FX1 − P0·FX0) = q·(P1 − P0)·FX0 + q·P0·(FX1 − FX0) + q·(P1 − P0)·(FX1 − FX0)
             {data.updatedAt ? ` · ${formatTimestamp(data.updatedAt)}` : ""}

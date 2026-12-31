@@ -16,12 +16,14 @@ export type RiskLimitMetric =
   | "market_beta_abs";
 
 export type RiskLimitCategory = "Actual Performance" | "Portfolio Structure" | "Historical / Liquidity";
+export type RiskLimitScope = "actual" | "testing";
 export type RiskLimitDirection = "max" | "min";
 
 export interface RiskLimitMetricMeta {
   label: string;
   shortLabel: string;
   category: RiskLimitCategory;
+  scope: RiskLimitScope;
   direction: RiskLimitDirection;
   unit: "%" | "d" | "" | "x";
   defaultThreshold: number;
@@ -31,23 +33,23 @@ export interface RiskLimitMetricMeta {
 
 export const RISK_LIMIT_METRICS: Readonly<Record<RiskLimitMetric, RiskLimitMetricMeta>> = {
   // Actual realised performance limits
-  actual_drawdown_pct: { label: "Actual current drawdown %", shortLabel: "Current DD", category: "Actual Performance", direction: "max", unit: "%", defaultThreshold: 10 },
-  actual_max_drawdown_pct: { label: "Actual peak-to-trough max DD %", shortLabel: "Actual Max DD", category: "Actual Performance", direction: "max", unit: "%", defaultThreshold: 15 },
-  actual_vol_pct: { label: "Actual realised ann. vol %", shortLabel: "Actual Vol", category: "Actual Performance", direction: "max", unit: "%", defaultThreshold: 20 },
-  min_sharpe: { label: "Min current Sharpe ratio", shortLabel: "Min Sharpe", category: "Actual Performance", direction: "min", unit: "", defaultThreshold: 0.5, allowNegative: true, allowZero: true },
-  min_alpha_pct: { label: "Min current ann. alpha %", shortLabel: "Min Alpha", category: "Actual Performance", direction: "min", unit: "%", defaultThreshold: 0, allowNegative: true, allowZero: true },
+  actual_drawdown_pct: { label: "Actual current drawdown %", shortLabel: "Current DD", category: "Actual Performance", scope: "actual", direction: "max", unit: "%", defaultThreshold: 10 },
+  actual_max_drawdown_pct: { label: "Actual peak-to-trough max DD %", shortLabel: "Actual Max DD", category: "Actual Performance", scope: "actual", direction: "max", unit: "%", defaultThreshold: 15 },
+  actual_vol_pct: { label: "Actual realised ann. vol %", shortLabel: "Actual Vol", category: "Actual Performance", scope: "actual", direction: "max", unit: "%", defaultThreshold: 20 },
+  min_sharpe: { label: "Min current Sharpe ratio", shortLabel: "Min Sharpe", category: "Actual Performance", scope: "actual", direction: "min", unit: "", defaultThreshold: 0.5, allowNegative: true, allowZero: true },
+  min_alpha_pct: { label: "Min current ann. alpha %", shortLabel: "Min Alpha", category: "Actual Performance", scope: "actual", direction: "min", unit: "%", defaultThreshold: 0, allowNegative: true, allowZero: true },
   // Portfolio structure & factor limits
-  max_weight_pct: { label: "Max single-name weight %", shortLabel: "Max Weight", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 20 },
-  gross_exposure_pct: { label: "Gross exposure %", shortLabel: "Gross Exp", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 150 },
-  net_exposure_abs_pct: { label: "Abs net exposure %", shortLabel: "|Net| Exp", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 100 },
-  short_exposure_pct: { label: "Short exposure %", shortLabel: "Short Exp", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 50 },
-  top5_concentration_pct: { label: "Top-5 concentration %", shortLabel: "Top 5 Conc", category: "Portfolio Structure", direction: "max", unit: "%", defaultThreshold: 60 },
-  min_cash_pct: { label: "Min free cash buffer %", shortLabel: "Min Cash", category: "Portfolio Structure", direction: "min", unit: "%", defaultThreshold: 5, allowZero: true },
-  market_beta_abs: { label: "Abs market beta", shortLabel: "|Beta|", category: "Portfolio Structure", direction: "max", unit: "x", defaultThreshold: 1.3 },
-  // Historical simulation & liquidity limits
-  var_95_pct: { label: "1D historical VaR (95%) %", shortLabel: "1D VaR 95%", category: "Historical / Liquidity", direction: "max", unit: "%", defaultThreshold: 3 },
-  max_drawdown_pct: { label: "Historical backcast max DD %", shortLabel: "Hist Max DD", category: "Historical / Liquidity", direction: "max", unit: "%", defaultThreshold: 25 },
-  days_to_liquidate: { label: "Days to liquidate (10% ADV)", shortLabel: "Exit Days", category: "Historical / Liquidity", direction: "max", unit: "d", defaultThreshold: 5 },
+  max_weight_pct: { label: "Max single-name weight %", shortLabel: "Max Weight", category: "Portfolio Structure", scope: "actual", direction: "max", unit: "%", defaultThreshold: 20 },
+  gross_exposure_pct: { label: "Gross exposure %", shortLabel: "Gross Exp", category: "Portfolio Structure", scope: "actual", direction: "max", unit: "%", defaultThreshold: 150 },
+  net_exposure_abs_pct: { label: "Abs net exposure %", shortLabel: "|Net| Exp", category: "Portfolio Structure", scope: "actual", direction: "max", unit: "%", defaultThreshold: 100 },
+  short_exposure_pct: { label: "Short exposure %", shortLabel: "Short Exp", category: "Portfolio Structure", scope: "actual", direction: "max", unit: "%", defaultThreshold: 50 },
+  top5_concentration_pct: { label: "Top-5 concentration %", shortLabel: "Top 5 Conc", category: "Portfolio Structure", scope: "actual", direction: "max", unit: "%", defaultThreshold: 60 },
+  min_cash_pct: { label: "Min free cash buffer %", shortLabel: "Min Cash", category: "Portfolio Structure", scope: "actual", direction: "min", unit: "%", defaultThreshold: 5, allowZero: true },
+  market_beta_abs: { label: "Abs market beta", shortLabel: "|Beta|", category: "Portfolio Structure", scope: "actual", direction: "max", unit: "x", defaultThreshold: 1.3 },
+  // Historical simulation & liquidity limits (testing)
+  var_95_pct: { label: "1D historical VaR (95%) %", shortLabel: "1D VaR 95%", category: "Historical / Liquidity", scope: "testing", direction: "max", unit: "%", defaultThreshold: 3 },
+  max_drawdown_pct: { label: "Historical backcast max DD %", shortLabel: "Hist Max DD", category: "Historical / Liquidity", scope: "testing", direction: "max", unit: "%", defaultThreshold: 25 },
+  days_to_liquidate: { label: "Days to liquidate (10% ADV)", shortLabel: "Exit Days", category: "Historical / Liquidity", scope: "testing", direction: "max", unit: "d", defaultThreshold: 5 },
 };
 
 export const RISK_LIMIT_METRIC_ORDER: readonly RiskLimitMetric[] = [
@@ -68,6 +70,30 @@ export const RISK_LIMIT_METRIC_ORDER: readonly RiskLimitMetric[] = [
   "days_to_liquidate",
 ];
 
+export const ACTUAL_LIMIT_METRICS: readonly RiskLimitMetric[] = RISK_LIMIT_METRIC_ORDER.filter(
+  (m) => RISK_LIMIT_METRICS[m].scope === "actual",
+);
+
+export const TESTING_LIMIT_METRICS: readonly RiskLimitMetric[] = RISK_LIMIT_METRIC_ORDER.filter(
+  (m) => RISK_LIMIT_METRICS[m].scope === "testing",
+);
+
+export function limitScopeOf(metric: RiskLimitMetric): RiskLimitScope {
+  return RISK_LIMIT_METRICS[metric].scope;
+}
+
+export function partitionRiskLimits<T extends { metric: RiskLimitMetric }>(
+  items: readonly T[],
+): { actual: T[]; testing: T[] } {
+  const actual: T[] = [];
+  const testing: T[] = [];
+  for (const item of items) {
+    if (limitScopeOf(item.metric) === "testing") testing.push(item);
+    else actual.push(item);
+  }
+  return { actual, testing };
+}
+
 export interface RiskLimitPreset {
   name: string;
   metric: RiskLimitMetric;
@@ -84,6 +110,9 @@ export const RISK_LIMIT_PRESETS: readonly RiskLimitPreset[] = [
   { name: "Single Name <= 15%", metric: "max_weight_pct", threshold: 15, severity: "warn", note: "Single-issuer concentration limit" },
   { name: "Min Cash Buffer >= 5%", metric: "min_cash_pct", threshold: 5, severity: "warn", note: "Minimum cash liquidity reserve" },
   { name: "Market Beta <= 1.2x", metric: "market_beta_abs", threshold: 1.2, severity: "warn", note: "Portfolio market sensitivity cap" },
+  { name: "1D Hist VaR (95%) <= 3%", metric: "var_95_pct", threshold: 3, severity: "warn", note: "Historical 1D VaR simulation test" },
+  { name: "Backcast Max DD <= 25%", metric: "max_drawdown_pct", threshold: 25, severity: "warn", note: "Historical backcast drawdown test" },
+  { name: "Exit Liquidity <= 5d", metric: "days_to_liquidate", threshold: 5, severity: "warn", note: "Days to liquidate at 10% ADV" },
 ];
 
 export type RiskLimitSeverity = "warn" | "breach";

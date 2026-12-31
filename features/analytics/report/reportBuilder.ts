@@ -330,12 +330,28 @@ export function computeHoldingPeriodMoves(params: {
   navGbp: number;
   period: ReportPeriod;
   refDateIso: string;
+  fromDateIso?: string;
   posBarsBySecId: Readonly<Record<string, readonly Bar[]>>;
   fxBarsByCcy?: Readonly<Record<string, { pair: string; bars: readonly Bar[] }>>;
   trades?: readonly Trade[];
 }): HoldingPeriodMove[] {
-  const { positions, navGbp, period, refDateIso, posBarsBySecId, fxBarsByCcy = {}, trades } = params;
+  const { positions, navGbp, period, refDateIso, fromDateIso, posBarsBySecId, fxBarsByCcy = {}, trades } = params;
   const rows: HoldingPeriodMove[] = [];
+
+  const resolveCustomWindow = (bars: readonly Bar[]) => {
+    const clean = bars
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (clean.length === 0) return { startBar: null as Bar | null, endBar: null as Bar | null };
+    let endBar: Bar | null = null;
+    let startBar: Bar | null = null;
+    for (const b of clean) {
+      if (b.date <= refDateIso) endBar = b;
+      if (fromDateIso && b.date < fromDateIso) startBar = b;
+    }
+    if (!startBar) startBar = clean.find((b) => !fromDateIso || b.date >= fromDateIso) ?? clean[0]!;
+    return { startBar, endBar: endBar ?? clean[clean.length - 1]! };
+  };
 
   const tradesBySecId = new Map<string, Trade[]>();
   if (trades && trades.length > 0) {
@@ -362,7 +378,12 @@ export function computeHoldingPeriodMoves(params: {
         : null;
 
     if (cleanBars.length > 0) {
-      if (period === "ALL") {
+      if (fromDateIso) {
+        const res = resolveCustomWindow(cleanBars);
+        startPrice = res.startBar?.close ?? cleanBars[0]!.close;
+        baseStartDate = res.startBar?.date ?? null;
+        if (endPrice === null) endPrice = res.endBar?.close ?? cleanBars[cleanBars.length - 1]!.close;
+      } else if (period === "ALL") {
         startPrice = cleanBars[0]!.close;
         baseStartDate = cleanBars[0]!.date;
         if (endPrice === null) endPrice = cleanBars[cleanBars.length - 1]!.close;
@@ -387,7 +408,17 @@ export function computeHoldingPeriodMoves(params: {
         const cleanFx = fxEntry.bars
           .filter((b) => Number.isFinite(b.close) && b.close > 0)
           .sort((a, b) => a.date.localeCompare(b.date));
-        if (period === "ALL") {
+        if (fromDateIso) {
+          const fxBase = resolveCustomWindow(cleanFx);
+          if (fxBase.startBar) {
+            const r0 = gbpPerUnitFromPair(fxEntry.pair, fxBase.startBar.close);
+            if (r0 !== null) fx0 = r0;
+          }
+          if (fxBase.endBar && !(p.liveFxToGbp && p.liveFxToGbp > 0)) {
+            const r1 = gbpPerUnitFromPair(fxEntry.pair, fxBase.endBar.close);
+            if (r1 !== null) fx1 = r1;
+          }
+        } else if (period === "ALL") {
           const r0 = gbpPerUnitFromPair(fxEntry.pair, cleanFx[0]!.close);
           const r1 = gbpPerUnitFromPair(fxEntry.pair, cleanFx[cleanFx.length - 1]!.close);
           if (r0 !== null) fx0 = r0;
@@ -414,8 +445,8 @@ export function computeHoldingPeriodMoves(params: {
       const adj = resolveTradeAdjustedBaseline({
         trades: secTrades,
         currency: ccy,
-        baselineDate: period === "ALL" ? null : baseStartDate,
-        windowStartIso: periodStartDate(period, refDateIso) ?? "",
+        baselineDate: fromDateIso ? baseStartDate : period === "ALL" ? null : baseStartDate,
+        windowStartIso: fromDateIso ?? (periodStartDate(period, refDateIso) ?? ""),
         windowP0: startPrice,
         windowFx0: fx0,
       });
@@ -1326,6 +1357,7 @@ export function buildWeeklyInvestorReportData(params: {
     toDate,
     generatedAtIso: params.generatedAtIso ?? new Date().toISOString(),
     navGbp,
+    overallReturnPct: fullStats.periodReturnPct,
     weeklyReturnPct: weekStats.periodReturnPct,
     benchmarkReturnPct: weekStats.benchmarkReturnPct,
     activeReturnPct: weekStats.activeReturnPct,
@@ -1346,6 +1378,7 @@ export function buildWeeklyInvestorReportData(params: {
     currencyExposure,
     factors: params.factors ?? null,
     curve: weekCurve.length >= 2 ? weekCurve : validFull.slice(-22),
+    historicalCurve: validFull,
     commentaryText: params.commentaryText?.trim() ?? "",
   };
 }

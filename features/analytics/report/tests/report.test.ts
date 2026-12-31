@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Bar } from "@shared/api";
 import type { PortfolioValuation } from "@shared/portfolio/valuation";
+import reportManifest from "../manifest";
 import {
   buildHtmlTearsheet,
   buildMarkdownTearsheet,
@@ -514,9 +515,18 @@ describe("reportBuilder", () => {
     expect(weekly.activity.totalFeesGbp).toBeCloseTo(4, 2); // 5 * 0.8
     expect(weekly.currentSharpe).not.toBeNull();
     expect(weekly.currentAlphaAnnPct).not.toBeNull();
+    expect(weekly.overallReturnPct).toBeCloseTo(12, 4);
+    expect(weekly.historicalCurve).toHaveLength(curve.length);
+    expect(weekly.curve.length).toBeLessThan(weekly.historicalCurve.length);
     const md = buildWeeklyMarkdown(weekly);
     expect(md).toContain("Weekly Investor Report");
     expect(md).toContain("Added on dip");
     expect(md).toContain("Strong week for semis.");
+  });
+
+  it("registers both TEARSHEET and WEEKLY subpages on the REPORT manifest", () => {
+    expect(Object.hasOwn(reportManifest.subpages, "")).toBe(true);
+    expect(Object.hasOwn(reportManifest.subpages, "TEARSHEET")).toBe(true);
+    expect(Object.hasOwn(reportManifest.subpages, "WEEKLY")).toBe(true);
   });
 });

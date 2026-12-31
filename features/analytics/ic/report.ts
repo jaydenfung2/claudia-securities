@@ -1,6 +1,7 @@
 ﻿import type { MeetingItem } from "../meet/types";
 import { computeLiquidity, computePortfolioRisk, evaluateLimits } from "../risk/riskMath";
 import {
+  partitionRiskLimits,
   RISK_LIMIT_METRICS,
   type ActualPerformanceRisk,
   type CurrentFactorSnapshot,
@@ -61,8 +62,10 @@ export function committeeRisk(data: Inputs, incompletePrices: boolean) {
       : exceptions.some((e) => e.limitId === limit.limitId)
         ? limit.severity === "warn" ? "Warning" : "Breach"
         : "Within limit";
-    return { ...limit, metricName: meta.label, category: meta.category, direction: meta.direction, unit: meta.unit, actual, status };
+    return { ...limit, metricName: meta.label, category: meta.category, scope: meta.scope, direction: meta.direction, unit: meta.unit, actual, status };
   });
+  const { actual: actualRows, testing: testingRows } = partitionRiskLimits(rows);
+  const { actual: actualExceptions, testing: testingExceptions } = partitionRiskLimits(exceptions);
   const holdings = complete ? positions.map(p => ({ name: p.symbol, value: 100 * p.marketValueGbp / navGbp }))
     .sort((a,b) => Math.abs(b.value) - Math.abs(a.value)).slice(0,5) : [];
   const { grossExposurePct: gross, netExposurePct: net } = summary;
@@ -73,7 +76,7 @@ export function committeeRisk(data: Inputs, incompletePrices: boolean) {
     { name: "Net", value: net },
     ...(structure ? [{ name: "Cash", value: structure.cashPct }] : []),
   ];
-  return { summary, metrics, rows, complete, exceptions, holdings, exposure };
+  return { summary, metrics, rows, actualRows, testingRows, complete, exceptions, actualExceptions, testingExceptions, holdings, exposure };
 }
 
 export function escalations(items: MeetingItem[]) {

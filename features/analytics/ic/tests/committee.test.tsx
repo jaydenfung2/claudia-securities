@@ -59,3 +59,38 @@ it("still renders the committee dashboard when only /api/meet fails", async () =
   expect(screen.getByText(/PM escalations unavailable/i)).toBeTruthy();
   expect(screen.getByText(/Meetings table offline/i)).toBeTruthy();
 });
+
+it("separates Actual Mandate Limits from Historical & Model Testing Limits on Overview", async () => {
+  openReport({
+    limits: [
+      {
+        limitId: "act_1",
+        name: "Actual DD <= 10%",
+        metric: "actual_drawdown_pct",
+        threshold: 10,
+        severity: "breach",
+        active: true,
+        note: null,
+        createdBy: "PM",
+        createdAt: "2026-06-01T00:00:00Z",
+        version: 1,
+      },
+      {
+        limitId: "tst_1",
+        name: "Hist VaR <= 3%",
+        metric: "var_95_pct",
+        threshold: 3,
+        severity: "warn",
+        active: true,
+        note: null,
+        createdBy: "PM",
+        createdAt: "2026-06-01T00:00:00Z",
+        version: 1,
+      },
+    ],
+  });
+  await screen.findByText("Actual Mandate Limits");
+  expect(screen.getByText("Historical & Model Testing Limits")).toBeTruthy();
+  expect(screen.getByText("Actual DD <= 10%")).toBeTruthy();
+  expect(screen.getByText("Hist VaR <= 3%")).toBeTruthy();
+});

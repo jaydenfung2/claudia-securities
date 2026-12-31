@@ -48,6 +48,7 @@ export interface StockFactorPnlRow {
   crossPnlGbp: number;
   totalPnlGbp: number;
   marketBeta: number | null;
+  industryBeta: number | null;
   r2: number | null;
 }
 
@@ -85,6 +86,7 @@ export interface DayByDayFactorPnlInput {
   marketProxy?: MarketProxy;
   enabledMacros?: readonly MacroFactorKey[];
   estimationLookbackDays?: number;
+  inceptionDateIso?: string | null;
 }
 
 const EPS = 1e-10;
@@ -198,6 +200,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     marketProxy = "SPY",
     enabledMacros = ["rates", "usd", "credit"],
     estimationLookbackDays = 252,
+    inceptionDateIso = null,
   } = input;
 
   const empty: FactorPnlResult = {
@@ -257,10 +260,20 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
   for (const pt of factorSeries[marketProxy] ?? []) allDateSet.add(pt.date);
 
   const safeRef = /^\d{4}-\d{2}-\d{2}$/.test(refDateIso) ? refDateIso : [...allDateSet].sort().at(-1) ?? "";
+  let earliestTradeDate: string | null = null;
+  for (const t of booked) {
+    if (!earliestTradeDate || t.tradeDate < earliestTradeDate) earliestTradeDate = t.tradeDate;
+    if (windowKey === "SI" && (!safeRef || t.tradeDate <= safeRef)) allDateSet.add(t.tradeDate);
+  }
   const allDates = [...allDateSet].filter((d) => !safeRef || d <= safeRef).sort();
   if (allDates.length === 0) return empty;
 
-  const rawStart = windowStartDate(windowKey, safeRef || allDates[allDates.length - 1]!);
+  const rawStart =
+    windowKey === "SI"
+      ? (inceptionDateIso && /^\d{4}-\d{2}-\d{2}$/.test(inceptionDateIso)
+          ? inceptionDateIso
+          : earliestTradeDate ?? allDates[0]!)
+      : windowStartDate(windowKey, safeRef || allDates[allDates.length - 1]!, inceptionDateIso);
   let windowDates = allDates.filter((d) => d >= rawStart);
   if (windowKey === "1D" && windowDates.length > 1) {
     windowDates = windowDates.slice(-1);
@@ -311,8 +324,12 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
 
   // Portfolio-level accumulators
   const industryGbpByEtf = new Map<string, number>();
+  const industryBetaNumByEtf = new Map<string, number>();
+  const industryBetaHasData = new Set<string>();
   const industryReturnByEtf = new Map<string, number[]>();
   const macroGbpByKey = new Map<MacroFactorKey, number>();
+  const macroBetaNumByKey = new Map<MacroFactorKey, number>();
+  const macroBetaHasData = new Set<MacroFactorKey>();
   const macroRetMaps = new Map<MacroFactorKey, Map<string, number>>();
   const macroMetaByKey = new Map<MacroFactorKey, { label: string; shortLabel: string }>();
   for (const m of macroDefs) {
@@ -330,6 +347,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
   let weightedBetaNum = 0;
   let weightedBetaDen = 0;
   const activeDatesSet = new Set<string>();
+  const effectiveLookback = Math.max(estimationLookbackDays, windowDates.length + 10);
 
   const stockRows: StockFactorPnlRow[] = [];
 
@@ -349,7 +367,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
 
     const posMap = toReturnMap(clippedPosPts);
     if (posMap.size >= 10 && marketMap.size >= 10) {
-      const estDates = intersectDates([posMap, marketMap, useEtfMap, ...macroDefs.map((m) => m.map)]).slice(-estimationLookbackDays);
+      const estDates = intersectDates([posMap, marketMap, useEtfMap, ...macroDefs.map((m) => m.map)]).slice(-effectiveLookback);
       if (estDates.length >= macroDefs.length + 5) {
         const rawY = estDates.map((d) => posMap.get(d) ?? 0);
         const rawFactors = [
@@ -413,6 +431,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     let secAlpha = 0;
     let heldDays = 0;
     let sumAbsExpGbp = 0;
+    let secSignedExpSum = 0;
 
     let prevDate = anchorPrevDate;
     for (let i = 0; i < windowDates.length; i++) {
@@ -520,7 +539,9 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
       secMacro += dayMac;
       secAlpha += dayAlpha;
       heldDays += 1;
-      sumAbsExpGbp += Math.abs(carryExpGbp > 0 || carryExpGbp < 0 ? carryExpGbp : qty * pCur * fxCur);
+      const effSignedExp = Math.abs(carryExpGbp) > EPS ? carryExpGbp : qty * pCur * fxCur;
+      secSignedExpSum += effSignedExp;
+      sumAbsExpGbp += Math.abs(effSignedExp);
       activeDatesSet.add(d);
 
       prevDate = d;
@@ -529,9 +550,22 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     if (heldDays === 0) continue;
 
     const avgExpGbp = sumAbsExpGbp / heldDays;
-    if (marketBeta !== null && avgExpGbp > 0) {
-      weightedBetaNum += marketBeta * avgExpGbp;
-      weightedBetaDen += avgExpGbp;
+    if (marketBeta !== null && sumAbsExpGbp > 0) {
+      weightedBetaNum += marketBeta * secSignedExpSum;
+      weightedBetaDen += sumAbsExpGbp;
+      if (industryBeta !== null && Number.isFinite(industryBeta)) {
+        industryBetaNumByEtf.set(sectorEtf, (industryBetaNumByEtf.get(sectorEtf) ?? 0) + industryBeta * secSignedExpSum);
+        industryBetaHasData.add(sectorEtf);
+        if (!industryGbpByEtf.has(sectorEtf)) industryGbpByEtf.set(sectorEtf, 0);
+      }
+      for (let k = 0; k < macroDefs.length; k++) {
+        const mb = macroBetas[k];
+        if (mb !== undefined && Number.isFinite(mb)) {
+          const mk = macroDefs[k]!.key;
+          macroBetaNumByKey.set(mk, (macroBetaNumByKey.get(mk) ?? 0) + mb * secSignedExpSum);
+          macroBetaHasData.add(mk);
+        }
+      }
     }
 
     totalLocalPnl += secLocal;
@@ -560,6 +594,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
       crossPnlGbp: secCross,
       totalPnlGbp: secTotal,
       marketBeta,
+      industryBeta,
       r2,
     });
   }
@@ -594,7 +629,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
       label: `Industry ${etf} (⊥ Mkt)`,
       shortLabel: etf,
       kind: "industry",
-      avgBeta: null,
+      avgBeta: weightedBetaDen > 0 && industryBetaHasData.has(etf) ? (industryBetaNumByEtf.get(etf) ?? 0) / weightedBetaDen : null,
       factorReturnPct: indRets ? compoundReturn(indRets) * 100 : null,
       pnlGbp: pnl,
       contribBps: bpsOf(pnl),
@@ -611,7 +646,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
       label: macroMetaByKey.get(m.key)?.label ?? m.label,
       shortLabel: macroMetaByKey.get(m.key)?.shortLabel ?? m.shortLabel,
       kind: "macro",
-      avgBeta: null,
+      avgBeta: weightedBetaDen > 0 && macroBetaHasData.has(m.key) ? (macroBetaNumByKey.get(m.key) ?? 0) / weightedBetaDen : null,
       factorReturnPct: mRets ? compoundReturn(mRets) * 100 : null,
       pnlGbp: pnl,
       contribBps: bpsOf(pnl),

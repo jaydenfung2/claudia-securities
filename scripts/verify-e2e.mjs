@@ -358,6 +358,8 @@ try {
 
   await checkScreen("RISK Overview", "RISK", async () => {
     await page.getByText("Portfolio Risk & Mandate Monitor", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("Actual Portfolio Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("Historical & Model Testing Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("ATTR Summary", "ATTR", async () => {
@@ -502,6 +504,10 @@ try {
 
   await checkScreen("PNL Summary", "PNL", async () => {
     await page.getByText("P&L", { exact: false }).first().waitFor({ timeout: 15_000 });
+    const incBtn = page.getByRole("button", { name: "Inception", exact: true });
+    await incBtn.waitFor({ timeout: 10_000 });
+    await incBtn.click();
+    await page.getByText("Since Inception", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("PNL Factor Attribution", "PNL FACTOR", async () => {
@@ -582,7 +588,7 @@ try {
     if (result !== "cancelled") throw new Error("Agenda round trip failed " + result);
   });
 
-  await checkScreen("REPORT Tearsheet", "REPORT", async () => {
+  await checkScreen("REPORT Tearsheet", "REPORT TEARSHEET", async () => {
     await page.getByText("Tearsheet", { exact: false }).first().waitFor({ timeout: 15_000 });
     await page.getByRole("button", { name: "Download 1-Page PDF" }).waitFor({ timeout: 5_000 });
   });
@@ -590,6 +596,11 @@ try {
   await checkScreen("REPORT Weekly Investor Report", "REPORT WEEKLY", async () => {
     await page.getByText("Weekly Investor Report", { exact: false }).first().waitFor({ timeout: 15_000 });
     await page.getByRole("button", { name: "Download Weekly PDF" }).waitFor({ timeout: 5_000 });
+  });
+
+  await checkScreen("IC Separated Limit Sections", "IC", async () => {
+    await page.getByText("Actual Mandate Limits", { exact: false }).first().waitFor({ timeout: 15_000 });
+    await page.getByText("Historical & Model Testing Limits", { exact: false }).first().waitFor({ timeout: 10_000 });
   });
 
   await checkScreen("RISK Expanded Limit D1 Roundtrip", "IC", async () => {

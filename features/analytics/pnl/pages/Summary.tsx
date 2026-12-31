@@ -147,11 +147,13 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
       <div className="rs-head">
         <div>
           <h2 className="rs-head__title">
-            P&amp;L Summary — {windowKey}
+            P&amp;L Summary — {windowKey === "SI" ? "Since Inception" : windowKey}
             {ticker ? ` (${ticker})` : ""}
           </h2>
           <span className="rs-head__sub">
-            {data.portfolioName ?? "Portfolio"} · Exact Local + FX + Cross GBP decomposition
+            {data.portfolioName ?? "Portfolio"}
+            {windowKey === "SI" && data.inceptionDate ? ` · Since ${formatDay(data.inceptionDate)}` : ""}
+            {" · Exact Local + FX + Cross GBP decomposition"}
             {data.updatedAt ? ` · ${formatTimestamp(data.updatedAt)}` : ""}
           </span>
         </div>

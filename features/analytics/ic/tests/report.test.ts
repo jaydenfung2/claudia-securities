@@ -33,6 +33,9 @@ describe("committee report", () => {
       ["weight", 50, "Breach"], ["var", null, "Unavailable"],
       ["gross", 60, "Within limit"], ["liq", 5, "Warning"],
     ]);
+    expect(result.actualRows.map((r) => r.limitId)).toEqual(["weight", "gross"]);
+    expect(result.testingRows.map((r) => r.limitId)).toEqual(["var", "liq"]);
+    expect(result.actualRows.length + result.testingRows.length).toBe(result.rows.length);
   });
 
   it("does not clear checks on partial valuation or missing volume", () => {

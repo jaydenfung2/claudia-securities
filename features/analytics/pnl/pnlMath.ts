@@ -1,11 +1,24 @@
 import type { Bar, FxRate, Trade } from "@shared/api";
 import { effectiveBookedTrades, resolveFxToGbp } from "@shared/portfolio/valuation";
 
-export const PNL_WINDOWS = ["1D", "1W", "WTD", "1M", "MTD", "QTD", "YTD", "1Y"] as const;
+export const PNL_WINDOWS = ["1D", "1W", "WTD", "1M", "MTD", "QTD", "YTD", "1Y", "SI"] as const;
 export type PnlWindow = (typeof PNL_WINDOWS)[number];
+
+export const PNL_WINDOW_LABELS: Readonly<Record<PnlWindow, string>> = {
+  "1D": "1D",
+  "1W": "1W",
+  WTD: "WTD",
+  "1M": "1M",
+  MTD: "MTD",
+  QTD: "QTD",
+  YTD: "YTD",
+  "1Y": "1Y",
+  SI: "Inception",
+};
 
 export function parsePnlWindow(raw: string | undefined | null): PnlWindow {
   const up = (raw ?? "").trim().toUpperCase();
+  if (up === "SI" || up === "INCEPTION" || up === "ALL") return "SI";
   if ((PNL_WINDOWS as readonly string[]).includes(up)) return up as PnlWindow;
   return "1D";
 }
@@ -27,8 +40,12 @@ function toIsoDay(d: Date): string {
  * Returns the inclusive start calendar date (YYYY-MM-DD) for a P&L window.
  * For 1W/WTD/1M/MTD/QTD/YTD/1Y, baseline close is the last bar strictly before this date.
  * For 1D, returns the prior weekday (business day).
+ * For SI (Since Inception), returns inceptionDateIso if valid, otherwise "1900-01-01".
  */
-export function windowStartDate(window: PnlWindow, refDateIso: string): string {
+export function windowStartDate(window: PnlWindow, refDateIso: string, inceptionDateIso?: string | null): string {
+  if (window === "SI") {
+    return inceptionDateIso && /^\d{4}-\d{2}-\d{2}$/.test(inceptionDateIso) ? inceptionDateIso : "1900-01-01";
+  }
   const d = parseIsoDay(refDateIso);
   const y = d.getUTCFullYear();
   const m = d.getUTCMonth();
@@ -100,6 +117,11 @@ export function resolveBaselineBar(
   }
   if (endIdx < 0) endIdx = clean.length - 1;
   const endBar = clean[endIdx]!;
+
+  if (window === "SI") {
+    const startBar = clean[0]!;
+    return { startBar, endBar, startDate: startBar.date, truncated: false };
+  }
 
   if (window === "1D") {
     const startBar = endIdx >= 1 ? clean[endIdx - 1]! : null;

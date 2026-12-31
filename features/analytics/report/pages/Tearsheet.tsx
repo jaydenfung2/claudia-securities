@@ -43,7 +43,7 @@ import {
 } from "../reportBuilder";
 import {
   REPORT_PERIOD_LABELS,
-  REPORT_PERIODS,
+  TEARSHEET_PERIODS,
   type CommentaryNote,
   type CurvePoint,
   type HoldingSummary,
@@ -548,16 +548,22 @@ export default function Tearsheet({ options }: FeaturePageProps) {
   return (
     <div className="rp-root">
       <div className="rp-toolbar">
-        <div className="rp-group" role="tablist" aria-label="Reporting period">
-          {REPORT_PERIODS.map((p) => (
-            <Button
-              key={p}
-              primary={period === p}
-              onClick={() => changePeriod(p)}
-            >
-              {REPORT_PERIOD_LABELS[p]}
-            </Button>
-          ))}
+        <div className="rp-group">
+          <div className="rp-group" role="tablist" aria-label="Report type">
+            <Button primary onClick={() => setSubpage("TEARSHEET")}>Tearsheet</Button>
+            <Button onClick={() => setSubpage("WEEKLY")}>Weekly Report</Button>
+          </div>
+          <div className="rp-group" role="tablist" aria-label="Reporting period">
+            {TEARSHEET_PERIODS.map((p) => (
+              <Button
+                key={p}
+                primary={period === p}
+                onClick={() => changePeriod(p)}
+              >
+                {REPORT_PERIOD_LABELS[p]}
+              </Button>
+            ))}
+          </div>
         </div>
         <div className="rp-group">
           <select
@@ -575,7 +581,6 @@ export default function Tearsheet({ options }: FeaturePageProps) {
               </option>
             ))}
           </select>
-          <Button onClick={() => setSubpage("WEEKLY")}>Weekly Report</Button>
           <Button onClick={() => void copyMarkdown()}>Copy Markdown</Button>
           <Button onClick={downloadHtml}>Download HTML</Button>
           <Button primary onClick={(e) => downloadPdf(e.currentTarget.ownerDocument)}>
