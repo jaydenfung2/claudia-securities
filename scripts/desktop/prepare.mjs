@@ -24,3 +24,13 @@ rmSync(bundle, { recursive: true, force: true });
 cpSync(client, bundle, { recursive: true });
 cpSync(join(desktopDir, "ui"), join(bundle, "desktop-ui"), { recursive: true });
 console.log(`Bundled screens ready in ${bundle}`);
+
+const channel = String(process.env.CLAUDIA_BUILD_CHANNEL ?? "").trim().toLowerCase();
+if (["stable", "beta", "experimental"].includes(channel)) {
+  const verify = spawnSync(
+    process.execPath,
+    [join(root, "scripts", "verify-release-metadata.mjs"), "--channel", channel, "--dir", "desktop/.bundle"],
+    { cwd: root, stdio: "inherit" },
+  );
+  if (verify.status !== 0) process.exit(verify.status ?? 1);
+}

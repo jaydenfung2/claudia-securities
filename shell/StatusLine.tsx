@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, useConnectivityStore } from "@shared/api";
 import { APP_VERSION, GIT_INFO } from "@shared/build/buildId";
+import { isExperimentalBuild } from "@shared/build/channel";
 import { getAppInfo } from "@shared/desktop";
 import { formatTime, formatTimestamp } from "@shared/format";
 import { dbGetAll, hasIndexedDb } from "@shared/local/db";
@@ -262,10 +263,11 @@ function VersionPopover() {
   const ref = useRef<HTMLSpanElement>(null);
   const appInfo = getAppInfo();
   const version = appInfo?.version ?? APP_VERSION;
-  const isExperimental =
-    Boolean(appInfo?.experimental) ||
-    (GIT_INFO.branch !== "main" && GIT_INFO.branch !== "unknown") ||
-    version.includes("-");
+  const isExperimental = isExperimentalBuild({
+    appInfo,
+    branch: GIT_INFO.branch,
+    version,
+  });
   const ahead = GIT_INFO.aheadOfMain;
 
   useEffect(() => {
@@ -310,20 +312,24 @@ function VersionPopover() {
               {appInfo?.platform ? ` · ${appInfo.platform}` : ""}
             </div>
           </div>
-          <div className="statusline__log-head">
-            <strong>Not in main yet ({ahead.length})</strong>
-          </div>
-          {ahead.length === 0 ? (
-            <div className="statusline__menu-info muted">Up to date with main.</div>
-          ) : (
-            <ul className="statusline__log-list">
-              {ahead.map((c) => (
-                <li key={c.sha} className="statusline__log-item">
-                  <span className="statusline__commit-msg">{c.subject}</span>
-                  <span className="muted num">{c.sha}</span>
-                </li>
-              ))}
-            </ul>
+          {(isExperimental || ahead.length > 0) && (
+            <>
+              <div className="statusline__log-head">
+                <strong>Not in main yet ({ahead.length})</strong>
+              </div>
+              {ahead.length === 0 ? (
+                <div className="statusline__menu-info muted">Up to date with main.</div>
+              ) : (
+                <ul className="statusline__log-list">
+                  {ahead.map((c) => (
+                    <li key={c.sha} className="statusline__log-item">
+                      <span className="statusline__commit-msg">{c.subject}</span>
+                      <span className="muted num">{c.sha}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           )}
         </div>
       )}

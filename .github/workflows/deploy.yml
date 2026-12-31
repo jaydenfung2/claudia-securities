@@ -82,9 +82,11 @@ jobs:
           if [ "$GITHUB_REF_NAME" = "main" ]; then
             echo "TARGET_ENV=" >> "$GITHUB_ENV"
             echo "MIGRATE=db:migrate:prod" >> "$GITHUB_ENV"
+            echo "BUILD_CHANNEL=stable" >> "$GITHUB_ENV"
           else
             echo "TARGET_ENV=preview" >> "$GITHUB_ENV"
             echo "MIGRATE=db:migrate:preview" >> "$GITHUB_ENV"
+            echo "BUILD_CHANNEL=experimental" >> "$GITHUB_ENV"
           fi
 
       - name: Refuse placeholder settings
@@ -102,7 +104,11 @@ jobs:
       - name: Build
         if: steps.secrets.outputs.ready == 'true'
         run: |
-          if [ -n "$TARGET_ENV" ]; then CLOUDFLARE_ENV="$TARGET_ENV" npm run build; else npm run build; fi
+          if [ -n "$TARGET_ENV" ]; then CLAUDIA_BUILD_CHANNEL="$BUILD_CHANNEL" CLOUDFLARE_ENV="$TARGET_ENV" npm run build; else CLAUDIA_BUILD_CHANNEL="$BUILD_CHANNEL" npm run build; fi
+
+      - name: Verify release bundle metadata
+        if: steps.secrets.outputs.ready == 'true'
+        run: node scripts/verify-release-metadata.mjs --channel "$BUILD_CHANNEL" --dir dist/client
 
       # The build output already names the right Worker, so deploy without CLOUDFLARE_ENV.
       - name: Deploy

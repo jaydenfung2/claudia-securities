@@ -146,6 +146,24 @@ function scanTsx(dir) {
 }
 if (existsSync(featuresDir)) scanTsx(featuresDir);
 
+// 5. Release channel metadata guardrails
+if (!viteTs.includes("resolveGitBranch")) {
+  fail("vite.config.ts must import and use resolveGitBranch() from ./shared/build/channel");
+}
+const statusLineTsx = read("shell/StatusLine.tsx");
+if (!statusLineTsx.includes("isExperimentalBuild")) {
+  fail("shell/StatusLine.tsx must import and use isExperimentalBuild() from @shared/build/channel");
+}
+for (const wfPath of [".github/workflows/deploy.yml", ".github/workflows/desktop-release.yml"]) {
+  const wf = read(wfPath);
+  if (!wf.includes("scripts/verify-release-metadata.mjs")) {
+    fail(`${wfPath} must run scripts/verify-release-metadata.mjs`);
+  }
+  if (!wf.includes("CLAUDIA_BUILD_CHANNEL")) {
+    fail(`${wfPath} must pass CLAUDIA_BUILD_CHANNEL`);
+  }
+}
+
 if (errors.length > 0) {
   console.error(`verify:parity FAILED (${errors.length} issue(s)):`);
   for (const e of errors) console.error(`  - ${e}`);

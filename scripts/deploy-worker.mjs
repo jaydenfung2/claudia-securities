@@ -72,7 +72,10 @@ const migrateArgs =
   target === "preview"
     ? ["d1", "migrations", "apply", "DB", "--env", "preview", "--remote"]
     : ["d1", "migrations", "apply", "DB", "--remote"];
-const buildEnvPatch = target === "preview" ? { CLOUDFLARE_ENV: "preview" } : { CLOUDFLARE_ENV: undefined };
+const buildEnvPatch =
+  target === "preview"
+    ? { CLOUDFLARE_ENV: "preview", CLAUDIA_BUILD_CHANNEL: "experimental" }
+    : { CLOUDFLARE_ENV: undefined, CLAUDIA_BUILD_CHANNEL: "stable" };
 
 // A. Always validate wrangler.jsonc first (safe in dry-run).
 run("Validate wrangler.jsonc", process.execPath, [join(root, "scripts", "check-deploy-config.mjs"), ...configArgs], {
@@ -90,6 +93,20 @@ run(`Build Worker and client (${target})`, npmBin, ["run", "build"], {
   envPatch: buildEnvPatch,
   shell: npmBin.endsWith(".cmd"),
 });
+
+// C2. Refuse to deploy if baked release metadata does not match the target channel.
+run(
+  `Verify release bundle metadata (${target})`,
+  process.execPath,
+  [
+    join(root, "scripts", "verify-release-metadata.mjs"),
+    "--channel",
+    target === "preview" ? "experimental" : "stable",
+    "--dir",
+    "dist/client",
+  ],
+  { allowInDryRun: false },
+);
 
 // D. Deploy using the generated config WITHOUT CLOUDFLARE_ENV so wrangler never double-suffixes preview.
 run(`Deploy Worker (${target})`, process.execPath, [wranglerBin, "deploy", "--config", "dist/pm_terminal/wrangler.json"], {

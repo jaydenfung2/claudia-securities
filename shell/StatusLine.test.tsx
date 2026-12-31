@@ -5,7 +5,10 @@ import { StatusLine } from "./StatusLine";
 
 const user = { userId: "u1", email: "a@b.c", username: "ab", initials: "AB", role: "trade" as const };
 
-afterEach(cleanup);
+afterEach(() => {
+  delete window.__CLAUDIA_APP__;
+  cleanup();
+});
 
 describe("StatusLine user menu", () => {
   it("shows email, role and Sign out, and navigates to the logout URL", () => {
@@ -42,5 +45,18 @@ describe("StatusLine user menu", () => {
     expect(dlg.textContent).not.toContain("Latest in main");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Version and branch status" })).toBeNull();
+  });
+
+  it("shows plain main version badge when desktop appInfo marks build as non-experimental", () => {
+    window.__CLAUDIA_APP__ = { version: "4.2.1", platform: "windows", bundled: true, experimental: false };
+    useAuthStore.setState({ phase: "ok", user, devFallback: false });
+    render(<StatusLine navigate={vi.fn()} />);
+    const verBtn = screen.getByRole("button", { name: "v4.2.1" });
+    expect(verBtn).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /EXP v/ })).toBeNull();
+    fireEvent.click(verBtn);
+    const dlg = screen.getByRole("dialog", { name: "Version and branch status" });
+    expect(dlg.textContent).toContain("Main");
+    expect(dlg.textContent).not.toContain("Experimental");
   });
 });

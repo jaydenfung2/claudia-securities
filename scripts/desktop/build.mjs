@@ -44,7 +44,7 @@ if (process.platform === "darwin" && !native) {
 // The public key lets the built app check updates. It is not secret.
 // With the private key available as well, the build also makes signed update files.
 let signing = false;
-const env = { ...process.env };
+const env = { ...process.env, CLAUDIA_BUILD_CHANNEL: experimental ? "experimental" : "stable" };
 if (experimental) {
   console.log("Building experimental desktop app (separate ID, green EXP icon, updater disabled).");
 } else if (existsSync(pubkeyFile)) {

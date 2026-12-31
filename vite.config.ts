@@ -6,6 +6,7 @@ import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import type { Plugin, ProxyOptions } from "vite";
+import { resolveGitBranch } from "./shared/build/channel";
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -75,7 +76,7 @@ function makeGitInfo(): GitBuildInfo {
       aheadOfMain: [{ sha: "exp1234", date: "2026-12-31", subject: "feat: sample experimental commit" }],
     };
   }
-  const branch = runGit("git rev-parse --abbrev-ref HEAD") || "unknown";
+  const branch = resolveGitBranch(runGit("git rev-parse --abbrev-ref HEAD"), process.env);
   const commit = runGit("git rev-parse --short HEAD") || "nogit";
   let mainRef: string | null = null;
   let mainCommit = runGit("git rev-parse --short main");
@@ -85,10 +86,14 @@ function makeGitInfo(): GitBuildInfo {
     mainCommit = runGit("git rev-parse --short origin/main");
     if (mainCommit) mainRef = "origin/main";
   }
+  const isStableChannel = process.env["CLAUDIA_BUILD_CHANNEL"] === "stable";
+  if (isStableChannel) {
+    return { branch: "main", commit, mainCommit: mainCommit ?? commit, aheadOfMain: [] };
+  }
   const aheadOfMain = mainRef
     ? parseGitLog(runGit(`git log ${mainRef}..HEAD --pretty=format:%h%x09%cs%x09%s -n 30`))
     : [];
-  return { branch, commit, mainCommit, aheadOfMain };
+  return { branch, commit, mainCommit: mainCommit ?? (branch === "main" ? commit : null), aheadOfMain };
 }
 
 // --- Dev proxy for outside sources (browser development only; the app uses its native layer) ---
