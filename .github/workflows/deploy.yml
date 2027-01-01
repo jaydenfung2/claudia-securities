@@ -40,6 +40,7 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
     steps:
       - name: Check Cloudflare secrets
         id: secrets
@@ -71,7 +72,7 @@ jobs:
 
       - name: Install
         if: steps.secrets.outputs.ready == 'true'
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Pick target
         if: steps.secrets.outputs.ready == 'true'
@@ -93,22 +94,47 @@ jobs:
         if: steps.secrets.outputs.ready == 'true'
         run: node scripts/check-deploy-config.mjs "$TARGET_ENV"
 
-      - name: Test
+      - name: Test & Build (parallel)
         if: steps.secrets.outputs.ready == 'true'
-        run: npm test
+        run: |
+          set -euo pipefail
+          test_log="$RUNNER_TEMP/ci-test.log"
+          build_log="$RUNNER_TEMP/ci-build.log"
+
+          npm test >"$test_log" 2>&1 &
+          test_pid=$!
+
+          (
+            set -e
+            if [ -n "$TARGET_ENV" ]; then
+              CLAUDIA_BUILD_CHANNEL="$BUILD_CHANNEL" CLOUDFLARE_ENV="$TARGET_ENV" npm run build
+            else
+              CLAUDIA_BUILD_CHANNEL="$BUILD_CHANNEL" npm run build
+            fi
+            node scripts/verify-release-metadata.mjs --channel "$BUILD_CHANNEL" --dir dist/client
+          ) >"$build_log" 2>&1 &
+          build_pid=$!
+
+          test_rc=0
+          wait "$test_pid" || test_rc=$?
+          build_rc=0
+          wait "$build_pid" || build_rc=$?
+
+          echo "::group::Test output"
+          cat "$test_log"
+          echo "::endgroup::"
+          echo "::group::Build & metadata verification output"
+          cat "$build_log"
+          echo "::endgroup::"
+
+          if [ "$test_rc" -ne 0 ] || [ "$build_rc" -ne 0 ]; then
+            echo "::error::Parallel Test ($test_rc) or Build ($build_rc) failed."
+            exit 1
+          fi
 
       - name: Apply database migrations
         if: steps.secrets.outputs.ready == 'true'
         run: npm run "$MIGRATE"
-
-      - name: Build
-        if: steps.secrets.outputs.ready == 'true'
-        run: |
-          if [ -n "$TARGET_ENV" ]; then CLAUDIA_BUILD_CHANNEL="$BUILD_CHANNEL" CLOUDFLARE_ENV="$TARGET_ENV" npm run build; else CLAUDIA_BUILD_CHANNEL="$BUILD_CHANNEL" npm run build; fi
-
-      - name: Verify release bundle metadata
-        if: steps.secrets.outputs.ready == 'true'
-        run: node scripts/verify-release-metadata.mjs --channel "$BUILD_CHANNEL" --dir dist/client
 
       # The build output already names the right Worker, so deploy without CLOUDFLARE_ENV.
       - name: Deploy

@@ -481,6 +481,7 @@ export default defineConfig({
           globals: true,
           environment: "node",
           pool: "threads",
+          isolate: false,
           include: ["{shell,shared,features,core,worker,scripts}/**/*.test.ts"],
           exclude: DOM_TS_TESTS,
         },

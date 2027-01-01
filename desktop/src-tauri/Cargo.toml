@@ -39,7 +39,7 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-codegen-units = 1
+codegen-units = 4
 lto = "thin"
 opt-level = "z"
 panic = "abort"
