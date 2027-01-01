@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { mountCrudResource } from "../../../worker/db/crud";
+import { ApiError } from "../../../worker/errors";
 import type { AppEnv } from "../../../worker/types";
 import { RISK_LIMIT_METRICS, RISK_LIMIT_METRIC_ORDER, type RiskLimit, type RiskLimitMetric, type RiskLimitSeverity } from "./types";
 
@@ -110,6 +111,20 @@ mountCrudResource(riskApp, {
   createConflictMessage: (body) => `A risk limit named "${body.name}" already exists.`,
   patch: {
     schema: patchSchema,
+    validate: (before, body) => {
+      const effectiveMetric = body.metric ?? before.metric;
+      const effectiveThreshold = body.threshold ?? before.threshold;
+      const meta = RISK_LIMIT_METRICS[effectiveMetric];
+      if (!Number.isFinite(effectiveThreshold) || effectiveThreshold < -100 || effectiveThreshold > 10_000) {
+        throw new ApiError("bad_request", "Threshold must be between -100 and 10,000.");
+      }
+      if (!meta.allowNegative && effectiveThreshold < 0) {
+        throw new ApiError("bad_request", `${meta.label} threshold cannot be negative.`);
+      }
+      if (!meta.allowZero && !meta.allowNegative && effectiveThreshold <= 0) {
+        throw new ApiError("bad_request", `${meta.label} threshold must be above zero.`);
+      }
+    },
     toSet: (body) => {
       const set: Record<string, string | number | null> = {};
       if (body.name !== undefined) set["name"] = body.name;

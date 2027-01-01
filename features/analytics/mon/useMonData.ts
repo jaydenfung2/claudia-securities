@@ -102,13 +102,16 @@ export function useMonData(symbols: readonly string[]): { rows: MonRow[]; loadin
     void Promise.all(
       list.map(async (symbol): Promise<LoadedTicker> => {
         try {
-          const [listings, fbQuote] = await Promise.all([
-            api.get<Listing[]>(`/api/listings/resolve/${encodeURIComponent(symbol)}`).catch(() => [] as Listing[]),
-            fetchCboeQuote(symbol),
-          ]);
+          const listings = await api.get<Listing[]>(`/api/listings/resolve/${encodeURIComponent(symbol)}`).catch(() => [] as Listing[]);
           const listing = listings[0] ?? null;
-          if (!listing) return { symbol, listing: null, bars: [], fbQuote };
-          const bars = await loadBars(listing.listingId);
+          if (!listing) {
+            const fbQuote = await fetchCboeQuote(symbol);
+            return { symbol, listing: null, bars: [], fbQuote };
+          }
+          const [bars, fbQuote] = await Promise.all([
+            loadBars(listing.listingId),
+            fetchCboeQuote(listing.listingId),
+          ]);
           return { symbol, listing, bars, fbQuote };
         } catch {
           return { symbol, listing: null, bars: [], fbQuote: null };

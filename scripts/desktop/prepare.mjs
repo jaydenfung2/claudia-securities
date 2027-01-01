@@ -11,7 +11,11 @@ if (!existsSync(vite)) {
   console.error("Vite is not installed. Run npm ci first.");
   process.exit(1);
 }
-const build = spawnSync(process.execPath, [vite, "build"], { cwd: root, stdio: "inherit" });
+const build = spawnSync(process.execPath, [vite, "build"], {
+  cwd: root,
+  stdio: "inherit",
+  env: { ...process.env, CLAUDIA_DESKTOP_CLIENT_ONLY: "1" },
+});
 if (build.status !== 0) process.exit(build.status ?? 1);
 
 const client = join(root, "dist", "client");

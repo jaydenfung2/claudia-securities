@@ -111,7 +111,7 @@ describe("PORT dashboard", () => {
     expect(within(kpi).getByText("Short Proceeds")).toBeTruthy();
     expect(within(kpi).getByText("£9,200.00")).toBeTruthy(); // 10000 - 10*100*0.8
     expect(within(kpi).getByText("£200.00")).toBeTruthy(); // 5*50*0.8 segregated short proceeds
-    expect(status.rows).toBe(2);
+    await waitFor(() => expect(status.rows).toBe(2));
 
     const msftRow = screen.getByRole("button", { name: "MSFT" }).closest("tr")!;
     await userEvent.click(within(msftRow).getByRole("button", { name: "Close" }));

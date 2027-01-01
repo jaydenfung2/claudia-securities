@@ -1,7 +1,7 @@
 // Gathers migrations into root migrations/: core first, then features by locked sequence.
 // Files are prefixed so wrangler (which sorts by filename) applies them in order.
 // /migrations/ is git-ignored, so LOCKED_KEYS guarantees identical numbering on fresh CI checkouts.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -89,7 +89,6 @@ if (existsSync(featuresDir)) {
   }
 }
 
-rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 let nextSeq = maxExisting + 1;
@@ -103,9 +102,30 @@ for (const { name, dir } of sources) {
 }
 planned.sort((a, b) => a.seq - b.seq);
 
+const plannedNames = new Set(planned.map((item) => `${String(item.seq).padStart(4, "0")}_${item.key}`));
+let removed = 0;
+for (const file of sqlFiles(out)) {
+  if (!plannedNames.has(file)) {
+    rmSync(join(out, file), { force: true });
+    removed++;
+  }
+}
+
+let updated = 0;
+let unchanged = 0;
 for (const item of planned) {
   const target = `${String(item.seq).padStart(4, "0")}_${item.key}`;
-  cpSync(item.src, join(out, target));
+  const targetPath = join(out, target);
+  if (existsSync(targetPath)) {
+    const srcBuf = readFileSync(item.src);
+    const dstBuf = readFileSync(targetPath);
+    if (srcBuf.equals(dstBuf)) {
+      unchanged++;
+      continue;
+    }
+  }
+  cpSync(item.src, targetPath);
+  updated++;
   console.log(`${item.label} -> migrations/${target}`);
 }
-console.log(`Gathered ${planned.length} migration(s).`);
+console.log(`Gathered ${planned.length} migration(s) (${updated} updated, ${unchanged} unchanged${removed ? `, ${removed} removed` : ""}).`);

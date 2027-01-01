@@ -228,5 +228,35 @@ describe("RISK API (/api/risk/limits)", () => {
       env,
     );
     expect(negCap.status).toBe(400);
+
+    // PATCH omitting metric still validates threshold against existing metric rules
+    const ddBody = (await dd.json()) as { limit: RiskLimit };
+    const negPatch = await app.request(
+      `/api/risk/limits/${ddBody.limit.limitId}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          version: ddBody.limit.version,
+          threshold: -1,
+        }),
+      },
+      env,
+    );
+    expect(negPatch.status).toBe(400);
+
+    const zeroPatch = await app.request(
+      `/api/risk/limits/${ddBody.limit.limitId}`,
+      {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          version: ddBody.limit.version,
+          threshold: 0,
+        }),
+      },
+      env,
+    );
+    expect(zeroPatch.status).toBe(400);
   });
 });

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { newId, parseBody } from "../../../core/api/http";
-import { versionedUpdate, writeWithAudit } from "../../../worker/db/audit";
+import { rejectCreatedBy, versionedUpdate, writeWithAudit } from "../../../worker/db/audit";
 import { ApiError } from "../../../worker/errors";
 import type { AppEnv } from "../../../worker/types";
 import { matchesNoteQuery, normalizeSymbols, normalizeTags, parseJsonStringArray } from "./notesLib";
@@ -89,6 +89,7 @@ async function readOptionalVersion(req: Request): Promise<number | undefined> {
   } catch {
     throw new ApiError("bad_request", "Invalid JSON body.");
   }
+  rejectCreatedBy(json);
   const parsed = versionOnlySchema.safeParse(json);
   if (!parsed.success) {
     throw new ApiError("bad_request", parsed.error.issues[0]?.message ?? "Invalid request body.");

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { newId, parseBody } from "../../../core/api/http";
+import { isIsoDate } from "../../../core/api/trades";
 import { auditStatement, versionedUpdate, writeWithAudit } from "../../../worker/db/audit";
 import { ApiError } from "../../../worker/errors";
 import type { AppEnv } from "../../../worker/types";
@@ -48,7 +49,7 @@ function toJson(r: CalEventRow): CustomCalEvent {
   };
 }
 
-const isoDateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD date format.");
+const isoDateField = z.string().trim().refine(isIsoDate, "Use a real date as YYYY-MM-DD.");
 
 const optionalText = (max: number) =>
   z
@@ -100,12 +101,12 @@ calApp.get("/events", async (c) => {
   const binds: string[] = [];
 
   if (from) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new ApiError("bad_request", "from must be YYYY-MM-DD.");
+    if (!isIsoDate(from)) throw new ApiError("bad_request", "from must be a real date as YYYY-MM-DD.");
     clauses.push("e.event_date >= ?");
     binds.push(from);
   }
   if (to) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new ApiError("bad_request", "to must be YYYY-MM-DD.");
+    if (!isIsoDate(to)) throw new ApiError("bad_request", "to must be a real date as YYYY-MM-DD.");
     clauses.push("e.event_date <= ?");
     binds.push(to);
   }

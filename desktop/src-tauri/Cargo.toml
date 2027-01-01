@@ -1,6 +1,6 @@
 [package]
 name = "claudia-securities"
-version = "4.3.5"
+version = "4.3.6"
 description = "Claudia Securities desktop app"
 edition = "2021"
 rust-version = "1.77"
@@ -40,7 +40,14 @@ debug = false
 
 [profile.release]
 codegen-units = 1
-lto = true
+lto = "thin"
 opt-level = "z"
 panic = "abort"
 strip = true
+
+[profile.release-experimental]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+opt-level = 2

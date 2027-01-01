@@ -6,21 +6,24 @@ import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
 import type { Plugin, ProxyOptions } from "vite";
-import { resolveGitBranch } from "./shared/build/channel";
+import { resolveGitBranch } from "./shared/build/channel.ts";
 
 const r = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 // Vitest sets VITEST; the Cloudflare plugin must not start a Worker runtime for tests.
 const underVitest = !!process.env["VITEST"];
+const desktopClientOnly = process.env["CLAUDIA_DESKTOP_CLIENT_ONLY"] === "1";
 
 // Identifies this build: git short sha plus build time. Open windows compare it with /api/meta.
-function makeBuildId(): string {
+function makeBuildId(gitCommit?: string): string {
   if (underVitest) return "test-build";
-  let sha = "nogit";
-  try {
-    sha = execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || sha;
-  } catch {
-    // Not a git checkout: keep the fallback.
+  let sha = gitCommit && gitCommit !== "" ? gitCommit : "nogit";
+  if (sha === "nogit") {
+    try {
+      sha = execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || sha;
+    } catch {
+      // Not a git checkout: keep the fallback.
+    }
   }
   return `${sha}-${new Date().toISOString().replace(/[-:]/g, "").slice(0, 13)}`;
 }
@@ -380,18 +383,61 @@ function yahooDevProxy(): Plugin {
   };
 }
 
-const runtimeVars = { ...devVars(), ...process.env };
+const runtimeVars = underVitest ? {} : { ...devVars(), ...process.env };
+const gitInfo = makeGitInfo();
+
+const clientRolldownOptions = {
+  output: {
+    codeSplitting: {
+      groups: [
+        { name: "vendor-dockview", test: /node_modules[\\/]dockview/ },
+        { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)/ },
+        { name: "vendor-state", test: /node_modules[\\/]zustand/ },
+      ],
+    },
+  },
+};
+
+const DOM_TS_TESTS = [
+  "shell/platform.test.ts",
+  "shell/auth/logout.test.ts",
+  "shell/commandBar/execute.test.ts",
+  "shell/popout/syncChannel.test.ts",
+  "shell/windows/layoutSync.test.ts",
+  "shared/api/connectivity.test.ts",
+  "shared/local/client.test.ts",
+  "shared/local/directory.test.ts",
+  "shared/local/localdata.test.ts",
+  "shared/local/routes.test.ts",
+  "shared/local/sync.test.ts",
+  "shared/market/priceStore.test.ts",
+  "shared/platform/native.test.ts",
+  "shared/theme/themes.test.ts",
+  "features/analytics/report/tests/report.test.ts",
+  "worker/desktop.test.ts",
+];
 
 export default defineConfig({
   define: {
-    __BUILD_ID__: JSON.stringify(makeBuildId()),
+    __BUILD_ID__: JSON.stringify(makeBuildId(gitInfo.commit)),
     __APP_VERSION__: JSON.stringify(readPackageVersion()),
-    __GIT_INFO__: JSON.stringify(makeGitInfo()),
+    __GIT_INFO__: JSON.stringify(gitInfo),
     __DEV_HAS_FRED__: JSON.stringify(Boolean(runtimeVars["FRED_API_KEY"])),
+    __DEV_HAS_TWELVEDATA__: JSON.stringify(Boolean(runtimeVars["TWELVE_DATA_API_KEY"])),
   },
   root: "shell",
   publicDir: false,
-  plugins: [react(), desktopUiDev(), nasdaqDevProxy(), yahooDevProxy(), ...(underVitest ? [] : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })])],
+  plugins: underVitest
+    ? [react()]
+    : [
+        react(),
+        desktopUiDev(),
+        nasdaqDevProxy(),
+        yahooDevProxy(),
+        ...(desktopClientOnly
+          ? []
+          : [cloudflare({ configPath: r("./wrangler.jsonc"), persistState: { path: r("./.wrangler/state") } })]),
+      ],
   resolve: {
     alias: {
       "@shared": r("./shared"),
@@ -399,29 +445,46 @@ export default defineConfig({
       "@features": r("./features"),
     },
   },
-  server: { proxy: externalProxy() },
-  build: { outDir: r("./dist"), emptyOutDir: true },
-  environments: {
-    client: {
-      build: {
-        rolldownOptions: {
-          output: {
-            codeSplitting: {
-              groups: [
-                { name: "vendor-dockview", test: /node_modules[\\/]dockview/ },
-                { name: "vendor-react", test: /node_modules[\\/](react|react-dom|scheduler)/ },
-                { name: "vendor-state", test: /node_modules[\\/]zustand/ },
-              ],
-            },
+  server: underVitest ? undefined : { proxy: externalProxy() },
+  build: desktopClientOnly
+    ? { outDir: r("./dist/client"), emptyOutDir: true, rolldownOptions: clientRolldownOptions }
+    : { outDir: r("./dist"), emptyOutDir: true },
+  environments: desktopClientOnly
+    ? undefined
+    : {
+        client: {
+          build: {
+            rolldownOptions: clientRolldownOptions,
           },
         },
       },
-    },
-  },
   test: {
     root: ".",
     globals: true,
-    environment: "jsdom",
-    include: ["{shell,shared,features,core,worker,scripts}/**/*.test.{ts,tsx}"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "dom",
+          root: ".",
+          globals: true,
+          environment: "jsdom",
+          pool: "threads",
+          include: ["{shell,shared,features,core,worker,scripts}/**/*.test.tsx", ...DOM_TS_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "node",
+          root: ".",
+          globals: true,
+          environment: "node",
+          pool: "threads",
+          include: ["{shell,shared,features,core,worker,scripts}/**/*.test.ts"],
+          exclude: DOM_TS_TESTS,
+        },
+      },
+    ],
   },
 });

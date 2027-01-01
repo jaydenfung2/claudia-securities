@@ -91,6 +91,7 @@ export interface Platform {
 }
 
 declare const __DEV_HAS_FRED__: boolean | undefined;
+declare const __DEV_HAS_TWELVEDATA__: boolean | undefined;
 
 /** Browser implementation, for local development (`npm run dev`). Outside sources go through the Vite proxy at /ext/<source>. */
 export const webPlatform: Platform = {
@@ -122,7 +123,10 @@ export const webPlatform: Platform = {
     return { status: res.status, body: await res.text(), contentType: res.headers.get("Content-Type") };
   },
   async externalStatus() {
-    return { twelvedata: true, fred: typeof __DEV_HAS_FRED__ !== "undefined" ? __DEV_HAS_FRED__ : false };
+    return {
+      twelvedata: typeof __DEV_HAS_TWELVEDATA__ !== "undefined" ? __DEV_HAS_TWELVEDATA__ : false,
+      fred: typeof __DEV_HAS_FRED__ !== "undefined" ? __DEV_HAS_FRED__ : false,
+    };
   },
   async setContactEmail() {
     // The dev proxy uses DEV_USER_EMAIL from .dev.vars.

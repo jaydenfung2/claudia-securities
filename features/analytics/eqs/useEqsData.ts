@@ -65,7 +65,7 @@ async function fetchSymbolData(meta: EquityMeta): Promise<LoadedSymbol> {
 
   const listingId = meta.listingId ?? listing?.listingId ?? null;
   if (!listingId) {
-    const fbQuote = await fetchCboeQuote(meta.symbol);
+    const fbQuote = await fetchCboeQuote(meta.exchange ? `${meta.exchange}:${meta.symbol}` : meta.symbol);
     const item: LoadedSymbol = { meta, listing, fa: null, bars: [], fbQuote };
     symbolCache.set(meta.symbol, { at: Date.now(), item });
     return item;

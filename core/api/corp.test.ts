@@ -94,4 +94,18 @@ describe("core /api/corp", () => {
       { portfolioId: "pf_main", date: "2026-12-19", nav: "1015000", cash: "110000" },
     ]);
   });
+
+  it("rejects impossible calendar dates", async () => {
+    const badAction = await call("POST", "/api/corp/actions", {
+      as: "pm",
+      body: { securityId: "s_nvda", type: "dividend", effectiveDate: "2026-02-31", ratioOrAmount: "0.25" },
+    });
+    expect(badAction.status).toBe(400);
+
+    const badNav = await call("PUT", "/api/corp/nav", {
+      as: "pm",
+      body: { portfolioId: "pf_main", date: "2026-02-31", nav: "1000000", cash: "120000" },
+    });
+    expect(badNav.status).toBe(400);
+  });
 });

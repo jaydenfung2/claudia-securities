@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { newId, parseBody } from "../../../core/api/http";
+import { isIsoDate } from "../../../core/api/trades";
 import { auditStatement, versionedUpdate, writeWithAudit } from "../../../worker/db/audit";
 import { ApiError } from "../../../worker/errors";
 import type { AppEnv } from "../../../worker/types";
@@ -113,7 +114,7 @@ const snapshotSchema = z.strictObject({
   capturedAt: z.string().trim().min(1).max(40),
 });
 
-const dateField = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.");
+const dateField = z.string().trim().refine(isIsoDate, "Use a real date as YYYY-MM-DD.");
 
 const createMemoSchema = z.strictObject({
   symbol: symbolField,

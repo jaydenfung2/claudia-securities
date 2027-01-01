@@ -33,7 +33,7 @@ function normalizeUsSymbol(raw: string): string | null {
     const suffix = parts.at(-1) ?? "";
     if (NON_US_SUFFIXES.has(suffix) || suffix.length !== 1) return null;
   }
-  if (!/^[A-Z0-9.-]{1,10}$/.test(base)) return null;
+  if (!/^[A-Z]{1,5}(?:[.-][A-Z]{1,2})?$/.test(base)) return null;
   return base;
 }
 

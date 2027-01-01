@@ -115,13 +115,19 @@ function checkForUpdate(repoDir) {
   };
 }
 
+function resolveRepoBuiltDir(repoDir) {
+  const fastDir = join(repoDir, "desktop", "src-tauri", "target", "release-experimental");
+  if (existsSync(join(fastDir, appExeName))) return fastDir;
+  return join(repoDir, "desktop", "src-tauri", "target", "release");
+}
+
 /**
  * Installs a matching pre-built or staged experimental binary immediately without running
  * a full Cargo rebuild. Returns true if the update was installed cleanly.
  */
 function tryFastInstall(repoDir, status) {
   if (status.remoteAhead) return false;
-  const repoBuiltDir = join(repoDir, "desktop", "src-tauri", "target", "release");
+  const repoBuiltDir = resolveRepoBuiltDir(repoDir);
   const repoBuiltExe = join(repoBuiltDir, appExeName);
   const repoBuiltStampPath = join(repoBuiltDir, ".experimental-build-stamp.json");
 
@@ -182,7 +188,7 @@ function performUpdate(repoDir, status) {
   }
 
   mkdirSync(installDir, { recursive: true });
-  const repoBuiltDir = join(repoDir, "desktop", "src-tauri", "target", "release");
+  const repoBuiltDir = resolveRepoBuiltDir(repoDir);
   const builtExe = join(repoBuiltDir, appExeName);
   const repoBuiltStampPath = join(repoBuiltDir, ".experimental-build-stamp.json");
   if (!existsSync(builtExe)) {

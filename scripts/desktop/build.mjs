@@ -23,7 +23,7 @@ const args = noBundle ? ["build", "--no-bundle"] : ["build", "--bundles", bundle
 if (experimental) {
   args.push("--config", join(srcTauri, "tauri.experimental.conf.json"));
 }
-let targetDir = "release";
+let targetDir = experimental ? "release-experimental" : "release";
 
 if (process.platform === "darwin" && !native) {
   const need = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
@@ -39,7 +39,7 @@ if (process.platform === "darwin" && !native) {
     process.exit(1);
   }
   args.push("--target", "universal-apple-darwin");
-  targetDir = join("universal-apple-darwin", "release");
+  targetDir = join("universal-apple-darwin", experimental ? "release-experimental" : "release");
 }
 
 // The public key lets the built app check updates. It is not secret.
@@ -71,6 +71,8 @@ if (experimental) {
 }
 if (!experimental) {
   console.log(signing ? "Signing update files with the update key." : "Building without update files (no update key found).");
+} else {
+  args.push("--", "--profile", "release-experimental");
 }
 
 const result = tauri(args, { cwd: desktopDir, env });

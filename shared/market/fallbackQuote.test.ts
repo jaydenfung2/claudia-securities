@@ -43,6 +43,8 @@ describe("Cboe fallback quote", () => {
       openExternal: vi.fn(),
     });
     expect(await fetchCboeQuote("AZN.L")).toBeNull();
+    expect(await fetchCboeQuote("KOZ1")).toBeNull();
+    expect(await fetchCboeQuote("XFRA:KOZ1")).toBeNull();
     expect(ext).not.toHaveBeenCalled();
 
     const first = await fetchCboeQuote("AAPL");

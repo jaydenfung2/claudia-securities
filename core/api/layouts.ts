@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { auditStatement } from "../../worker/db/audit";
+import { safeJsonParse } from "../../worker/db/crud";
 import { ApiError, conflictError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
 import { parseBody } from "./http";
@@ -34,7 +35,7 @@ interface LayoutRow {
   updated_at: string;
 }
 
-const auditShape = (r: LayoutRow) => ({ name: r.name, version: r.version, body: JSON.parse(r.body) as unknown, updatedAt: r.updated_at });
+const auditShape = (r: LayoutRow) => ({ name: r.name, version: r.version, body: safeJsonParse<Record<string, unknown>>(r.body, {}), updatedAt: r.updated_at });
 
 async function load(db: D1Database, userId: string, name: string): Promise<LayoutRow | null> {
   return db
@@ -60,7 +61,7 @@ layoutsApp.get("/:name", async (c) => {
   const name = normaliseName(c.req.param("name"));
   const row = await load(c.env.DB, c.var.user.userId, name);
   if (!row) throw new ApiError("not_found", "No such layout.");
-  return c.json({ name: row.name, version: row.version, body: JSON.parse(row.body) as unknown, updatedAt: row.updated_at });
+  return c.json({ name: row.name, version: row.version, body: safeJsonParse<Record<string, unknown>>(row.body, {}), updatedAt: row.updated_at });
 });
 
 // PUT /api/layouts/:name  (upsert; 409 when the client's updatedAt is older than the stored row)

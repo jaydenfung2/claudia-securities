@@ -184,19 +184,18 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
   const securityIds = useMemo(() => activePositions.map((p) => p.securityId), [activePositions]);
   const prices = usePrices(securityIds);
 
-  const missingQuoteKey = useMemo(
-    () =>
-      activePositions
-        .filter((p) => {
-          const q = prices.quotes[p.securityId];
-          const px = q ? Number(q.price) : NaN;
-          return !Number.isFinite(px) || px <= 0;
-        })
-        .map((p) => p.symbol.toUpperCase())
-        .sort()
-        .join("|"),
-    [activePositions, prices.quotes],
-  );
+  const missingQuoteKey = useMemo(() => {
+    if (!prices.loaded) return "";
+    return activePositions
+      .filter((p) => {
+        const q = prices.quotes[p.securityId];
+        const px = q ? Number(q.price) : NaN;
+        return !Number.isFinite(px) || px <= 0;
+      })
+      .map((p) => `${p.exchange.toUpperCase()}:${p.symbol.toUpperCase()}`)
+      .sort()
+      .join("|");
+  }, [activePositions, prices.loaded, prices.quotes]);
 
   const [cboeQuotes, setCboeQuotes] = useState<Record<string, number>>({});
 
@@ -205,17 +204,18 @@ export function useRiskData(lookbackDays = 252): RiskDataResult {
       setCboeQuotes({});
       return;
     }
-    const symbols = [...new Set(missingQuoteKey.split("|").filter(Boolean))];
+    const entries = [...new Set(missingQuoteKey.split("|").filter(Boolean))];
     let cancelled = false;
     void Promise.all(
-      symbols.map(async (sym) => {
-        const cq = await fetchCboeQuote(sym).catch(() => null);
+      entries.map(async (listingId) => {
+        const sym = listingId.split(":").at(-1) ?? listingId;
+        const cq = await fetchCboeQuote(listingId).catch(() => null);
         return [sym, cq && cq.price > 0 ? cq.price : null] as const;
       }),
-    ).then((entries) => {
+    ).then((pairs) => {
       if (cancelled) return;
       const next: Record<string, number> = {};
-      for (const [sym, px] of entries) {
+      for (const [sym, px] of pairs) {
         if (px !== null) next[sym] = px;
       }
       setCboeQuotes(next);

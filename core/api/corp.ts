@@ -5,6 +5,7 @@ import { auditStatement, writeWithAudit } from "../../worker/db/audit";
 import { ApiError } from "../../worker/errors";
 import type { AppEnv } from "../../worker/types";
 import { newId, parseBody } from "./http";
+import { isIsoDate } from "./trades";
 
 export interface CorporateActionDto {
   actionId: string;
@@ -86,20 +87,20 @@ function toNavDto(r: NavRow): NavEntryDto {
   };
 }
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const POSITIVE_DECIMAL = /^(?:0\.\d*[1-9]\d*|[1-9]\d*(?:\.\d+)?)$/;
 const NON_NEGATIVE_DECIMAL = /^(?:0(?:\.0+)?|0\.\d*[1-9]\d*|[1-9]\d*(?:\.\d+)?)$/;
+const isoDateField = z.string().trim().refine(isIsoDate, "Use a real date as YYYY-MM-DD.");
 
 const createActionSchema = z.strictObject({
   securityId: z.string().trim().min(1).max(64),
   type: z.enum(["split", "dividend", "ticker_change"]),
-  effectiveDate: z.string().trim().regex(ISO_DATE, "Use YYYY-MM-DD date format."),
+  effectiveDate: isoDateField,
   ratioOrAmount: z.string().trim().regex(POSITIVE_DECIMAL, "Must be a positive decimal string."),
 });
 
 const putNavSchema = z.strictObject({
   portfolioId: z.string().trim().min(1).max(64),
-  date: z.string().trim().regex(ISO_DATE, "Use YYYY-MM-DD date format."),
+  date: isoDateField,
   nav: z.string().trim().regex(POSITIVE_DECIMAL, "NAV must be a positive decimal string."),
   cash: z.string().trim().regex(NON_NEGATIVE_DECIMAL, "Cash must be a non-negative decimal string."),
 });

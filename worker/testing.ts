@@ -39,14 +39,15 @@ class FakeStatement {
   }
 }
 
-export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
-  // A new database means a new world: forget users cached from an earlier test database.
-  clearUserCache();
-  const raw = new DatabaseSync(":memory:");
+let cachedMigrationsSql: string | null = null;
+
+function loadMigrationsSql(): string {
+  if (cachedMigrationsSql !== null) return cachedMigrationsSql;
+  const parts: string[] = [];
   // The real core migrations, then feature migrations in deterministic order (matching gather-migrations.mjs).
   const coreDir = resolve(import.meta.dirname, "../core/migrations");
   for (const file of readdirSync(coreDir).filter((f) => f.endsWith(".sql")).sort()) {
-    raw.exec(readFileSync(resolve(coreDir, file), "utf8"));
+    parts.push(readFileSync(resolve(coreDir, file), "utf8"));
   }
   const featuresDir = resolve(import.meta.dirname, "../features");
   if (existsSync(featuresDir)) {
@@ -56,11 +57,20 @@ export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
         const mdir = resolve(groupDir, feat, "migrations");
         if (!existsSync(mdir)) continue;
         for (const file of readdirSync(mdir).filter((f) => f.endsWith(".sql")).sort()) {
-          raw.exec(readFileSync(resolve(mdir, file), "utf8"));
+          parts.push(readFileSync(resolve(mdir, file), "utf8"));
         }
       }
     }
   }
+  cachedMigrationsSql = parts.join("\n;\n");
+  return cachedMigrationsSql;
+}
+
+export function createFakeD1(): { d1: D1Database; raw: DatabaseSync } {
+  // A new database means a new world: forget users cached from an earlier test database.
+  clearUserCache();
+  const raw = new DatabaseSync(":memory:");
+  raw.exec(loadMigrationsSql());
   const d1 = {
     prepare: (sql: string) => new FakeStatement(raw, sql),
     async batch(stmts: FakeStatement[]) {
