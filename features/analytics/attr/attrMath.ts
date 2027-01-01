@@ -1,4 +1,7 @@
+import type { Bar, FxRate, Quote, Trade } from "@shared/api";
 import { mean } from "@shared/math/linalg";
+import { effectiveBookedTrades } from "@shared/portfolio/valuation";
+import { decomposeHoldingPnl, fixedFxToGbp } from "@features/analytics/pnl/pnlMath";
 import type {
   BrinsonInput,
   BrinsonResult,
@@ -433,6 +436,292 @@ export function computeRollingMetrics(curve: readonly CurvePoint[], windowDays: 
     const volPct = std * Math.sqrt(TRADING_DAYS_PER_YEAR) * 100;
     const sharpe = std > 0 ? (mean(slice) / std) * Math.sqrt(TRADING_DAYS_PER_YEAR) : 0;
     out.push({ date: rets[i]!.date, volPct, sharpe });
+  }
+  return out;
+}
+
+const EPS = 1e-10;
+
+function lastBarAtOrBefore(bars: readonly Bar[] | undefined, date: string): Bar | null {
+  if (!bars || bars.length === 0) return null;
+  let lo = 0;
+  let hi = bars.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((bars[mid]?.date ?? "") <= date) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? bars[ans]! : null;
+}
+
+/**
+ * Computes simple total return for a bar series strictly bounded to `[fromDate, toDate]`.
+ * Uses the last close strictly before `fromDate` as base (or the first bar in range if none exists).
+ */
+export function computeDateBoundedReturn(
+  bars: readonly Bar[],
+  fromDate: string,
+  toDate: string,
+): number {
+  const clean = bars
+    .filter((b) => Number.isFinite(b.close) && b.close > 0)
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (clean.length === 0) return 0;
+  const lo = fromDate <= toDate ? fromDate : toDate;
+  const hi = fromDate <= toDate ? toDate : fromDate;
+
+  let baseBar: Bar | null = null;
+  let firstInRange: Bar | null = null;
+  let endBar: Bar | null = null;
+  for (const b of clean) {
+    if (b.date < lo) {
+      baseBar = b;
+    } else if (b.date <= hi) {
+      if (!firstInRange) firstInRange = b;
+      endBar = b;
+    } else {
+      break;
+    }
+  }
+  const startBar = baseBar ?? firstInRange;
+  if (!startBar || !endBar || startBar === endBar || startBar.close <= 0) return 0;
+  return endBar.close / startBar.close - 1;
+}
+
+export interface TradeAwareBrinsonGroupInput {
+  trades: readonly Trade[];
+  dates: readonly string[];
+  anchorPrevDate: string | null;
+  posBarsBySecId: Readonly<Record<string, readonly Bar[]>>;
+  /** FX history expressed as GBP per 1 foreign unit. */
+  fxBarsByCcy: Readonly<Record<string, readonly Bar[]>>;
+  liveQuotes?: Readonly<Record<string, Quote>>;
+  liveFx?: Readonly<Record<string, FxRate>>;
+  isLiveEnd: boolean;
+  groupKeyOf: (meta: { symbol: string; exchange: string; currency: string }) => string;
+}
+
+/**
+ * Builds Brinson portfolio groups `(group, wp, rp)` by replaying effective booked non-cash
+ * trades day-by-day across `dates` (open AND closed holdings). Entries are measured strictly
+ * from trade date and trade price, exits stop accruing after sale, and shorts keep exact sign.
+ */
+export function computeTradeAwareBrinsonGroups(
+  params: TradeAwareBrinsonGroupInput,
+): { group: string; wp: number; rp: number }[] {
+  const {
+    trades,
+    dates,
+    anchorPrevDate,
+    posBarsBySecId,
+    fxBarsByCcy,
+    liveQuotes = {},
+    liveFx = {},
+    isLiveEnd,
+    groupKeyOf,
+  } = params;
+
+  if (dates.length === 0) return [];
+  const windowDates = [...dates].sort();
+  const firstWinDate = windowDates[0]!;
+  const lastWinDate = windowDates[windowDates.length - 1]!;
+
+  const booked = effectiveBookedTrades(trades).filter(
+    (t) => t.exchange.trim().toUpperCase() !== "CASH" && t.tradeDate <= lastWinDate,
+  );
+  if (booked.length === 0) return [];
+
+  const secMeta = new Map<
+    string,
+    { securityId: string; symbol: string; exchange: string; currency: string; trades: Trade[] }
+  >();
+  for (const t of booked) {
+    const existing = secMeta.get(t.securityId);
+    if (existing) existing.trades.push(t);
+    else {
+      secMeta.set(t.securityId, {
+        securityId: t.securityId,
+        symbol: t.symbol.trim().toUpperCase(),
+        exchange: t.exchange.trim().toUpperCase(),
+        currency: t.currency.trim().toUpperCase(),
+        trades: [t],
+      });
+    }
+  }
+
+  const cleanPosBars: Record<string, Bar[]> = {};
+  for (const [secId, bars] of Object.entries(posBarsBySecId)) {
+    cleanPosBars[secId] = bars
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+  const cleanFxBars: Record<string, Bar[]> = {};
+  for (const [ccy, bars] of Object.entries(fxBarsByCcy)) {
+    cleanFxBars[ccy.toUpperCase()] = bars
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  const resolveTradeFx = (t: Trade, ccy: string, fallback: number): number => {
+    const fixed = fixedFxToGbp(ccy);
+    if (fixed !== null) return fixed;
+    const tfx = t.fxRate ? Number(t.fxRate) : NaN;
+    if (Number.isFinite(tfx) && tfx > 0) return tfx;
+    return fallback > 0 ? fallback : 1;
+  };
+
+  const fxRateAt = (ccy: string, date: string, isLastDay: boolean): number => {
+    const upper = ccy.toUpperCase();
+    const fixed = fixedFxToGbp(upper);
+    if (fixed !== null) return fixed;
+    if (isLastDay && isLiveEnd && liveFx[upper]) {
+      const n = Number(liveFx[upper]!.rate);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const bar = lastBarAtOrBefore(cleanFxBars[upper], date);
+    if (bar && bar.close > 0) return bar.close;
+    const live = isLiveEnd && liveFx[upper] ? Number(liveFx[upper]!.rate) : NaN;
+    return Number.isFinite(live) && live > 0 ? live : 1;
+  };
+
+  const priceAt = (secId: string, date: string, fallbackPx: number, isLastDay: boolean): number => {
+    if (isLastDay && isLiveEnd && liveQuotes[secId]) {
+      const n = Number(liveQuotes[secId]!.price);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+    const bar = lastBarAtOrBefore(cleanPosBars[secId], date);
+    if (bar && bar.close > 0) return bar.close;
+    return fallbackPx > 0 ? fallbackPx : 1;
+  };
+
+  const groupStats = new Map<string, { dailyPnl: Map<string, number>; dailyCap: Map<string, number>; totalCap: number }>();
+  const record = (group: string, date: string, pnl: number, cap: number) => {
+    let gs = groupStats.get(group);
+    if (!gs) {
+      gs = { dailyPnl: new Map(), dailyCap: new Map(), totalCap: 0 };
+      groupStats.set(group, gs);
+    }
+    gs.dailyPnl.set(date, (gs.dailyPnl.get(date) ?? 0) + pnl);
+    gs.dailyCap.set(date, (gs.dailyCap.get(date) ?? 0) + cap);
+    gs.totalCap += cap;
+  };
+
+  for (const meta of secMeta.values()) {
+    const group = groupKeyOf({
+      symbol: meta.symbol,
+      exchange: meta.exchange,
+      currency: meta.currency,
+    });
+
+    let qty = 0;
+    let lastTradePx = 0;
+    let lastTradeFx = 1;
+    for (const t of meta.trades) {
+      if (t.tradeDate < firstWinDate) {
+        const dq = (t.side === "buy" || t.side === "cover" ? 1 : -1) * (Number(t.quantity) || 0);
+        qty += dq;
+        lastTradePx = Number(t.price) || lastTradePx;
+        lastTradeFx = resolveTradeFx(t, meta.currency, lastTradeFx);
+      }
+    }
+    if (Math.abs(qty) <= EPS) qty = 0;
+
+    let prevDate = anchorPrevDate;
+    for (let i = 0; i < windowDates.length; i++) {
+      const d = windowDates[i]!;
+      const isLastDay = i === windowDates.length - 1;
+      const dayTrades = meta.trades.filter((t) =>
+        prevDate === null ? t.tradeDate === d : t.tradeDate > prevDate && t.tradeDate <= d,
+      );
+
+      if (Math.abs(qty) <= EPS && dayTrades.length === 0) {
+        prevDate = d;
+        continue;
+      }
+
+      const pPrev = prevDate
+        ? priceAt(meta.securityId, prevDate, lastTradePx, false)
+        : (lastTradePx || priceAt(meta.securityId, d, 0, isLastDay));
+      const fxPrev = prevDate ? fxRateAt(meta.currency, prevDate, false) : lastTradeFx;
+      const pCur = priceAt(meta.securityId, d, pPrev, isLastDay);
+      const fxCur = fxRateAt(meta.currency, d, isLastDay);
+
+      const startCapGbp = Math.abs(qty) * pPrev * fxPrev;
+      let qCarry = qty;
+      let dayPnl = 0;
+      let openedCapGbp = 0;
+
+      for (const t of dayTrades) {
+        const tQty = Number(t.quantity) || 0;
+        const dq = (t.side === "buy" || t.side === "cover" ? 1 : -1) * tQty;
+        const pTr = Number(t.price) || pCur;
+        const fxTr = resolveTradeFx(t, meta.currency, fxCur);
+        lastTradePx = pTr;
+        lastTradeFx = fxTr;
+
+        const openSign = Math.abs(qCarry) <= EPS ? 0 : qCarry > 0 ? 1 : -1;
+        const deltaSign = dq > 0 ? 1 : -1;
+
+        if (openSign !== 0 && openSign !== deltaSign) {
+          const closing = Math.min(Math.abs(dq), Math.abs(qCarry));
+          const signedClosed = openSign * closing;
+          dayPnl += decomposeHoldingPnl(signedClosed, pPrev, pTr, fxPrev, fxTr).totalPnlGbp;
+          qCarry -= signedClosed;
+
+          const rem = Math.abs(dq) - closing;
+          if (rem > EPS) {
+            openedCapGbp += rem * pTr * fxTr;
+            dayPnl += decomposeHoldingPnl(deltaSign * rem, pTr, pCur, fxTr, fxCur).totalPnlGbp;
+          }
+        } else {
+          openedCapGbp += Math.abs(dq) * pTr * fxTr;
+          dayPnl += decomposeHoldingPnl(dq, pTr, pCur, fxTr, fxCur).totalPnlGbp;
+        }
+
+        qty += dq;
+        if (Math.abs(qty) <= EPS) qty = 0;
+      }
+
+      if (Math.abs(qCarry) > EPS) {
+        dayPnl += decomposeHoldingPnl(qCarry, pPrev, pCur, fxPrev, fxCur).totalPnlGbp;
+      }
+
+      const dayCap = startCapGbp + openedCapGbp;
+      if (dayCap > EPS) {
+        record(group, d, dayPnl, dayCap);
+      }
+
+      prevDate = d;
+    }
+  }
+
+  let sumCap = 0;
+  for (const gs of groupStats.values()) sumCap += gs.totalCap;
+  if (sumCap <= EPS) return [];
+
+  const out: { group: string; wp: number; rp: number }[] = [];
+  for (const [group, gs] of groupStats.entries()) {
+    if (gs.totalCap <= EPS) continue;
+    const dailyRets: number[] = [];
+    for (const d of windowDates) {
+      const cap = gs.dailyCap.get(d) ?? 0;
+      if (cap > EPS) {
+        dailyRets.push((gs.dailyPnl.get(d) ?? 0) / cap);
+      }
+    }
+    out.push({
+      group,
+      wp: gs.totalCap / sumCap,
+      rp: computeTwr(dailyRets),
+    });
   }
   return out;
 }

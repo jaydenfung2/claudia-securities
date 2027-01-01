@@ -5,13 +5,17 @@ import {
   useApi,
   usePortfolio,
   type Bar,
+  type FxRate,
   type HistoryResponse,
   type Listing,
   type Position,
+  type Quote,
   type Trade,
 } from "@shared/api";
-import { lastCloseAtOrBefore, usePrices } from "@shared/market";
+import { todayUk } from "@shared/format";
+import { fetchYahooChart, lastCloseAtOrBefore, usePrices } from "@shared/market";
 import { buildHistoricalPortfolioCurve, evaluatePortfolio } from "@shared/portfolio/valuation";
+import { computeDateBoundedReturn } from "./attrMath";
 import type { AttrBenchmark, CurvePoint, ExposurePoint } from "./types";
 
 export const RANGE_OPTIONS = ["1M", "3M", "6M", "YTD", "1Y", "ALL"] as const;
@@ -183,6 +187,13 @@ export interface AttrData {
   range: RangeKey;
   fromDate: string | null;
   toDate: string | null;
+  activeDates: string[];
+  anchorPrevDate: string | null;
+  posBars: Record<string, Bar[]>;
+  fxBars: Record<string, Bar[]>;
+  liveQuotes: Record<string, Quote>;
+  liveFx: Record<string, FxRate>;
+  isLiveEnd: boolean;
 }
 
 function rangeReturnFromBars(bars: readonly Bar[], range: RangeKey, customFrom?: string, customTo?: string): number {
@@ -343,10 +354,12 @@ export function useAttrData(options: { bench?: string; range?: string; from?: st
       fxCcys.map(async (ccy) => {
         try {
           const res = await api.get<HistoryResponse>(`/api/market/history/${encodeURIComponent(`FX:${ccy}GBP`)}`);
-          return [ccy, res.bars] as const;
+          if (res.bars.length > 0) return [ccy, res.bars] as const;
         } catch {
-          return [ccy, [] as Bar[]] as const;
+          // Fall through to Yahoo Finance FX history.
         }
+        const chart = await fetchYahooChart(`${ccy}GBP=X`, { range: "5y" });
+        return [ccy, chart?.bars ?? []] as const;
       }),
     );
 
@@ -517,15 +530,43 @@ export function useAttrData(options: { bench?: string; range?: string; from?: st
       portfolioCurve.push({ date: pt.date, value: pt.twrIndex });
     }
 
-    // 4. Benchmark blended curve and component returns
-    const benchDates = portfolioCurve.length > 0 ? portfolioCurve.map((p) => p.date) : dates;
+    const activeDates = portfolioCurve.map((p) => p.date);
+    const effectiveFromDate = activeDates[0] ?? dates[0] ?? customFrom ?? null;
+    const effectiveToDate = activeDates[activeDates.length - 1] ?? dates[dates.length - 1] ?? customTo ?? null;
+    const isLiveEnd = range !== "CUSTOM" || !customTo || customTo >= todayUk();
+
+    let anchorPrevDate: string | null = null;
+    if (effectiveFromDate) {
+      for (let i = allDates.length - 1; i >= 0; i--) {
+        if (allDates[i]! < effectiveFromDate) {
+          anchorPrevDate = allDates[i]!;
+          break;
+        }
+      }
+    }
+
+    // Recompute open snapshot period returns strictly over the aligned portfolio window.
+    if (effectiveFromDate && effectiveToDate) {
+      for (const s of openSnapshots) {
+        s.periodReturn = computeDateBoundedReturn(posBars[s.securityId] ?? [], effectiveFromDate, effectiveToDate);
+      }
+      for (const s of closedSnapshots) {
+        s.periodReturn = computeDateBoundedReturn(posBars[s.securityId] ?? [], effectiveFromDate, effectiveToDate);
+      }
+    }
+
+    // 4. Benchmark blended curve and component returns aligned to the exact portfolio window.
+    const benchDates = activeDates.length > 0 ? activeDates : dates;
     const benchmarkCurve = buildBlendCurve(selectedBenchmark.components, benchBars, benchDates);
     const benchmarkReturnBySymbol: Record<string, number> = {};
     let benchWeightSum = 0;
     let benchRetSum = 0;
     for (const c of selectedBenchmark.components) {
       const sym = c.symbol.toUpperCase();
-      const r = rangeReturnFromBars(benchBars[sym] ?? [], range, customFrom, customTo);
+      const r =
+        effectiveFromDate && effectiveToDate
+          ? computeDateBoundedReturn(benchBars[sym] ?? [], effectiveFromDate, effectiveToDate)
+          : rangeReturnFromBars(benchBars[sym] ?? [], range, customFrom, customTo);
       benchmarkReturnBySymbol[sym] = r;
       benchRetSum += c.weight * r;
       benchWeightSum += c.weight;
@@ -544,7 +585,7 @@ export function useAttrData(options: { bench?: string; range?: string; from?: st
       cashflows.push({ date: t.tradeDate, amount: flow });
     }
     if (cashflows.length > 0 && netBase !== 0) {
-      const termDate = dates[dates.length - 1] ?? new Date().toISOString().slice(0, 10);
+      const termDate = effectiveToDate ?? new Date().toISOString().slice(0, 10);
       cashflows.push({ date: termDate, amount: netBase });
     }
 
@@ -562,8 +603,11 @@ export function useAttrData(options: { bench?: string; range?: string; from?: st
       netBase,
       longBase,
       shortBase,
-      fromDate: dates[0] ?? customFrom ?? null,
-      toDate: dates[dates.length - 1] ?? customTo ?? null,
+      fromDate: effectiveFromDate,
+      toDate: effectiveToDate,
+      activeDates,
+      anchorPrevDate,
+      isLiveEnd,
     };
   }, [activePositions, trades, posBars, fxBars, benchBars, prices.quotes, prices.fx, baseCurrency, startingCapital, inceptionDate, selectedBenchmark, range, customFrom, customTo]);
 
@@ -590,6 +634,10 @@ export function useAttrData(options: { bench?: string; range?: string; from?: st
     positions,
     trades,
     range,
+    posBars,
+    fxBars,
+    liveQuotes: prices.quotes,
+    liveFx: prices.fx,
     ...computed,
   };
 }

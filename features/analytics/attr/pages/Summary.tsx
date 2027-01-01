@@ -184,7 +184,7 @@ export default function Summary({ options }: FeaturePageProps) {
               <span className="rs-cell__label">Benchmark ({data.selectedBenchmark.name})</span>
               <span className="rs-cell__value">{formatPct(benchStats.totalReturnPct, 2, true)}</span>
             </div>
-            <div className="rs-cell">
+            <div className="rs-cell" title="Portfolio Return minus Benchmark Return over the selected period (outperformance or underperformance)">
               <span className="rs-cell__label">Active Return</span>
               <span className={`rs-cell__value ${activeReturnPct > 0 ? "rs-up" : activeReturnPct < 0 ? "rs-down" : ""}`}>
                 {formatPct(activeReturnPct, 2, true)}

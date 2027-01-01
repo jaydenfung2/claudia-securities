@@ -15,7 +15,7 @@ import {
   type Column,
   type TotalsRow,
 } from "@shared/ui";
-import { computeBrinson } from "../attrMath";
+import { computeBrinson, computeTradeAwareBrinsonGroups } from "../attrMath";
 import type { AttrBenchmark, BrinsonInput, BrinsonRow } from "../types";
 import { formatPct, RANGE_OPTIONS, useAttrData } from "../useAttrData";
 
@@ -75,18 +75,27 @@ export default function Brinson({ options }: FeaturePageProps) {
   const [busy, setBusy] = useState(false);
 
   const brinson = useMemo(() => {
-    const portGroups = new Map<string, { w: number; wr: number }>();
-    const openSnaps = data.snapshots.filter((x) => !x.closed);
-    const totalGross = openSnaps.reduce((s, x) => s + Math.abs(x.marketValueBase), 0);
+    const sectorMap = data.selectedBenchmark.sectorMap;
+    const portGroups = new Map<string, { w: number; r: number }>();
+    const groupRows = computeTradeAwareBrinsonGroups({
+      trades: data.trades,
+      dates: data.activeDates,
+      anchorPrevDate: data.anchorPrevDate,
+      posBarsBySecId: data.posBars,
+      fxBarsByCcy: data.fxBars,
+      liveQuotes: data.liveQuotes,
+      liveFx: data.liveFx,
+      isLiveEnd: data.isLiveEnd,
+      groupKeyOf: (meta) =>
+        groupBy === "currency"
+          ? meta.currency
+          : groupBy === "exchange"
+            ? meta.exchange
+            : sectorMap[meta.symbol] ?? "Unclassified",
+    });
 
-    for (const s of openSnaps) {
-      const key =
-        groupBy === "currency" ? s.currency : groupBy === "exchange" ? s.exchange : s.sector || "Unclassified";
-      const w = totalGross > 0 ? Math.abs(s.marketValueBase) / totalGross : 0;
-      const cur = portGroups.get(key) ?? { w: 0, wr: 0 };
-      cur.w += w;
-      cur.wr += w * s.periodReturn;
-      portGroups.set(key, cur);
+    for (const row of groupRows) {
+      portGroups.set(row.group, { w: row.wp, r: row.rp });
     }
 
     const benchGroups = new Map<string, { w: number; wr: number }>();
@@ -116,13 +125,26 @@ export default function Brinson({ options }: FeaturePageProps) {
       const b = benchGroups.get(group);
       const wp = p?.w ?? 0;
       const wb = b?.w ?? 0;
-      const rp = wp > 0 && p ? p.wr / wp : data.benchmarkTotalReturn;
+      const rp = wp > 0 && p ? p.r : data.benchmarkTotalReturn;
       const rb = wb > 0 && b ? b.wr / wb : data.benchmarkTotalReturn;
       return { group, wp, wb, rp, rb };
     });
 
     return computeBrinson(inputs);
-  }, [data.snapshots, data.selectedBenchmark, data.benchmarkReturnBySymbol, data.benchmarkTotalReturn, groupBy]);
+  }, [
+    data.trades,
+    data.activeDates,
+    data.anchorPrevDate,
+    data.posBars,
+    data.fxBars,
+    data.liveQuotes,
+    data.liveFx,
+    data.isLiveEnd,
+    data.selectedBenchmark,
+    data.benchmarkReturnBySymbol,
+    data.benchmarkTotalReturn,
+    groupBy,
+  ]);
 
   useWindowStatus({
     source: `BHB attribution (${groupBy}) vs ${data.selectedBenchmark.name}`,
@@ -332,7 +354,11 @@ export default function Brinson({ options }: FeaturePageProps) {
       <div className="rs-head">
         <div>
           <h2 className="rs-head__title">Brinson-Hood-Beebower Attribution — vs {data.selectedBenchmark.name}</h2>
-          <div className="rs-head__sub">Allocation + Selection + Interaction = Active Return ({data.range})</div>
+          <div className="rs-head__sub">
+            {data.fromDate && data.toDate
+              ? `${data.fromDate} to ${data.toDate} (${data.activeDates.length} trading days) · Allocation + Selection + Interaction = Active Return (${data.range})`
+              : `Allocation + Selection + Interaction = Active Return (${data.range})`}
+          </div>
         </div>
         <div className="rs-actions">
           <Button onClick={() => setSubpage("")}>Summary</Button>
@@ -395,7 +421,7 @@ export default function Brinson({ options }: FeaturePageProps) {
           <span className="rs-cell__label">Benchmark Ret</span>
           <span className="rs-cell__value">{effectCell(brinson.totalBenchmarkReturn)}</span>
         </div>
-        <div className="rs-cell">
+        <div className="rs-cell" title="Portfolio Return minus Benchmark Return over the selected period (outperformance or underperformance)">
           <span className="rs-cell__label">Active Return</span>
           <span className="rs-cell__value">{effectCell(brinson.activeReturn)}</span>
         </div>
