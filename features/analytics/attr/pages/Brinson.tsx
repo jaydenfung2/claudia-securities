@@ -4,6 +4,7 @@ import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   EmptyState,
   FormMessage,
   LoadingRows,
@@ -16,7 +17,7 @@ import {
 } from "@shared/ui";
 import { computeBrinson } from "../attrMath";
 import type { AttrBenchmark, BrinsonInput, BrinsonRow } from "../types";
-import { formatPct, useAttrData } from "../useAttrData";
+import { formatPct, RANGE_OPTIONS, useAttrData } from "../useAttrData";
 
 type GroupBy = "currency" | "exchange" | "sector";
 
@@ -61,7 +62,9 @@ function formatSectorMapText(b: AttrBenchmark): string {
 export default function Brinson({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
-  const data = useAttrData({ bench: options["bench"], range: options["range"] });
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const data = useAttrData({ bench: options["bench"], range: options["range"], from: optFrom || undefined, to: optTo || undefined });
 
   const [groupBy, setGroupBy] = useState<GroupBy>("currency");
   const [editing, setEditing] = useState<AttrBenchmark | null>(null);
@@ -73,9 +76,10 @@ export default function Brinson({ options }: FeaturePageProps) {
 
   const brinson = useMemo(() => {
     const portGroups = new Map<string, { w: number; wr: number }>();
-    const totalGross = data.snapshots.reduce((s, x) => s + Math.abs(x.marketValueBase), 0);
+    const openSnaps = data.snapshots.filter((x) => !x.closed);
+    const totalGross = openSnaps.reduce((s, x) => s + Math.abs(x.marketValueBase), 0);
 
-    for (const s of data.snapshots) {
+    for (const s of openSnaps) {
       const key =
         groupBy === "currency" ? s.currency : groupBy === "exchange" ? s.exchange : s.sector || "Unclassified";
       const w = totalGross > 0 ? Math.abs(s.marketValueBase) / totalGross : 0;
@@ -337,10 +341,32 @@ export default function Brinson({ options }: FeaturePageProps) {
       </div>
 
       <div className="rs-controls">
+        <div className="rs-group" role="group" aria-label="Date range">
+          <span className="rs-group__label">Range</span>
+          {RANGE_OPTIONS.map((r) => (
+            <Button
+              key={r}
+              className={data.range === r ? "rs-on" : "rs-off"}
+              aria-pressed={data.range === r}
+              onClick={() => setOptions({ range: r, from: null, to: null })}
+            >
+              {r}
+            </Button>
+          ))}
+        </div>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Brinson"
+          from={optFrom || data.fromDate || ""}
+          to={optTo || data.toDate || ""}
+          active={data.range === "CUSTOM"}
+          onChange={(from, to) => setOptions({ range: "CUSTOM", from: from || null, to: to || null })}
+          onClear={() => setOptions({ range: "1Y", from: null, to: null })}
+        />
         <div className="rs-group" role="group" aria-label="Group by">
           <span className="rs-group__label">Group by</span>
           {(["currency", "exchange", "sector"] as GroupBy[]).map((g) => (
-            <Button key={g} className={groupBy === g ? "rs-on" : ""} onClick={() => setGroupBy(g)}>
+            <Button key={g} className={groupBy === g ? "rs-on" : "rs-off"} aria-pressed={groupBy === g} onClick={() => setGroupBy(g)}>
               {g === "currency" ? "Currency" : g === "exchange" ? "Exchange" : "Sector Tag"}
             </Button>
           ))}
@@ -350,7 +376,8 @@ export default function Brinson({ options }: FeaturePageProps) {
           {data.benchmarks.map((b) => (
             <Button
               key={b.benchId}
-              className={data.selectedBenchmark.benchId === b.benchId ? "rs-on" : ""}
+              className={data.selectedBenchmark.benchId === b.benchId ? "rs-on" : "rs-off"}
+              aria-pressed={data.selectedBenchmark.benchId === b.benchId}
               onClick={() => setOptions({ bench: b.name })}
             >
               {b.name}

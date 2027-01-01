@@ -16,7 +16,7 @@ export default defineFeature({
     TEARSHEET: { title: "Tearsheet", page: () => import("./pages/Tearsheet") },
     WEEKLY: { title: "Weekly Report", page: () => import("./pages/WeeklyReport") },
   },
-  options: { period: "string" },
+  options: { period: "string", from: "string", to: "string" },
   examples: [
     "REPORT TEARSHEET",
     "REPORT WEEKLY",

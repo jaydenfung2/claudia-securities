@@ -14,6 +14,7 @@ import {
   decomposeHoldingPnl,
   fixedFxToGbp,
   gbpPerUnitFromPair,
+  resolveCustomDateRange,
   windowStartDate,
   type PnlWindow,
 } from "./pnlMath";
@@ -70,11 +71,15 @@ export interface FactorPnlResult {
   avgMarketBeta: number | null;
   driverRows: FactorPnlDriverRow[];
   stockRows: StockFactorPnlRow[];
+  /** Cumulative daily GBP P&L series keyed by driverRow.key. */
+  driverCumulativeByKey: Record<string, { date: string; pnlGbp: number }[]>;
 }
 
 export interface DayByDayFactorPnlInput {
   windowKey: PnlWindow;
   refDateIso: string;
+  customFrom?: string;
+  customTo?: string;
   trades: readonly Trade[];
   posBarsBySecId: Readonly<Record<string, readonly Bar[]>>;
   fxBarsByCcy: Readonly<Record<string, { pair: string; bars: readonly Bar[] }>>;
@@ -189,6 +194,8 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
   const {
     windowKey,
     refDateIso,
+    customFrom,
+    customTo,
     trades,
     posBarsBySecId,
     fxBarsByCcy,
@@ -221,6 +228,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     avgMarketBeta: null,
     driverRows: [],
     stockRows: [],
+    driverCumulativeByKey: {},
   };
 
   const booked = effectiveBookedTrades(trades).filter((t) => t.exchange.trim().toUpperCase() !== "CASH");
@@ -259,22 +267,28 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
   }
   for (const pt of factorSeries[marketProxy] ?? []) allDateSet.add(pt.date);
 
-  const safeRef = /^\d{4}-\d{2}-\d{2}$/.test(refDateIso) ? refDateIso : [...allDateSet].sort().at(-1) ?? "";
+  const baseRef = /^\d{4}-\d{2}-\d{2}$/.test(refDateIso) ? refDateIso : [...allDateSet].sort().at(-1) ?? "";
+  const customBounds = windowKey === "CUSTOM" ? resolveCustomDateRange(baseRef, customFrom, customTo) : null;
+  const safeRef = customBounds ? customBounds.toDate : baseRef;
+  const isLiveEnd = !customBounds || safeRef >= baseRef;
+
   let earliestTradeDate: string | null = null;
   for (const t of booked) {
     if (!earliestTradeDate || t.tradeDate < earliestTradeDate) earliestTradeDate = t.tradeDate;
-    if (windowKey === "SI" && (!safeRef || t.tradeDate <= safeRef)) allDateSet.add(t.tradeDate);
+    if ((windowKey === "SI" || windowKey === "CUSTOM") && (!safeRef || t.tradeDate <= safeRef)) allDateSet.add(t.tradeDate);
   }
   const allDates = [...allDateSet].filter((d) => !safeRef || d <= safeRef).sort();
   if (allDates.length === 0) return empty;
 
   const rawStart =
-    windowKey === "SI"
-      ? (inceptionDateIso && /^\d{4}-\d{2}-\d{2}$/.test(inceptionDateIso)
-          ? inceptionDateIso
-          : earliestTradeDate ?? allDates[0]!)
-      : windowStartDate(windowKey, safeRef || allDates[allDates.length - 1]!, inceptionDateIso);
-  let windowDates = allDates.filter((d) => d >= rawStart);
+    customBounds
+      ? customBounds.fromDate
+      : windowKey === "SI"
+        ? (inceptionDateIso && /^\d{4}-\d{2}-\d{2}$/.test(inceptionDateIso)
+            ? inceptionDateIso
+            : earliestTradeDate ?? allDates[0]!)
+        : windowStartDate(windowKey, safeRef || allDates[allDates.length - 1]!, inceptionDateIso);
+  let windowDates = allDates.filter((d) => d >= rawStart && (!customBounds || d <= customBounds.toDate));
   if (windowKey === "1D" && windowDates.length > 1) {
     windowDates = windowDates.slice(-1);
   }
@@ -296,7 +310,7 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     const upper = ccy.toUpperCase();
     const fixed = fixedFxToGbp(upper);
     if (fixed !== null) return fixed;
-    if (isLastDay && liveFx[upper]) {
+    if (isLastDay && isLiveEnd && liveFx[upper]) {
       const n = Number(liveFx[upper]!.rate);
       if (Number.isFinite(n) && n > 0) return n;
     }
@@ -308,12 +322,12 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
         if (rate !== null && rate > 0) return rate;
       }
     }
-    const live = liveFx[upper] ? Number(liveFx[upper]!.rate) : NaN;
+    const live = isLiveEnd && liveFx[upper] ? Number(liveFx[upper]!.rate) : NaN;
     return Number.isFinite(live) && live > 0 ? live : 1;
   };
 
   const priceAt = (secId: string, date: string, fallbackPx: number, isLastDay: boolean): number => {
-    if (isLastDay && quotes[secId]) {
+    if (isLastDay && isLiveEnd && quotes[secId]) {
       const n = Number(quotes[secId]!.price);
       if (Number.isFinite(n) && n > 0) return n;
     }
@@ -332,6 +346,15 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
   const macroBetaHasData = new Set<MacroFactorKey>();
   const macroRetMaps = new Map<MacroFactorKey, Map<string, number>>();
   const macroMetaByKey = new Map<MacroFactorKey, { label: string; shortLabel: string }>();
+  const dailyDriverMap = new Map<string, Map<string, number>>();
+  const addDailyDriver = (key: string, date: string, amount: number) => {
+    let m = dailyDriverMap.get(key);
+    if (!m) {
+      m = new Map<string, number>();
+      dailyDriverMap.set(key, m);
+    }
+    m.set(date, (m.get(date) ?? 0) + amount);
+  };
   for (const m of macroDefs) {
     macroGbpByKey.set(m.key, 0);
     macroMetaByKey.set(m.key, { label: m.label, shortLabel: m.shortLabel });
@@ -517,6 +540,8 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
           dayMkt = carryExpGbp * marketBeta * fMkt;
           dayInd = carryExpGbp * industryBeta * fInd;
           industryGbpByEtf.set(sectorEtf, (industryGbpByEtf.get(sectorEtf) ?? 0) + dayInd);
+          addDailyDriver("market", d, dayMkt);
+          addDailyDriver(`ind_${sectorEtf}`, d, dayInd);
           for (let k = 0; k < macroDefs.length; k++) {
             const fm = orthoFactorMaps[2 + k]?.get(d);
             if (fm !== undefined) {
@@ -524,11 +549,15 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
               dayMac += mPnl;
               const mk = macroDefs[k]!.key;
               macroGbpByKey.set(mk, (macroGbpByKey.get(mk) ?? 0) + mPnl);
+              addDailyDriver(mk, d, mPnl);
             }
           }
         }
       }
       const dayAlpha = dayLocal - (dayMkt + dayInd + dayMac);
+      addDailyDriver("alpha", d, dayAlpha);
+      if (Math.abs(dayFx) > 0) addDailyDriver("fx", d, dayFx);
+      if (Math.abs(dayCross) > 0) addDailyDriver("cross", d, dayCross);
 
       secLocal += dayLocal;
       secFx += dayFx;
@@ -693,6 +722,19 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     });
   }
 
+  const driverCumulativeByKey: Record<string, { date: string; pnlGbp: number }[]> = {};
+  const orderedActiveDates = [...activeDatesSet].sort();
+  for (const row of driverRows) {
+    const byDate = dailyDriverMap.get(row.key);
+    let running = 0;
+    const pts: { date: string; pnlGbp: number }[] = [];
+    for (const d of orderedActiveDates) {
+      running += byDate?.get(d) ?? 0;
+      pts.push({ date: d, pnlGbp: running });
+    }
+    driverCumulativeByKey[row.key] = pts;
+  }
+
   return {
     window: windowKey,
     fromDate: firstWinDate,
@@ -711,5 +753,6 @@ export function computeFactorPnl(input: DayByDayFactorPnlInput): FactorPnlResult
     avgMarketBeta,
     driverRows,
     stockRows,
+    driverCumulativeByKey,
   };
 }

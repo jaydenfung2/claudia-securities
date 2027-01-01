@@ -15,7 +15,7 @@ import { buildHistoricalPortfolioCurve, evaluatePortfolio } from "@shared/portfo
 import type { AttrBenchmark, CurvePoint, ExposurePoint } from "./types";
 
 export const RANGE_OPTIONS = ["1M", "3M", "6M", "YTD", "1Y", "ALL"] as const;
-export type RangeKey = (typeof RANGE_OPTIONS)[number];
+export type RangeKey = (typeof RANGE_OPTIONS)[number] | "CUSTOM";
 
 export const BUILTIN_BENCHMARKS: readonly AttrBenchmark[] = [
   {
@@ -79,7 +79,7 @@ export function formatMoney(v: number | null | undefined, currency = "GBP"): str
 }
 
 export function rangeStartDate(range: RangeKey, latestDate: string): string | null {
-  if (range === "ALL") return null;
+  if (range === "ALL" || range === "CUSTOM") return null;
   const ms = Date.parse(`${latestDate}T00:00:00Z`);
   if (!Number.isFinite(ms)) return null;
   const d = new Date(ms);
@@ -88,9 +88,25 @@ export function rangeStartDate(range: RangeKey, latestDate: string): string | nu
   return new Date(ms - days * 86_400_000).toISOString().slice(0, 10);
 }
 
-export function filterCurveByRange<T extends { date: string }>(rows: readonly T[], range: RangeKey): T[] {
+function isIsoDay(s: string | undefined): s is string {
+  return Boolean(s && /^\d{4}-\d{2}-\d{2}$/.test(s.trim()));
+}
+
+export function filterCurveByRange<T extends { date: string }>(
+  rows: readonly T[],
+  range: RangeKey,
+  customFrom?: string,
+  customTo?: string,
+): T[] {
   if (rows.length === 0 || range === "ALL") return [...rows];
   const last = rows[rows.length - 1]!.date;
+  if (range === "CUSTOM") {
+    const safeTo = isIsoDay(customTo) ? customTo.trim() : last;
+    const safeFrom = isIsoDay(customFrom) ? customFrom.trim() : rows[0]!.date;
+    const lo = safeFrom <= safeTo ? safeFrom : safeTo;
+    const hi = safeFrom <= safeTo ? safeTo : safeFrom;
+    return rows.filter((r) => r.date >= lo && r.date <= hi);
+  }
   const start = rangeStartDate(range, last);
   if (!start) return [...rows];
   return rows.filter((r) => r.date >= start);
@@ -136,6 +152,7 @@ export interface PositionSnapshot {
   fxImpactPct: number | null;
   totalGbpReturnPct: number | null;
   realisedPnlGbp: number;
+  closed: boolean;
 }
 
 export interface AttrData {
@@ -164,10 +181,12 @@ export interface AttrData {
   longBase: number;
   shortBase: number;
   range: RangeKey;
+  fromDate: string | null;
+  toDate: string | null;
 }
 
-function rangeReturnFromBars(bars: readonly Bar[], range: RangeKey): number {
-  const filtered = filterCurveByRange(bars, range);
+function rangeReturnFromBars(bars: readonly Bar[], range: RangeKey, customFrom?: string, customTo?: string): number {
+  const filtered = filterCurveByRange(bars, range, customFrom, customTo);
   if (filtered.length < 2) return 0;
   const first = filtered[0]!.close;
   const last = filtered[filtered.length - 1]!.close;
@@ -218,13 +237,13 @@ function buildBlendCurve(
 
 export { buildBlendCurve, lastCloseAtOrBefore };
 
-export function useAttrData(options: { bench?: string; range?: string }): AttrData {
+export function useAttrData(options: { bench?: string; range?: string; from?: string; to?: string }): AttrData {
   const portfolioRes = usePortfolio();
   const portfolioId = portfolioRes.portfolio?.portfolioId ?? null;
   const baseCurrency = portfolioRes.portfolio?.baseCurrency ?? "GBP";
 
-  const posRes = useApi<Position[]>(portfolioId ? `/api/portfolio/${encodeURIComponent(portfolioId)}/positions` : null);
-  const trRes = useApi<Trade[]>(portfolioId ? `/api/portfolio/${encodeURIComponent(portfolioId)}/trades` : null);
+  const posRes = useApi<Position[]>(portfolioId ? `/api/portfolio/${encodeURIComponent(portfolioId)}/positions?all=1` : null);
+  const trRes = useApi<Trade[]>(portfolioId ? `/api/portfolio/${encodeURIComponent(portfolioId)}/trades?limit=500` : null);
   const benchRes = useApi<{ benchmarks: AttrBenchmark[] }>("/api/attr/benchmarks");
 
   const savedBenchmarks = useMemo(() => benchRes.data?.benchmarks ?? [], [benchRes.data]);
@@ -240,8 +259,17 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
     );
   }, [benchmarks, rawBench]);
 
+  const customFrom = isIsoDay(options.from) ? options.from.trim() : undefined;
+  const customTo = isIsoDay(options.to) ? options.to.trim() : undefined;
   const rawRange = (options.range ?? "1Y").toUpperCase();
-  const range: RangeKey = (RANGE_OPTIONS as readonly string[]).includes(rawRange) ? (rawRange as RangeKey) : "1Y";
+  const range: RangeKey =
+    customFrom || customTo
+      ? "CUSTOM"
+      : rawRange === "CUSTOM"
+        ? "CUSTOM"
+        : (RANGE_OPTIONS as readonly string[]).includes(rawRange)
+          ? (rawRange as RangeKey)
+          : "1Y";
 
   const positions = useMemo(() => posRes.data ?? [], [posRes.data]);
   const trades = useMemo(() => (trRes.data ?? []).filter((t) => t.status === "booked"), [trRes.data]);
@@ -250,20 +278,24 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
   const priceIds = useMemo(() => activePositions.map((p) => p.securityId), [activePositions]);
   const prices = usePrices(priceIds);
 
-  // Resolve benchmark symbols and load daily history for active positions, FX pairs, and benchmark components.
+  // Resolve benchmark symbols and load daily history for ALL traded securities (open & closed), FX pairs, and benchmark components.
   const [posBars, setPosBars] = useState<Record<string, Bar[]>>({});
   const [fxBars, setFxBars] = useState<Record<string, Bar[]>>({});
   const [benchBars, setBenchBars] = useState<Record<string, Bar[]>>({});
   const [histLoading, setHistLoading] = useState(false);
 
-  const posListingKey = useMemo(
-    () =>
-      activePositions
-        .slice(0, 20)
-        .map((p) => `${p.securityId}|${p.exchange}:${p.symbol}`)
-        .join(","),
-    [activePositions],
-  );
+  const posListingKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of activePositions) {
+      if (p.exchange.toUpperCase() === "CASH") continue;
+      map.set(p.securityId, `${p.securityId}|${p.exchange}:${p.symbol}`);
+    }
+    for (const t of trades) {
+      if (t.exchange.toUpperCase() === "CASH" || map.has(t.securityId)) continue;
+      map.set(t.securityId, `${t.securityId}|${t.exchange}:${t.symbol}`);
+    }
+    return [...map.values()].slice(0, 30).sort().join(",");
+  }, [activePositions, trades]);
   const fxCcyKey = useMemo(
     () =>
       [...new Set(trades.map((t) => (t.exchange === "CASH" ? t.symbol.toUpperCase() : t.currency.toUpperCase())))]
@@ -365,14 +397,14 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
 
     const valBySec = new Map(valuation.allOpenPositions.map((p) => [p.securityId, p]));
 
-    // 1. Live position snapshots from shared valuation engine.
+    // 1. Live position snapshots from shared valuation engine (plus closed holdings with realised P&L).
     const longBase = valuation.longMarketValueGbp;
     const shortBase = valuation.shortMarketValueGbp;
     const netBase = valuation.netExposureGbp;
     const grossBase = valuation.grossExposureGbp;
     const navBase = valuation.totalNavGbp;
 
-    const snapshots: PositionSnapshot[] = activePositions.map((p) => {
+    const openSnapshots: PositionSnapshot[] = activePositions.map((p) => {
       const vp = valBySec.get(p.securityId);
       const qty = vp ? vp.quantity : Number(p.quantity);
       const fx = vp?.liveFxToGbp ?? fxToBase(p.currency, baseCurrency, prices.fx);
@@ -380,7 +412,7 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
       const priceBase = vp && vp.livePriceLocal !== null ? vp.livePriceLocal * fx : avgCostBase;
       const mv = vp ? vp.marketValueGbp : qty * priceBase;
       const bars = posBars[p.securityId] ?? [];
-      const periodReturn = rangeReturnFromBars(bars, range);
+      const periodReturn = rangeReturnFromBars(bars, range, customFrom, customTo);
       return {
         securityId: p.securityId,
         symbol: p.symbol,
@@ -401,8 +433,40 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
         fxImpactPct: vp?.fxImpactPct ?? null,
         totalGbpReturnPct: vp?.totalGbpReturnPct ?? null,
         realisedPnlGbp: vp?.realisedPnlGbp ?? 0,
+        closed: false,
       };
     });
+
+    const closedSnapshots: PositionSnapshot[] = valuation.closedPositions
+      .filter((vp) => !vp.isCash)
+      .map((vp) => {
+        const bars = posBars[vp.securityId] ?? [];
+        const periodReturn = rangeReturnFromBars(bars, range, customFrom, customTo);
+        return {
+          securityId: vp.securityId,
+          symbol: vp.symbol,
+          exchange: vp.exchange,
+          name: vp.name,
+          assetClass: "Equity",
+          currency: vp.currency,
+          quantity: 0,
+          avgCostBase: 0,
+          priceBase: 0,
+          marketValueBase: 0,
+          unrealizedPnlBase: 0,
+          periodReturn,
+          weightNav: 0,
+          weightGross: 0,
+          sector: sectorMap[vp.symbol.toUpperCase()] ?? "Other",
+          localReturnPct: null,
+          fxImpactPct: null,
+          totalGbpReturnPct: null,
+          realisedPnlGbp: vp.realisedPnlGbp,
+          closed: true,
+        };
+      });
+
+    const snapshots: PositionSnapshot[] = [...openSnapshots, ...closedSnapshots];
 
     // 2. Date grid from position + benchmark history bars
     const dateSet = new Set<string>();
@@ -412,6 +476,8 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
     const dates = filterCurveByRange(
       allDates.map((date) => ({ date })),
       range,
+      customFrom,
+      customTo,
     ).map((x) => x.date);
 
     // 3. Reconstruct true cash-adjusted daily NAV curve & exposure timeline (zero jump on cash deployment).
@@ -459,7 +525,7 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
     let benchRetSum = 0;
     for (const c of selectedBenchmark.components) {
       const sym = c.symbol.toUpperCase();
-      const r = rangeReturnFromBars(benchBars[sym] ?? [], range);
+      const r = rangeReturnFromBars(benchBars[sym] ?? [], range, customFrom, customTo);
       benchmarkReturnBySymbol[sym] = r;
       benchRetSum += c.weight * r;
       benchWeightSum += c.weight;
@@ -496,8 +562,10 @@ export function useAttrData(options: { bench?: string; range?: string }): AttrDa
       netBase,
       longBase,
       shortBase,
+      fromDate: dates[0] ?? customFrom ?? null,
+      toDate: dates[dates.length - 1] ?? customTo ?? null,
     };
-  }, [activePositions, trades, posBars, fxBars, benchBars, prices.quotes, prices.fx, baseCurrency, startingCapital, inceptionDate, selectedBenchmark, range]);
+  }, [activePositions, trades, posBars, fxBars, benchBars, prices.quotes, prices.fx, baseCurrency, startingCapital, inceptionDate, selectedBenchmark, range, customFrom, customTo]);
 
   const error =
     portfolioRes.error?.message ??

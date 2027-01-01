@@ -21,7 +21,7 @@ export default defineFeature({
     ADD: { title: "Add by hand", page: () => import("./pages/Add") },
     EDIT: { title: "Edit", page: () => import("./pages/Edit") },
   },
-  options: { range: "string", bar: "string", ccy: "string", vs: "string", ma: "string", ind: "string", scale: "string", target: "string", days: "string", period: "string", view: "string", years: "string", periods: "string", mode: "string" },
+  options: { range: "string", bar: "string", ccy: "string", vs: "string", ma: "string", ind: "string", scale: "string", target: "string", days: "string", period: "string", view: "string", years: "string", periods: "string", mode: "string", from: "string", to: "string" },
   examples: [
     "SEC",
     "SEC NVDA",

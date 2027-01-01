@@ -1,14 +1,18 @@
 import { useMemo, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
+import { formatDay, formatPrice, todayUk } from "@shared/format";
+import { effectiveBookedTrades } from "@shared/portfolio/valuation";
 import { useThemeColours } from "@shared/theme";
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   LoadingRows,
   useOpenCommand,
   useSetActiveTicker,
+  useSetOptions,
   useSetSubpage,
   useWindowStatus,
   XyChart,
@@ -24,7 +28,8 @@ import {
   type MacroFactorKey,
   type MarketProxy,
 } from "@features/analytics/risk/factorMath";
-import { useFactorSeries, useRiskData } from "@features/analytics/risk/useRiskData";
+import { useFactorSeries } from "@features/analytics/risk/useRiskData";
+import { usePnlData } from "@features/analytics/pnl/usePnlData";
 import {
   computeFactorAttribution,
   FACTOR_ATTR_PERIODS,
@@ -36,6 +41,8 @@ import "./factorAttr.css";
 
 const MACRO_ORDER: readonly MacroFactorKey[] = ["rates", "usd", "credit"];
 const HISTORY_LOOKBACK_DAYS = 504;
+
+type CurveGroupKey = "total" | "market" | "industry" | "macro" | "fx" | "alpha";
 
 function fmtPct(val: number | null | undefined, digits = 2, signed = false): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return "—";
@@ -65,26 +72,44 @@ function toneClass(val: number | null | undefined): string {
   return val > 0 ? "rs-up" : "rs-down";
 }
 
-function parseInitialPeriod(raw?: string): FactorAttrPeriod {
+function parseInitialPeriod(raw?: string, hasCustomDates?: boolean): FactorAttrPeriod {
+  if (hasCustomDates) return "CUSTOM";
   const up = (raw ?? "3M").toUpperCase();
   if ((FACTOR_ATTR_PERIODS as readonly string[]).includes(up)) return up as FactorAttrPeriod;
   return "3M";
 }
 
+function isIsoDay(s: string | undefined): s is string {
+  return Boolean(s && /^\d{4}-\d{2}-\d{2}$/.test(s));
+}
+
 export default function FactorAttr({ options }: FeaturePageProps) {
   const setSubpage = useSetSubpage();
+  const setOptions = useSetOptions();
   const setActiveTicker = useSetActiveTicker();
   const openCommand = useOpenCommand();
   const colours = useThemeColours();
 
-  const [period, setPeriod] = useState<FactorAttrPeriod>(() => parseInitialPeriod(options["range"]));
-  const [customFrom, setCustomFrom] = useState<string>("");
-  const [customTo, setCustomTo] = useState<string>("");
+  const optFrom = isIsoDay(options["from"]) ? options["from"] : "";
+  const optTo = isIsoDay(options["to"]) ? options["to"] : "";
+  const period = parseInitialPeriod(options["range"], Boolean(optFrom || optTo));
+
   const [marketProxy, setMarketProxy] = useState<MarketProxy>("SPY");
   const [macroToggles, setMacroToggles] = useState<Record<MacroFactorKey, boolean>>({
     rates: true,
     usd: true,
     credit: true,
+  });
+  const [selectedFactorKey, setSelectedFactorKey] = useState<string | null>(null);
+  const [drillMode, setDrillMode] = useState<"contrib" | "factorRet">("contrib");
+  const [compareTotal, setCompareTotal] = useState(false);
+  const [visibleGroups, setVisibleGroups] = useState<Record<CurveGroupKey, boolean>>({
+    total: true,
+    market: true,
+    industry: false,
+    macro: false,
+    fx: false,
+    alpha: true,
   });
 
   const enabledMacros = useMemo(
@@ -92,64 +117,110 @@ export default function FactorAttr({ options }: FeaturePageProps) {
     [macroToggles],
   );
 
-  const data = useRiskData(HISTORY_LOOKBACK_DAYS);
+  // Use cached P&L snapshot to get ALL traded securities (open & closed), FX bars, sectors, and industries.
+  const pnlData = usePnlData("SI", null);
 
   const requiredFactorSymbols = useMemo(() => {
     const syms = new Set<string>([marketProxy, ...DETAILED_RATE_SYMBOLS]);
-    for (const p of data.positions) {
-      syms.add(resolveSectorEtf(p.sector, p.industry));
+    const booked = effectiveBookedTrades(pnlData.trades);
+    for (const t of booked) {
+      if (t.exchange.trim().toUpperCase() === "CASH") continue;
+      const sym = t.symbol.trim().toUpperCase();
+      syms.add(resolveSectorEtf(pnlData.sectorsBySymbol[sym] ?? null, pnlData.industriesBySymbol[sym] ?? null));
     }
     for (const key of enabledMacros) {
       for (const s of MACRO_FACTOR_META[key].symbols) syms.add(s);
     }
     return [...syms];
-  }, [marketProxy, data.positions, enabledMacros]);
+  }, [marketProxy, pnlData.trades, pnlData.sectorsBySymbol, pnlData.industriesBySymbol, enabledMacros]);
 
   const factorSeriesState = useFactorSeries(requiredFactorSymbols, HISTORY_LOOKBACK_DAYS);
 
   const attr = useMemo(
     () =>
       computeFactorAttribution({
-        positions: data.positions,
-        positionSeries: data.returnSeries,
+        positions: [],
+        positionSeries: {},
         factorSeries: factorSeriesState.series,
-        navGbp: data.navGbp,
+        navGbp: pnlData.valuation?.totalNavGbp ?? 0,
         marketProxy,
         enabledMacros,
         period,
-        customFrom: period === "CUSTOM" ? customFrom || undefined : undefined,
-        customTo: period === "CUSTOM" ? customTo || undefined : undefined,
+        customFrom: period === "CUSTOM" ? optFrom || undefined : undefined,
+        customTo: period === "CUSTOM" ? optTo || undefined : undefined,
         estimationLookbackDays: 252,
+        tradeReplay: {
+          trades: pnlData.trades,
+          posBarsBySecId: pnlData.posBarsBySecId,
+          fxBarsByCcy: pnlData.fxHistByCcy,
+          quotes: pnlData.quotes,
+          liveFx: pnlData.fxLive,
+          sectorBySymbol: pnlData.sectorsBySymbol,
+          industryBySymbol: pnlData.industriesBySymbol,
+          startingCapital: pnlData.startingCapital,
+          baseCurrency: pnlData.baseCurrency,
+          inceptionDateIso: pnlData.inceptionDate,
+          refDateIso: todayUk(),
+        },
       }),
     [
-      data.positions,
-      data.returnSeries,
       factorSeriesState.series,
-      data.navGbp,
+      pnlData.valuation?.totalNavGbp,
+      pnlData.trades,
+      pnlData.posBarsBySecId,
+      pnlData.fxHistByCcy,
+      pnlData.quotes,
+      pnlData.fxLive,
+      pnlData.sectorsBySymbol,
+      pnlData.industriesBySymbol,
+      pnlData.startingCapital,
+      pnlData.baseCurrency,
+      pnlData.inceptionDate,
       marketProxy,
       enabledMacros,
       period,
-      customFrom,
-      customTo,
+      optFrom,
+      optTo,
     ],
+  );
+
+  const activeFactorRow = useMemo(
+    () => (selectedFactorKey ? attr.factorRows.find((r) => r.key === selectedFactorKey) ?? null : null),
+    [selectedFactorKey, attr.factorRows],
   );
 
   useWindowStatus({
     source: `Factor attribution (${marketProxy} · ${attr.period} · ${attr.periodObs} days · β est ${attr.estimationObs}D)`,
     rows: attr.stocks.length,
-    updatedAt: null,
-    stale: false,
+    updatedAt: pnlData.updatedAt,
+    stale: pnlData.anyStale,
   });
 
   const toggleMacro = (key: MacroFactorKey) => {
     setMacroToggles((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleCustomDate = (field: "from" | "to", value: string) => {
-    if (field === "from") setCustomFrom(value);
-    else setCustomTo(value);
-    setPeriod("CUSTOM");
+  const selectPeriod = (next: FactorAttrPeriod) => {
+    setOptions({ range: next, from: null, to: null });
   };
+
+  const handleCustomDates = (nextFrom: string, nextTo: string) => {
+    setOptions({
+      range: "CUSTOM",
+      from: nextFrom || null,
+      to: nextTo || null,
+    });
+  };
+
+  const selectFactor = (key: string) => {
+    setSelectedFactorKey((prev) => (prev === key ? null : key));
+  };
+
+  const toggleGroupLine = (key: CurveGroupKey) => {
+    setVisibleGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const hasFxRow = Math.abs(attr.fxContribPct) > 1e-6;
 
   const factorCols: Column<FactorAttributionRow>[] = useMemo(
     () => [
@@ -179,7 +250,7 @@ export default function FactorAttr({ options }: FeaturePageProps) {
       },
       {
         key: "factorRet",
-        header: "Factor Ret %",
+        header: "Factor Ret % (⊥)",
         numeric: true,
         render: (r) => (
           <span className={toneClass(r.factorReturnPct)}>
@@ -235,9 +306,20 @@ export default function FactorAttr({ options }: FeaturePageProps) {
         key: "symbol",
         header: "Symbol",
         render: (r) => (
-          <button type="button" className="rs-link" onClick={() => setActiveTicker(r.symbol)}>
-            <strong>{r.symbol}</strong>
-          </button>
+          <span className="rs-actions">
+            <button type="button" className="rs-link" onClick={() => setActiveTicker(r.symbol)}>
+              <strong>{r.symbol}</strong>
+            </button>
+            {r.closed && <span className="rs-tag">CLOSED</span>}
+            {r.entryDate && (
+              <span
+                className="rs-tag"
+                title={`Entered ${formatDay(r.entryDate)}${r.entryPrice !== null ? ` at ${formatPrice(r.entryPrice, 2)}` : ""}`}
+              >
+                since {formatDay(r.entryDate)}
+              </span>
+            )}
+          </span>
         ),
         sortValue: (r) => r.symbol,
       },
@@ -248,15 +330,22 @@ export default function FactorAttr({ options }: FeaturePageProps) {
         sortValue: (r) => r.sectorEtf,
       },
       {
+        key: "held",
+        header: "Held",
+        numeric: true,
+        render: (r) => `${r.heldDays}d`,
+        sortValue: (r) => r.heldDays,
+      },
+      {
         key: "weight",
-        header: "Weight %",
+        header: "End Wt %",
         numeric: true,
         render: (r) => fmtPct(r.weightPct, 1),
         sortValue: (r) => Math.abs(r.weightPct),
       },
       {
         key: "periodRet",
-        header: "Period Ret %",
+        header: "Held Ret %",
         numeric: true,
         render: (r) => <strong className={toneClass(r.periodReturnPct)}>{fmtPct(r.periodReturnPct, 2, true)}</strong>,
         sortValue: (r) => r.periodReturnPct,
@@ -332,39 +421,93 @@ export default function FactorAttr({ options }: FeaturePageProps) {
     ];
   }, [attr.stocks]);
 
-  const cumulativeSeries: XySeries[] = useMemo(() => {
+  const effectiveDrillMode =
+    activeFactorRow && activeFactorRow.factorReturnPct === null ? "contrib" : drillMode;
+
+  const chartSeries: XySeries[] = useMemo(() => {
     if (attr.cumulativeSeries.length === 0) return [];
-    return [
-      {
+
+    if (activeFactorRow) {
+      const pts = attr.factorCumulativeByKey[activeFactorRow.key] ?? [];
+      if (pts.length === 0) return [];
+      const out: XySeries[] = [
+        {
+          label:
+            effectiveDrillMode === "factorRet"
+              ? `${activeFactorRow.shortLabel} ⊥ Return %`
+              : `${activeFactorRow.shortLabel} Contrib %`,
+          tone:
+            activeFactorRow.kind === "market"
+              ? "primary"
+              : activeFactorRow.kind === "alpha"
+                ? "up"
+                : "secondary",
+          points: pts.map((pt, idx) => ({
+            x: idx,
+            y: effectiveDrillMode === "factorRet" ? (pt.factorRetPct ?? 0) : pt.contribPct,
+            label: pt.date,
+          })),
+        },
+      ];
+      if (compareTotal && pts.length === attr.cumulativeSeries.length) {
+        out.push({
+          label: "Total Return %",
+          tone: "muted",
+          dashed: true,
+          points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.totalPct, label: pt.date })),
+        });
+      }
+      return out;
+    }
+
+    const out: XySeries[] = [];
+    if (visibleGroups.total) {
+      out.push({
         label: "Total Return %",
         tone: "primary",
         points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.totalPct, label: pt.date })),
-      },
-      {
+      });
+    }
+    if (visibleGroups.market) {
+      out.push({
         label: `Market (${marketProxy})`,
         tone: "secondary",
         points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.marketPct, label: pt.date })),
-      },
-      {
+      });
+    }
+    if (visibleGroups.industry) {
+      out.push({
         label: "Industry ⊥",
         tone: "up",
         dashed: true,
         points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.industryPct, label: pt.date })),
-      },
-      {
+      });
+    }
+    if (visibleGroups.macro) {
+      out.push({
         label: "Macro/Rates ⊥",
         tone: "muted",
         dashed: true,
         points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.macroPct, label: pt.date })),
-      },
-      {
+      });
+    }
+    if (hasFxRow && visibleGroups.fx) {
+      out.push({
+        label: "FX",
+        tone: "muted",
+        points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.fxPct ?? 0, label: pt.date })),
+      });
+    }
+    if (visibleGroups.alpha) {
+      out.push({
         label: "Alpha",
         tone: "down",
         dashed: true,
         points: attr.cumulativeSeries.map((pt, idx) => ({ x: idx, y: pt.alphaPct, label: pt.date })),
-      },
-    ];
-  }, [attr.cumulativeSeries, marketProxy]);
+      });
+    }
+    return out;
+  }, [attr.cumulativeSeries, attr.factorCumulativeByKey, activeFactorRow, effectiveDrillMode, compareTotal, visibleGroups, marketProxy, hasFxRow]);
 
   const xTicks = useMemo(() => {
     const n = attr.cumulativeSeries.length;
@@ -388,8 +531,9 @@ export default function FactorAttr({ options }: FeaturePageProps) {
     return m;
   }, [attr.factorRows]);
 
-  const loading = data.loading || ((data.historyLoading || factorSeriesState.loading) && attr.periodObs === 0);
-  const residualCheck = Math.abs(attr.factorContribPct + attr.alphaPct - attr.totalReturnPct);
+  const loading = pnlData.loading || (factorSeriesState.loading && attr.periodObs === 0);
+  const residualCheck = Math.abs(attr.factorContribPct + attr.fxContribPct + attr.alphaPct - attr.totalReturnPct);
+  const hasTrades = pnlData.trades.some((t) => t.status === "booked" && t.exchange.trim().toUpperCase() !== "CASH");
 
   return (
     <div className="page">
@@ -398,11 +542,12 @@ export default function FactorAttr({ options }: FeaturePageProps) {
           <h2 className="rs-head__title">Factor Performance Attribution</h2>
           <div className="rs-head__sub">
             {attr.fromDate && attr.toDate
-              ? `${attr.fromDate} to ${attr.toDate} (${attr.periodObs} trading days) · β estimated over ${attr.estimationObs}D ending ${attr.estimationEndDate ?? attr.toDate}`
+              ? `${attr.fromDate} to ${attr.toDate} (${attr.periodObs} trading days) · Day-by-day trade replay · β est ${attr.estimationObs}D ending ${attr.estimationEndDate ?? attr.toDate}`
               : "Exact Carino-linked orthogonalised factor & stock selection attribution"}
           </div>
         </div>
         <div className="rs-actions">
+          <Button onClick={pnlData.reload} disabled={pnlData.loading}>Refresh</Button>
           <Button onClick={() => setSubpage("")}>Summary</Button>
           <Button onClick={() => setSubpage("BRINS")}>Brinson</Button>
           <Button onClick={() => setSubpage("EXPOS")}>Exposure</Button>
@@ -416,39 +561,32 @@ export default function FactorAttr({ options }: FeaturePageProps) {
           {FACTOR_ATTR_PERIODS.filter((p) => p !== "CUSTOM").map((p) => (
             <Button
               key={p}
-              className={period === p ? "rs-on" : ""}
-              onClick={() => setPeriod(p)}
+              className={period === p ? "rs-on" : "rs-off"}
+              aria-pressed={period === p}
+              onClick={() => selectPeriod(p)}
             >
               {p}
             </Button>
           ))}
         </div>
 
-        <div className="fa-dates" aria-label="Custom date range">
-          <span className="rs-group__label">Custom</span>
-          <input
-            type="date"
-            className="fa-date-input"
-            aria-label="Attribution start date"
-            value={customFrom || attr.fromDate || ""}
-            onChange={(e) => handleCustomDate("from", e.target.value)}
-          />
-          <span className="rs-muted">–</span>
-          <input
-            type="date"
-            className="fa-date-input"
-            aria-label="Attribution end date"
-            value={customTo || attr.toDate || ""}
-            onChange={(e) => handleCustomDate("to", e.target.value)}
-          />
-        </div>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Attribution"
+          from={optFrom || attr.fromDate || ""}
+          to={optTo || attr.toDate || ""}
+          active={period === "CUSTOM"}
+          onChange={handleCustomDates}
+          onClear={() => selectPeriod("3M")}
+        />
 
         <div className="rs-group" role="group" aria-label="Market proxy">
           <span className="rs-group__label">Market</span>
           {MARKET_PROXIES.map((p) => (
             <Button
               key={p}
-              className={marketProxy === p ? "rs-on" : ""}
+              className={marketProxy === p ? "rs-on" : "rs-off"}
+              aria-pressed={marketProxy === p}
               onClick={() => setMarketProxy(p)}
             >
               {p}
@@ -458,30 +596,34 @@ export default function FactorAttr({ options }: FeaturePageProps) {
 
         <div className="rs-group" role="group" aria-label="Macro factor toggles">
           <span className="rs-group__label">Macro</span>
-          {MACRO_ORDER.map((key) => (
-            <Button
-              key={key}
-              className={macroToggles[key] ? "rs-on" : ""}
-              onClick={() => toggleMacro(key)}
-            >
-              {MACRO_FACTOR_META[key].shortLabel}
-            </Button>
-          ))}
+          {MACRO_ORDER.map((key) => {
+            const on = macroToggles[key];
+            return (
+              <Button
+                key={key}
+                className={on ? "rs-on" : "rs-off"}
+                aria-pressed={on}
+                onClick={() => toggleMacro(key)}
+              >
+                {MACRO_FACTOR_META[key].shortLabel}
+              </Button>
+            );
+          })}
         </div>
       </div>
 
       {loading ? (
         <LoadingRows rows={6} />
-      ) : data.error ? (
-        <ErrorState message="Could not load portfolio positions." details={data.error} onRetry={data.reloadPositions} />
-      ) : data.positions.length === 0 ? (
+      ) : pnlData.error ? (
+        <ErrorState message="Could not load portfolio trade history." details={pnlData.error} onRetry={pnlData.reload} />
+      ) : !hasTrades ? (
         <EmptyState>
-          No priced open positions found. Book trades or ensure market quotes are available to run factor attribution.
+          No booked non-cash trades found. Book trades in TRADE to run day-by-day factor attribution.
         </EmptyState>
       ) : (
         <>
-          {(data.historyLoading || factorSeriesState.loading) && (
-            <p className="rs-note">Loading daily return series for holdings, sector ETFs, and Treasury curve tenors...</p>
+          {factorSeriesState.loading && (
+            <p className="rs-note">Loading daily return series for sector ETFs and Treasury curve tenors...</p>
           )}
           {attr.unavailableMacros.length > 0 && !factorSeriesState.loading && (
             <p className="rs-note">
@@ -492,8 +634,8 @@ export default function FactorAttr({ options }: FeaturePageProps) {
 
           {attr.periodObs === 0 ? (
             <EmptyState>
-              Insufficient overlapping daily return history for the selected period ({attr.fromDate ?? "—"} to{" "}
-              {attr.toDate ?? "—"}). Try a broader period or verify market data.
+              No held days or overlapping market history for the selected period ({attr.fromDate ?? "—"} to{" "}
+              {attr.toDate ?? "—"}). Try a broader period or adjust the dates.
             </EmptyState>
           ) : (
             <>
@@ -522,6 +664,14 @@ export default function FactorAttr({ options }: FeaturePageProps) {
                     {fmtPct(attr.macroContribPct, 2, true)}
                   </span>
                 </div>
+                {hasFxRow && (
+                  <div className="rs-cell">
+                    <span className="rs-cell__label">FX &amp; Cross</span>
+                    <span className={`rs-cell__value ${toneClass(attr.fxContribPct)}`}>
+                      {fmtPct(attr.fxContribPct, 2, true)}
+                    </span>
+                  </div>
+                )}
                 <div className="rs-cell">
                   <span className="rs-cell__label">Idio Alpha</span>
                   <span className={`rs-cell__value ${toneClass(attr.alphaPct)}`}>
@@ -546,20 +696,108 @@ export default function FactorAttr({ options }: FeaturePageProps) {
 
               <div className="rs-grid2">
                 <div className="rs-card">
-                  <h3 className="rs-card__title">Cumulative Attribution Over Period (%)</h3>
+                  <div className="fa-chart-head">
+                    <h3 className="rs-card__title">
+                      {activeFactorRow
+                        ? `${activeFactorRow.label} — ${effectiveDrillMode === "factorRet" ? "Orthogonalised Return (%)" : "Cumulative Contrib (%)"}`
+                        : "Cumulative Attribution Over Period (%)"}
+                    </h3>
+                    {activeFactorRow ? (
+                      <div className="rs-group">
+                        {activeFactorRow.factorReturnPct !== null && (
+                          <>
+                            <Button
+                              className={effectiveDrillMode === "contrib" ? "rs-on" : "rs-off"}
+                              aria-pressed={effectiveDrillMode === "contrib"}
+                              onClick={() => setDrillMode("contrib")}
+                            >
+                              Contrib %
+                            </Button>
+                            <Button
+                              className={effectiveDrillMode === "factorRet" ? "rs-on" : "rs-off"}
+                              aria-pressed={effectiveDrillMode === "factorRet"}
+                              onClick={() => setDrillMode("factorRet")}
+                            >
+                              Factor Ret % (⊥)
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          className={compareTotal ? "rs-on" : "rs-off"}
+                          aria-pressed={compareTotal}
+                          onClick={() => setCompareTotal((v) => !v)}
+                        >
+                          + Total
+                        </Button>
+                        <Button onClick={() => setSelectedFactorKey(null)}>All Factors</Button>
+                      </div>
+                    ) : (
+                      <div className="rs-group" role="group" aria-label="Chart lines">
+                        {(
+                          [
+                            ["total", "Total"],
+                            ["market", "Market"],
+                            ["industry", "Industry ⊥"],
+                            ["macro", "Macro ⊥"],
+                            ...(hasFxRow ? [["fx", "FX"] as const] : []),
+                            ["alpha", "Alpha"],
+                          ] as readonly (readonly [CurveGroupKey, string])[]
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            className={`fa-chip${visibleGroups[k] ? " fa-chip--on" : ""}`}
+                            aria-pressed={visibleGroups[k]}
+                            onClick={() => toggleGroupLine(k)}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {activeFactorRow && (
+                    <div className="fa-drill-meta">
+                      <span>Beta: <strong>{fmtNum(activeFactorRow.beta, 2)}</strong></span>
+                      <span>
+                        Factor Ret (⊥):{" "}
+                        <strong className={toneClass(activeFactorRow.factorReturnPct)}>
+                          {activeFactorRow.factorReturnPct !== null ? fmtPct(activeFactorRow.factorReturnPct, 2, true) : "—"}
+                        </strong>
+                      </span>
+                      <span>
+                        Contrib:{" "}
+                        <strong className={toneClass(activeFactorRow.contribPct)}>
+                          {fmtPct(activeFactorRow.contribPct, 2, true)} ({fmtBps(activeFactorRow.contribBps, true)})
+                        </strong>
+                      </span>
+                      <span>
+                        Share: <strong>{activeFactorRow.shareOfTotalPct !== null ? fmtPct(activeFactorRow.shareOfTotalPct, 1) : "—"}</strong>
+                      </span>
+                    </div>
+                  )}
+
                   <XyChart
-                    series={cumulativeSeries}
+                    series={chartSeries}
                     xTicks={xTicks}
                     yFormat={(y) => `${y.toFixed(1)}%`}
                     zeroLine
                     height={240}
-                    ariaLabel="Cumulative portfolio factor performance attribution"
+                    ariaLabel={
+                      activeFactorRow
+                        ? `${activeFactorRow.label} cumulative return chart`
+                        : "Cumulative portfolio factor performance attribution"
+                    }
                   />
                 </div>
 
                 <div className="rs-card">
-                  <h3 className="rs-card__title">Factor Contribution Waterfall (bps)</h3>
-                  <div className="fa-bars" role="img" aria-label="Factor attribution contribution bars in basis points">
+                  <div className="fa-chart-head">
+                    <h3 className="rs-card__title">Factor Contribution Waterfall (bps)</h3>
+                    <span className="rs-muted" style={{ fontSize: 11 }}>Click any row to plot</span>
+                  </div>
+                  <div className="fa-bars" role="group" aria-label="Factor attribution contribution bars in basis points">
                     {attr.factorRows.map((row) => {
                       const pctHalf = Math.min(50, (Math.abs(row.contribBps) / maxAbsBps) * 48);
                       const isPos = row.contribBps >= 0;
@@ -572,15 +810,24 @@ export default function FactorAttr({ options }: FeaturePageProps) {
                             ? colours.chart1
                             : row.kind === "industry"
                               ? colours.chart2
-                              : colours.chart3;
+                              : row.kind === "fx"
+                                ? colours.chart4
+                                : colours.chart3;
+                      const isSelected = selectedFactorKey === row.key;
                       return (
-                        <div key={row.key} className="fa-bar-row">
+                        <button
+                          key={row.key}
+                          type="button"
+                          className={`fa-bar-row fa-bar-row--btn${isSelected ? " fa-bar-row--selected" : ""}`}
+                          aria-pressed={isSelected}
+                          onClick={() => selectFactor(row.key)}
+                        >
                           <span className="fa-bar-row__label" title={row.label}>
                             {row.shortLabel}
                           </span>
-                          <div className="fa-bar-track">
-                            <div className="fa-bar-zero" />
-                            <div
+                          <span className="fa-bar-track">
+                            <span className="fa-bar-zero" />
+                            <span
                               className="fa-bar-fill"
                               style={{
                                 left: isPos ? "50%" : `${50 - pctHalf}%`,
@@ -588,11 +835,11 @@ export default function FactorAttr({ options }: FeaturePageProps) {
                                 backgroundColor: barColor,
                               }}
                             />
-                          </div>
+                          </span>
                           <span className={`fa-bar-row__val ${toneClass(row.contribBps)}`}>
                             {fmtBps(row.contribBps, true)}
                           </span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -600,6 +847,7 @@ export default function FactorAttr({ options }: FeaturePageProps) {
                     <span>Market: <strong>{fmtBps(attr.marketContribBps, true)}</strong></span>
                     <span>Industry ⊥: <strong>{fmtBps(attr.industryContribBps, true)}</strong></span>
                     <span>Macro ⊥: <strong>{fmtBps(attr.macroContribBps, true)}</strong></span>
+                    {hasFxRow && <span>FX: <strong>{fmtBps(attr.fxContribBps, true)}</strong></span>}
                     <span>Alpha: <strong>{fmtBps(attr.alphaBps, true)}</strong></span>
                     <span>Total: <strong>{fmtBps(attr.totalReturnBps, true)}</strong></span>
                   </div>
@@ -607,19 +855,25 @@ export default function FactorAttr({ options }: FeaturePageProps) {
               </div>
 
               <div className="rs-card">
-                <h3 className="rs-card__title">Portfolio Factor Performance Attribution</h3>
+                <div className="fa-chart-head">
+                  <h3 className="rs-card__title">Portfolio Factor Performance Attribution</h3>
+                  <span className="rs-muted" style={{ fontSize: 11 }}>Click any row to inspect its return curve</span>
+                </div>
                 <DataTable
                   label="Portfolio factor performance attribution breakdown"
                   columns={factorCols}
                   rows={attr.factorRows}
                   rowKey={(r) => r.key}
                   totals={factorTotals}
+                  selectedKey={selectedFactorKey}
+                  onRowClick={(r) => selectFactor(r.key)}
                   exportCsv="attr-factor-portfolio"
                 />
                 <p className="rs-note">
-                  Orthogonalised sequentially via Gram-Schmidt (max |r| = {attr.maxOffDiagCorr.toExponential(1)}). Multi-period
-                  returns linked via {attr.linked === "carino" ? "Carino logarithmic smoothing" : "arithmetic sum"} so Market +
-                  Industry ⊥ + Macro/Rates ⊥ + Idiosyncratic Alpha equals Total Period Return exactly.
+                  Orthogonalised sequentially via Gram-Schmidt (max |r| = {attr.maxOffDiagCorr.toExponential(1)}). Factor
+                  returns shown are the orthogonalised residuals (⊥ prior factors). Multi-period returns link via{" "}
+                  {attr.linked === "carino" ? "Carino logarithmic smoothing" : "arithmetic sum"} so all components sum to
+                  Total Period Return exactly.
                 </p>
               </div>
             </>
@@ -637,8 +891,9 @@ export default function FactorAttr({ options }: FeaturePageProps) {
               exportCsv="attr-factor-stocks"
             />
             <p className="rs-note">
-              Each stock is attributed against Market ({marketProxy}), its own sector ETF ⊥ Market, and active Macro/Rates
-              factors over the selected window. Impact bps = Weight × Return × 10,000 (Factor bps + Alpha bps = Total Impact bps).
+              Day-by-day trade replay includes open and closed holdings strictly for the days held, measuring entries from
+              actual trade date and trade price. Impact bps uses daily portfolio Carino weights (Factor bps + Alpha bps
+              equals local impact; plus FX equals Total Impact bps).
             </p>
           </div>
         </>

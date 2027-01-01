@@ -1,28 +1,85 @@
 import { formatMoney } from "@shared/format";
 import { useThemeColours } from "@shared/theme";
-import { Button } from "@shared/ui";
+import { Button, DateRangeInputs } from "@shared/ui";
 import { PNL_WINDOW_LABELS, PNL_WINDOWS, type PnlWindow } from "./pnlMath";
 import "./pnl.css";
 
+export type HoldingFilterMode = "all" | "active" | "closed";
+
 export function WindowSelector({
   value,
+  fromDate,
+  toDate,
+  customFrom,
+  customTo,
   onChange,
+  onCustomChange,
 }: {
   value: PnlWindow;
+  fromDate?: string | null;
+  toDate?: string | null;
+  customFrom?: string;
+  customTo?: string;
   onChange: (w: PnlWindow) => void;
+  onCustomChange?: (from: string, to: string) => void;
 }) {
   return (
-    <div className="rs-group" role="group" aria-label="P&L Window">
-      <span className="rs-group__label">Window</span>
-      {PNL_WINDOWS.map((w) => (
+    <>
+      <div className="rs-group" role="group" aria-label="P&L Window">
+        <span className="rs-group__label">Window</span>
+        {PNL_WINDOWS.map((w) => (
+          <Button
+            key={w}
+            className={value === w ? "rs-on" : "rs-off"}
+            aria-pressed={value === w}
+            title={w === "SI" ? "Since inception (first trade)" : w}
+            onClick={() => onChange(w)}
+          >
+            {PNL_WINDOW_LABELS[w]}
+          </Button>
+        ))}
+      </div>
+      {onCustomChange && (
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="P&L"
+          from={customFrom || fromDate || ""}
+          to={customTo || toDate || ""}
+          active={value === "CUSTOM"}
+          onChange={onCustomChange}
+          onClear={() => onChange("1M")}
+        />
+      )}
+    </>
+  );
+}
+
+export function HoldingFilter({
+  value,
+  closedCount,
+  onChange,
+}: {
+  value: HoldingFilterMode;
+  closedCount: number;
+  onChange: (next: HoldingFilterMode) => void;
+}) {
+  if (closedCount === 0) return null;
+  const opts: readonly [HoldingFilterMode, string][] = [
+    ["all", `All`],
+    ["active", "Open"],
+    ["closed", `Closed (${closedCount})`],
+  ];
+  return (
+    <div className="rs-group" role="group" aria-label="Holding status filter">
+      <span className="rs-group__label">Holdings</span>
+      {opts.map(([key, label]) => (
         <Button
-          key={w}
-          className={value === w ? "rs-on" : undefined}
-          aria-pressed={value === w}
-          title={w === "SI" ? "Since inception (first trade)" : w}
-          onClick={() => onChange(w)}
+          key={key}
+          className={value === key ? "rs-on" : "rs-off"}
+          aria-pressed={value === key}
+          onClick={() => onChange(key)}
         >
-          {PNL_WINDOW_LABELS[w]}
+          {label}
         </Button>
       ))}
     </div>

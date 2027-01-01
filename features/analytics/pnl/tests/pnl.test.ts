@@ -582,5 +582,122 @@ describe("pnlMath", () => {
     expect(res.driverRows.find((d) => d.key === "market")?.avgBeta).not.toBeNull();
     expect(res.driverRows.find((d) => d.key === "ind_XLK")?.avgBeta).not.toBeNull();
     expect(res.driverRows.find((d) => d.key === "rates")?.avgBeta).not.toBeNull();
+
+    // Every driver exposes a cumulative GBP P&L curve whose final point reconciles to pnlGbp.
+    for (const d of res.driverRows) {
+      const curve = res.driverCumulativeByKey[d.key];
+      expect(curve).toBeDefined();
+      expect(curve!.length).toBe(res.observations);
+      expect(curve![curve!.length - 1]!.pnlGbp).toBeCloseTo(d.pnlGbp, 6);
+    }
+  });
+
+  it("includes closed positions held during window in pnlMath, excludes earlier exits, and supports CUSTOM dates", () => {
+    expect(parsePnlWindow("custom")).toBe("CUSTOM");
+
+    const tOpen = mkTrade({
+      tradeId: "c1",
+      securityId: "s_closed",
+      symbol: "OLDX",
+      side: "buy",
+      quantity: "10",
+      price: "100",
+      fxRate: "0.8",
+      tradeDate: "2026-10-05",
+    });
+    const tClose = mkTrade({
+      tradeId: "c2",
+      securityId: "s_closed",
+      symbol: "OLDX",
+      side: "sell",
+      quantity: "10",
+      price: "120",
+      fxRate: "0.85",
+      tradeDate: "2026-10-20",
+    });
+    const tFuture = mkTrade({
+      tradeId: "c3",
+      securityId: "s_closed",
+      symbol: "OLDX",
+      side: "buy",
+      quantity: "5",
+      price: "150",
+      fxRate: "0.85",
+      tradeDate: "2026-11-10",
+    });
+
+    // Window Oct 1..Oct 31 captures open + close, ignores Nov 10 future trade.
+    const inWin = resolveTradeAdjustedBaseline({
+      trades: [tOpen, tClose, tFuture],
+      currency: "USD",
+      baselineDate: "2026-09-30",
+      windowStartIso: "2026-10-01",
+      windowEndIso: "2026-10-31",
+      windowP0: 95,
+      windowFx0: 0.78,
+    });
+    expect(inWin.wasHeldInWindow).toBe(true);
+    expect(inWin.closedInWindow).toBe(true);
+    expect(inWin.closingQty).toBe(0);
+    expect(inWin.closedDate).toBe("2026-10-20");
+    expect(inWin.heldSide).toBe("LONG");
+    expect(inWin.closedCostBasisGbp).toBeCloseTo(800, 10);
+
+    const decomp = computePnlDecomposition([
+      {
+        securityId: "s_closed",
+        symbol: "OLDX",
+        exchange: "XNAS",
+        listingId: "XNAS:OLDX",
+        name: "Old Co",
+        assetClass: "Equity",
+        currency: "USD",
+        quantity: inWin.closingQty,
+        p0: inWin.effectiveP0,
+        p1: 120,
+        fx0ToGbp: inWin.effectiveFx0,
+        fx1ToGbp: 0.85,
+        sector: "Technology",
+        closed: inWin.closedInWindow,
+        closedDate: inWin.closedDate,
+        heldSide: inWin.heldSide,
+        closedCostBasisGbp: inWin.closedCostBasisGbp,
+        extraLocalPnlGbp: inWin.intraWindowLocalPnlGbp,
+        extraFxPnlGbp: inWin.intraWindowFxPnlGbp,
+        extraCrossPnlGbp: inWin.intraWindowCrossPnlGbp,
+      },
+    ]);
+    // 10*(120*0.85 - 100*0.8) = 10*(102 - 80) = £220.
+    expect(decomp.rows).toHaveLength(1);
+    expect(decomp.rows[0]!.closed).toBe(true);
+    expect(decomp.rows[0]!.marketValueGbp).toBe(0);
+    expect(decomp.totalPnlGbp).toBeCloseTo(220, 10);
+    expect(decomp.residualGbp).toBeCloseTo(0, 10);
+    expect(decomp.byCurrency[0]!.currency).toBe("USD");
+    expect(decomp.bySector[0]!.sector).toBe("Technology");
+
+    // Window starting Nov 1 (after close, before Nov 10) excludes the earlier closed trade.
+    const afterClose = resolveTradeAdjustedBaseline({
+      trades: [tOpen, tClose, tFuture],
+      currency: "USD",
+      baselineDate: "2026-10-31",
+      windowStartIso: "2026-11-01",
+      windowEndIso: "2026-11-05",
+      windowP0: 120,
+      windowFx0: 0.85,
+    });
+    expect(afterClose.wasHeldInWindow).toBe(false);
+
+    // resolveBaselineBar honours CUSTOM start and end dates (and normalises reversed dates).
+    const bars: Bar[] = [
+      { date: "2026-09-30", open: 10, high: 10, low: 10, close: 90, volume: null },
+      { date: "2026-10-05", open: 10, high: 10, low: 10, close: 100, volume: null },
+      { date: "2026-10-20", open: 10, high: 10, low: 10, close: 120, volume: null },
+      { date: "2026-11-15", open: 10, high: 10, low: 10, close: 150, volume: null },
+    ];
+    const customBase = resolveBaselineBar(bars, "CUSTOM", "2026-12-01", "2026-10-20", "2026-10-01");
+    expect(customBase.startBar?.date).toBe("2026-09-30");
+    expect(customBase.endBar?.date).toBe("2026-10-20");
+    expect(customBase.truncated).toBe(false);
   });
 });

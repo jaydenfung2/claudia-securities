@@ -89,12 +89,29 @@ export function sliceCurveByPeriod(
   rawCurve: readonly CurvePoint[],
   period: ReportPeriod,
   asOfDate?: string,
+  customFrom?: string,
 ): CurvePoint[] {
   const sorted = [...rawCurve].sort((a, b) => a.date.localeCompare(b.date));
   if (sorted.length === 0) return [];
   if (period === "ALL") return sorted;
 
-  const anchor = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : sorted[sorted.length - 1]!.date;
+  const lastDate = sorted[sorted.length - 1]!.date;
+  if (period === "CUSTOM") {
+    const safeTo = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : lastDate;
+    const safeFrom = customFrom && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) ? customFrom : sorted[0]!.date;
+    const lo = safeFrom <= safeTo ? safeFrom : safeTo;
+    const hi = safeFrom <= safeTo ? safeTo : safeFrom;
+    let prior: CurvePoint | null = null;
+    const inside: CurvePoint[] = [];
+    for (const pt of sorted) {
+      if (pt.date < lo) prior = pt;
+      else if (pt.date <= hi) inside.push(pt);
+    }
+    if (inside.length === 0) return prior ? [prior] : sorted.slice(-1);
+    return prior ? [prior, ...inside] : inside;
+  }
+
+  const anchor = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : lastDate;
   const cutoff = periodStartDate(period, anchor);
   if (!cutoff) return sorted;
 
@@ -593,6 +610,8 @@ export function buildTearsheetData(params: {
   baseCurrency: string;
   benchmarkSymbol: string;
   period: ReportPeriod;
+  customFrom?: string;
+  customTo?: string;
   valuation: PortfolioValuation;
   rawCurve: readonly CurvePoint[];
   sectorBySymbol?: Record<string, string | undefined>;
@@ -604,7 +623,7 @@ export function buildTearsheetData(params: {
 }): TearsheetData {
   const { valuation, period } = params;
   const topN = params.topN ?? 10;
-  const slicedCurve = sliceCurveByPeriod(params.rawCurve, period);
+  const slicedCurve = sliceCurveByPeriod(params.rawCurve, period, params.customTo, params.customFrom);
   const curveStats = computeCurveRiskStats(slicedCurve);
   const monthlyReturns = buildMonthlyReturnMatrix(params.rawCurve);
 

@@ -2,7 +2,7 @@ import type { Bar, FxRate, Trade } from "@shared/api";
 import { effectiveBookedTrades, resolveFxToGbp } from "@shared/portfolio/valuation";
 
 export const PNL_WINDOWS = ["1D", "1W", "WTD", "1M", "MTD", "QTD", "YTD", "1Y", "SI"] as const;
-export type PnlWindow = (typeof PNL_WINDOWS)[number];
+export type PnlWindow = (typeof PNL_WINDOWS)[number] | "CUSTOM";
 
 export const PNL_WINDOW_LABELS: Readonly<Record<PnlWindow, string>> = {
   "1D": "1D",
@@ -14,13 +14,32 @@ export const PNL_WINDOW_LABELS: Readonly<Record<PnlWindow, string>> = {
   YTD: "YTD",
   "1Y": "1Y",
   SI: "Inception",
+  CUSTOM: "Custom",
 };
 
 export function parsePnlWindow(raw: string | undefined | null): PnlWindow {
   const up = (raw ?? "").trim().toUpperCase();
   if (up === "SI" || up === "INCEPTION" || up === "ALL") return "SI";
+  if (up === "CUSTOM") return "CUSTOM";
   if ((PNL_WINDOWS as readonly string[]).includes(up)) return up as PnlWindow;
   return "1D";
+}
+
+function isIsoDay(s: string | undefined | null): s is string {
+  return Boolean(s && /^\d{4}-\d{2}-\d{2}$/.test(s.trim()));
+}
+
+/** Normalises a pair of optional custom YYYY-MM-DD strings into ascending [fromDate, toDate]. */
+export function resolveCustomDateRange(
+  refDateIso: string,
+  customFrom?: string | null,
+  customTo?: string | null,
+): { fromDate: string; toDate: string } {
+  const safeTo = isIsoDay(customTo) ? customTo.trim() : refDateIso;
+  const safeFrom = isIsoDay(customFrom) ? customFrom.trim() : safeTo;
+  return safeFrom <= safeTo
+    ? { fromDate: safeFrom, toDate: safeTo }
+    : { fromDate: safeTo, toDate: safeFrom };
 }
 
 function parseIsoDay(iso: string): Date {
@@ -43,7 +62,7 @@ function toIsoDay(d: Date): string {
  * For SI (Since Inception), returns inceptionDateIso if valid, otherwise "1900-01-01".
  */
 export function windowStartDate(window: PnlWindow, refDateIso: string, inceptionDateIso?: string | null): string {
-  if (window === "SI") {
+  if (window === "SI" || window === "CUSTOM") {
     return inceptionDateIso && /^\d{4}-\d{2}-\d{2}$/.test(inceptionDateIso) ? inceptionDateIso : "1900-01-01";
   }
   const d = parseIsoDay(refDateIso);
@@ -102,15 +121,18 @@ export function resolveBaselineBar(
   bars: readonly Bar[],
   window: PnlWindow,
   refDateIso: string,
+  customFrom?: string | null,
+  customTo?: string | null,
 ): BaselineBarsResult {
   const clean = bars
     .filter((b) => Number.isFinite(b.close) && b.close > 0)
     .sort((a, b) => a.date.localeCompare(b.date));
   if (clean.length === 0) return { startBar: null, endBar: null, startDate: null, truncated: false };
 
+  const effectiveRef = window === "CUSTOM" ? resolveCustomDateRange(refDateIso, customFrom, customTo).toDate : refDateIso;
   let endIdx = -1;
   for (let i = clean.length - 1; i >= 0; i--) {
-    if (clean[i]!.date <= refDateIso) {
+    if (clean[i]!.date <= effectiveRef) {
       endIdx = i;
       break;
     }
@@ -128,7 +150,10 @@ export function resolveBaselineBar(
     return { startBar, endBar, startDate: startBar?.date ?? null, truncated: false };
   }
 
-  const bound = windowStartDate(window, endBar.date);
+  const bound =
+    window === "CUSTOM"
+      ? resolveCustomDateRange(refDateIso, customFrom, customTo).fromDate
+      : windowStartDate(window, endBar.date);
   let startBar: Bar | null = null;
   for (let i = endIdx - 1; i >= 0; i--) {
     if (clean[i]!.date < bound) {
@@ -222,6 +247,18 @@ export interface TradeAdjustedBaseline {
   effectiveFx0: number;
   /** Entry trade date (YYYY-MM-DD) when the position was flat entering the window and opened inside it (or flipped). */
   addedSinceDate: string | null;
+  /** Signed quantity held at the end of the window (0 when closed in window). */
+  closingQty: number;
+  /** True when the security had non-zero shares entering the window or any trade during the window. */
+  wasHeldInWindow: boolean;
+  /** True when held during the window and fully closed by window end. */
+  closedInWindow: boolean;
+  /** Last closing trade date inside the window when closedInWindow is true. */
+  closedDate: string | null;
+  /** Side held during the window ("LONG" or "SHORT"). */
+  heldSide: "LONG" | "SHORT";
+  /** Cumulative GBP cost basis of closed legs inside the window (for return % on closed positions). */
+  closedCostBasisGbp: number;
   /** Realised P&L components from partial trims/closes/flips executed inside the window. */
   intraWindowLocalPnlGbp: number;
   intraWindowFxPnlGbp: number;
@@ -231,7 +268,7 @@ export interface TradeAdjustedBaseline {
 /**
  * Adjusts a holding's window baseline `(windowP0, windowFx0)` so positions opened or added
  * inside the selected window are measured from their actual entry price/FX rather than from
- * before they were held. Partial trims/flips inside the window capture realised Local/FX/Cross.
+ * before they were held. Partial trims/closes/flips inside the window capture realised Local/FX/Cross.
  */
 export function resolveTradeAdjustedBaseline(params: {
   trades: readonly Trade[];
@@ -239,6 +276,7 @@ export function resolveTradeAdjustedBaseline(params: {
   baseCurrency?: string;
   baselineDate: string | null;
   windowStartIso: string;
+  windowEndIso?: string;
   windowP0: number;
   windowFx0: number;
   liveFx?: Record<string, FxRate>;
@@ -249,6 +287,7 @@ export function resolveTradeAdjustedBaseline(params: {
     baseCurrency = "GBP",
     baselineDate,
     windowStartIso,
+    windowEndIso,
     windowP0,
     windowFx0,
     liveFx,
@@ -257,7 +296,10 @@ export function resolveTradeAdjustedBaseline(params: {
   const fixedFx = fixedFxToGbp(currency);
   const baseFx0 = fixedFx ?? windowFx0;
   const ordered = effectiveBookedTrades(trades).filter(
-    (t) => t.exchange.trim().toUpperCase() !== "CASH" && Number(t.quantity) > 0,
+    (t) =>
+      t.exchange.trim().toUpperCase() !== "CASH" &&
+      Number(t.quantity) > 0 &&
+      (!windowEndIso || t.tradeDate <= windowEndIso),
   );
 
   const isPre = (t: Trade) => (baselineDate !== null ? t.tradeDate <= baselineDate : t.tradeDate < windowStartIso);
@@ -279,6 +321,12 @@ export function resolveTradeAdjustedBaseline(params: {
       effectiveP0: windowP0,
       effectiveFx0: baseFx0,
       addedSinceDate: null,
+      closingQty: openingQty,
+      wasHeldInWindow: openingQty !== 0,
+      closedInWindow: false,
+      closedDate: null,
+      heldSide: openingQty < 0 ? "SHORT" : "LONG",
+      closedCostBasisGbp: 0,
       intraWindowLocalPnlGbp: 0,
       intraWindowFxPnlGbp: 0,
       intraWindowCrossPnlGbp: 0,
@@ -292,6 +340,10 @@ export function resolveTradeAdjustedBaseline(params: {
   let intraLocal = 0;
   let intraFx = 0;
   let intraCross = 0;
+  let closedCostBasisGbp = 0;
+  let lastTradeDate: string | null = null;
+  let firstSide: "LONG" | "SHORT" = openingQty < 0 ? "SHORT" : "LONG";
+  let setSide = openingQty !== 0;
   let flipped = false;
 
   for (const t of inTrades) {
@@ -300,6 +352,11 @@ export function resolveTradeAdjustedBaseline(params: {
     if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(px) || px < 0) continue;
     const fx = fixedFx ?? resolveFxToGbp(t.currency, baseCurrency, t.fxRate, liveFx);
     const delta = t.side === "buy" || t.side === "cover" ? q : -q;
+    if (!setSide) {
+      firstSide = delta < 0 ? "SHORT" : "LONG";
+      setSide = true;
+    }
+    lastTradeDate = t.tradeDate;
     const openSign = Math.abs(qty) <= EPS ? 0 : qty > 0 ? 1 : -1;
     const deltaSign = delta > 0 ? 1 : -1;
 
@@ -317,6 +374,7 @@ export function resolveTradeAdjustedBaseline(params: {
       const closing = Math.min(q, held);
       const avgPx = held > EPS ? costLocal / held : px;
       const avgFx = fixedFx ?? (costLocal > EPS ? costGbp / costLocal : fx);
+      closedCostBasisGbp += closing * avgPx * avgFx;
       const d = decomposeHoldingPnl(openSign * closing, avgPx, px, avgFx, fx);
       intraLocal += d.localPnlGbp;
       intraFx += d.fxPnlGbp;
@@ -340,14 +398,22 @@ export function resolveTradeAdjustedBaseline(params: {
     }
   }
 
-  const effectiveP0 = Math.abs(qty) > EPS && costLocal > EPS ? costLocal / Math.abs(qty) : windowP0;
-  const effectiveFx0 = fixedFx ?? (Math.abs(qty) > EPS && costLocal > EPS ? costGbp / costLocal : baseFx0);
+  const closingQty = Math.abs(qty) <= EPS ? 0 : qty;
+  const closedInWindow = closingQty === 0;
+  const effectiveP0 = closingQty !== 0 && costLocal > EPS ? costLocal / Math.abs(closingQty) : windowP0;
+  const effectiveFx0 = fixedFx ?? (closingQty !== 0 && costLocal > EPS ? costGbp / costLocal : baseFx0);
   const keepSinceDate = openingQty === 0 || flipped ? addedSinceDate : null;
 
   return {
     effectiveP0,
     effectiveFx0,
     addedSinceDate: keepSinceDate,
+    closingQty,
+    wasHeldInWindow: true,
+    closedInWindow,
+    closedDate: closedInWindow ? lastTradeDate : null,
+    heldSide: closingQty !== 0 ? (closingQty < 0 ? "SHORT" : "LONG") : firstSide,
+    closedCostBasisGbp,
     intraWindowLocalPnlGbp: intraLocal,
     intraWindowFxPnlGbp: intraFx,
     intraWindowCrossPnlGbp: intraCross,
@@ -374,6 +440,10 @@ export interface HoldingPnlInput {
   stale?: boolean;
   truncated?: boolean;
   addedSinceDate?: string | null;
+  closed?: boolean;
+  closedDate?: string | null;
+  heldSide?: "LONG" | "SHORT";
+  closedCostBasisGbp?: number;
   extraLocalPnlGbp?: number;
   extraFxPnlGbp?: number;
   extraCrossPnlGbp?: number;
@@ -409,6 +479,8 @@ export interface HoldingPnlRow {
   stale: boolean;
   truncated: boolean;
   addedSinceDate: string | null;
+  closed: boolean;
+  closedDate: string | null;
 }
 
 export interface PnlBucketTotals {
@@ -535,7 +607,8 @@ export function computePnlDecomposition(
   let unrealisedGbp = 0;
 
   for (const inp of inputs) {
-    if (!Number.isFinite(inp.quantity) || inp.quantity === 0) continue;
+    const isClosed = Boolean(inp.closed) && inp.quantity === 0;
+    if (!isClosed && (!Number.isFinite(inp.quantity) || inp.quantity === 0)) continue;
     const ccy = inp.currency.trim().toUpperCase();
     const fixedFx = fixedFxToGbp(ccy);
     const fx0 = fixedFx ?? inp.fx0ToGbp;
@@ -543,17 +616,51 @@ export function computePnlDecomposition(
     if (!Number.isFinite(inp.p0) || !Number.isFinite(inp.p1) || !Number.isFinite(fx0) || !Number.isFinite(fx1)) continue;
     if (fx0 <= 0 || fx1 <= 0) continue;
 
-    const d = decomposeHoldingPnl(inp.quantity, inp.p0, inp.p1, fx0, fx1);
     const extraLocal = inp.extraLocalPnlGbp ?? 0;
     const extraFx = inp.extraFxPnlGbp ?? 0;
     const extraCross = inp.extraCrossPnlGbp ?? 0;
-    const rowLocal = d.localPnlGbp + extraLocal;
-    const rowFx = d.fxPnlGbp + extraFx;
-    const rowCross = d.crossPnlGbp + extraCross;
-    const rowTotal = rowLocal + rowFx + rowCross;
-    const directTotal = d.endValueGbp - d.startValueGbp + extraLocal + extraFx + extraCross;
+
+    let startValueGbp: number;
+    let endValueGbp: number;
+    let rowLocal: number;
+    let rowFx: number;
+    let rowCross: number;
+    let rowTotal: number;
+    let directTotal: number;
+    let localReturnPct: number | null;
+    let fxReturnPct: number | null;
+    let totalReturnPct: number | null;
+    let side: "LONG" | "SHORT";
+
+    if (isClosed) {
+      startValueGbp = inp.closedCostBasisGbp ?? 0;
+      endValueGbp = 0;
+      rowLocal = extraLocal;
+      rowFx = extraFx;
+      rowCross = extraCross;
+      rowTotal = rowLocal + rowFx + rowCross;
+      directTotal = rowTotal;
+      localReturnPct = startValueGbp > EPS ? (rowLocal / startValueGbp) * 100 : null;
+      fxReturnPct = startValueGbp > EPS ? (rowFx / startValueGbp) * 100 : null;
+      totalReturnPct = startValueGbp > EPS ? (rowTotal / startValueGbp) * 100 : null;
+      side = inp.heldSide ?? "LONG";
+    } else {
+      const d = decomposeHoldingPnl(inp.quantity, inp.p0, inp.p1, fx0, fx1);
+      startValueGbp = d.startValueGbp;
+      endValueGbp = d.endValueGbp;
+      rowLocal = d.localPnlGbp + extraLocal;
+      rowFx = d.fxPnlGbp + extraFx;
+      rowCross = d.crossPnlGbp + extraCross;
+      rowTotal = rowLocal + rowFx + rowCross;
+      directTotal = d.endValueGbp - d.startValueGbp + extraLocal + extraFx + extraCross;
+      localReturnPct = d.localReturnPct;
+      fxReturnPct = d.fxReturnPct;
+      totalReturnPct = d.totalReturnPct;
+      side = inp.quantity > 0 ? "LONG" : "SHORT";
+    }
+
     const rGbp = inp.realisedGbp ?? 0;
-    const uGbp = inp.unrealisedAvcoGbp ?? rowTotal;
+    const uGbp = isClosed ? 0 : (inp.unrealisedAvcoGbp ?? rowTotal);
 
     const row: HoldingPnlRow = {
       securityId: inp.securityId,
@@ -564,27 +671,29 @@ export function computePnlDecomposition(
       assetClass: inp.assetClass,
       sector: resolveSectorLabel(inp.sector, inp.assetClass),
       currency: ccy,
-      side: inp.quantity > 0 ? "LONG" : "SHORT",
+      side,
       quantity: inp.quantity,
       p0: inp.p0,
       p1: inp.p1,
       fx0ToGbp: fx0,
       fx1ToGbp: fx1,
-      startValueGbp: d.startValueGbp,
-      marketValueGbp: d.endValueGbp,
+      startValueGbp,
+      marketValueGbp: endValueGbp,
       localPnlGbp: rowLocal,
       fxPnlGbp: rowFx,
       crossPnlGbp: rowCross,
       totalPnlGbp: rowTotal,
-      localReturnPct: d.localReturnPct,
-      fxReturnPct: d.fxReturnPct,
-      totalReturnPct: d.totalReturnPct,
+      localReturnPct,
+      fxReturnPct,
+      totalReturnPct,
       realisedGbp: rGbp,
       unrealisedAvcoGbp: uGbp,
       priceSource: inp.priceSource ?? null,
       stale: Boolean(inp.stale),
       truncated: Boolean(inp.truncated),
       addedSinceDate: inp.addedSinceDate ?? null,
+      closed: isClosed,
+      closedDate: isClosed ? (inp.closedDate ?? null) : null,
     };
     rows.push(row);
 
@@ -593,7 +702,7 @@ export function computePnlDecomposition(
     crossPnlGbp += rowCross;
     totalPnlGbp += rowTotal;
     directTotalSum += directTotal;
-    totalMarketValueGbp += d.endValueGbp;
+    totalMarketValueGbp += endValueGbp;
     realisedGbp += rGbp;
     unrealisedGbp += uGbp;
   }

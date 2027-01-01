@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   LoadingRows,
@@ -28,7 +29,18 @@ const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "S
 export default function Summary({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
-  const data = useAttrData({ bench: options["bench"], range: options["range"] });
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const data = useAttrData({ bench: options["bench"], range: options["range"], from: optFrom || undefined, to: optTo || undefined });
+  const [snapFilter, setSnapFilter] = useState<"all" | "open" | "closed">("all");
+  const closedSnapCount = useMemo(() => data.snapshots.filter((s) => s.closed).length, [data.snapshots]);
+  const visibleSnapshots = useMemo(
+    () =>
+      snapFilter === "all"
+        ? data.snapshots
+        : data.snapshots.filter((s) => (snapFilter === "closed" ? s.closed : !s.closed)),
+    [data.snapshots, snapFilter],
+  );
 
   const stats = useMemo(() => computePerfStats(data.portfolioCurve), [data.portfolioCurve]);
   const benchStats = useMemo(() => computePerfStats(data.benchmarkCurve), [data.benchmarkCurve]);
@@ -117,19 +129,30 @@ export default function Summary({ options }: FeaturePageProps) {
           {RANGE_OPTIONS.map((r) => (
             <Button
               key={r}
-              className={data.range === r ? "rs-on" : ""}
-              onClick={() => setOptions({ range: r })}
+              className={data.range === r ? "rs-on" : "rs-off"}
+              aria-pressed={data.range === r}
+              onClick={() => setOptions({ range: r, from: null, to: null })}
             >
               {r}
             </Button>
           ))}
         </div>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Performance"
+          from={optFrom || data.fromDate || ""}
+          to={optTo || data.toDate || ""}
+          active={data.range === "CUSTOM"}
+          onChange={(from, to) => setOptions({ range: "CUSTOM", from: from || null, to: to || null })}
+          onClear={() => setOptions({ range: "1Y", from: null, to: null })}
+        />
         <div className="rs-group" role="group" aria-label="Benchmark">
           <span className="rs-group__label">Benchmark</span>
           {data.benchmarks.map((b) => (
             <Button
               key={b.benchId}
-              className={data.selectedBenchmark.benchId === b.benchId ? "rs-on" : ""}
+              className={data.selectedBenchmark.benchId === b.benchId ? "rs-on" : "rs-off"}
+              aria-pressed={data.selectedBenchmark.benchId === b.benchId}
               onClick={() => setOptions({ bench: b.name })}
             >
               {b.name}
@@ -257,14 +280,46 @@ export default function Summary({ options }: FeaturePageProps) {
           </div>
 
           <div className="rs-card">
-            <h3 className="rs-card__title">Local Return vs FX Impact Attribution</h3>
-            {data.snapshots.length === 0 ? (
-              <EmptyState>No open positions for return attribution.</EmptyState>
+            <div className="rs-head" style={{ marginBottom: 4 }}>
+              <h3 className="rs-card__title" style={{ margin: 0 }}>Local Return vs FX Impact Attribution</h3>
+              {closedSnapCount > 0 && (
+                <div className="rs-group" role="group" aria-label="Attribution holding status">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["open", "Open"],
+                      ["closed", `Closed (${closedSnapCount})`],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <Button
+                      key={k}
+                      className={snapFilter === k ? "rs-on" : "rs-off"}
+                      aria-pressed={snapFilter === k}
+                      onClick={() => setSnapFilter(k)}
+                    >
+                      {lbl}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {visibleSnapshots.length === 0 ? (
+              <EmptyState>No positions match the selected filter.</EmptyState>
             ) : (
               <DataTable<PositionSnapshot>
                 label="Local vs FX return attribution"
                 columns={[
-                  { key: "symbol", header: "Symbol", sortValue: (r) => r.symbol, render: (r) => <strong>{r.symbol}</strong> },
+                  {
+                    key: "symbol",
+                    header: "Symbol",
+                    sortValue: (r) => r.symbol,
+                    render: (r) => (
+                      <span className="rs-actions">
+                        <strong>{r.symbol}</strong>
+                        {r.closed && <span className="rs-tag">CLOSED</span>}
+                      </span>
+                    ),
+                  },
                   { key: "ccy", header: "Ccy", sortValue: (r) => r.currency, render: (r) => r.currency },
                   { key: "wt", header: "Weight %", numeric: true, sortValue: (r) => r.weightNav, render: (r) => formatPct(r.weightNav * 100, 2) },
                   {
@@ -303,7 +358,7 @@ export default function Summary({ options }: FeaturePageProps) {
                     render: (r) => <span className={r.realisedPnlGbp > 0 ? "rs-up" : r.realisedPnlGbp < 0 ? "rs-down" : "rs-muted"}>{formatMoney(r.realisedPnlGbp, data.baseCurrency)}</span>,
                   },
                 ]}
-                rows={data.snapshots}
+                rows={visibleSnapshots}
                 rowKey={(r) => r.securityId}
                 initialSort={{ key: "wt", dir: "desc" }}
                 exportCsv="attr-fx-attribution"

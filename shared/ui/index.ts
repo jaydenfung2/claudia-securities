@@ -7,6 +7,7 @@ export * from "./windowActions";
 export * from "./Amount";
 export * from "./DataTable";
 export * from "./forms";
+export * from "./DateRangeInputs";
 export * from "./PriceChart";
 export * from "./XyChart";
 export * from "./TickerLink";

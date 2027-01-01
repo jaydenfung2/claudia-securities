@@ -9,7 +9,39 @@
 .rs-controls { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: flex-end; margin: 8px 0; }
 .rs-group { display: inline-flex; gap: 2px; align-items: center; flex-wrap: wrap; }
 .rs-group__label { font-size: 11px; color: var(--color-text-muted); margin-right: 4px; }
-.rs-on { border-color: var(--color-accent); color: var(--color-accent); background: var(--color-accent-soft); }
+.ui-button.rs-on,
+.rs-on {
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+  background: var(--color-accent);
+  font-weight: 600;
+}
+.ui-button.rs-on:hover,
+.ui-button.rs-on:focus-visible {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+  outline: 1px solid var(--color-text);
+}
+.ui-button.rs-off {
+  color: var(--color-text-muted);
+  background: var(--color-bg);
+  border-color: var(--color-border);
+}
+.rs-dates { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.rs-date-input {
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 11px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.rs-date-input:focus-visible { outline: none; border-color: var(--color-accent); }
+.rs-date-input--on { border-color: var(--color-accent); background: var(--color-accent-soft); }
 .rs-tag { display: inline-block; font-size: 11px; padding: 0 5px; border: 1px solid var(--color-border); border-radius: 2px; color: var(--color-text-muted); }
 .rs-tag--accent { color: var(--color-accent); border-color: var(--color-accent); }
 .rs-tag--up { color: var(--color-up); border-color: var(--color-up); }

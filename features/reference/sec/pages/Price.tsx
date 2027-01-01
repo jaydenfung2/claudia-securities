@@ -8,11 +8,13 @@ import {
   Button,
   DataTable,
   DateField,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   FormMessage,
   LoadingRows,
   NumberField,
+  useSetOptions,
   useWindowStatus,
   type Column,
 } from "@shared/ui";
@@ -88,6 +90,10 @@ function Delta({ n, text }: { n: number | null; text: string }) {
 
 function PriceBody({ listing, options }: { listing: Listing; options: Record<string, string> }) {
   const opt = readPriceOptions(options);
+  const setOptions = useSetOptions();
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const hasCustomDates = Boolean(optFrom || optTo);
   const canWrite = useHasRole("trade");
   const key = priceKeyOf(listing);
   const history = useHistory(listing.listingId);
@@ -107,11 +113,18 @@ function PriceBody({ listing, options }: { listing: Listing; options: Record<str
 
   const rows = useMemo<CloseRow[]>(() => {
     const agg = aggregateBars(all, PERIODS[opt.period]);
+    const lo = optFrom && optTo ? (optFrom <= optTo ? optFrom : optTo) : optFrom;
+    const hi = optFrom && optTo ? (optFrom <= optTo ? optTo : optFrom) : optTo;
     // `days` is the number of rows shown, so W and M look back that many weeks or months.
     const from = Math.max(0, agg.length - opt.days);
     const out: CloseRow[] = [];
     agg.forEach((b, i) => {
-      if (i < from) return;
+      if (hasCustomDates) {
+        if (lo && b.date < lo) return;
+        if (hi && b.date > hi) return;
+      } else if (i < from) {
+        return;
+      }
       const prev = agg[i - 1];
       const change = prev ? b.close - prev.close : null;
       out.push({
@@ -124,7 +137,7 @@ function PriceBody({ listing, options }: { listing: Listing; options: Record<str
       });
     });
     return out.reverse();
-  }, [all, opt.days, opt.period, source, withGbp, gbp]);
+  }, [all, opt.days, opt.period, hasCustomDates, optFrom, optTo, source, withGbp, gbp]);
 
   useWindowStatus({
     source:
@@ -219,6 +232,16 @@ function PriceBody({ listing, options }: { listing: Listing; options: Record<str
       <div className="sec-actions">
         <Button onClick={() => { history.reload(); prices.refresh(); }}>Refresh</Button>
         <Button onClick={() => void copy()} disabled={rows.length === 0}>Copy</Button>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Prices"
+          from={optFrom}
+          to={optTo}
+          active={hasCustomDates}
+          max={todayUk()}
+          onChange={(from, to) => setOptions({ from: from || null, to: to || null })}
+          onClear={() => setOptions({ from: null, to: null })}
+        />
         {copied && <span className="muted" role="status">{copied}</span>}
       </div>
       {table}

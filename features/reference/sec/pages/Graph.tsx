@@ -16,6 +16,7 @@ import {
 } from "@shared/market";
 import {
   Button,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   LoadingRows,
@@ -50,7 +51,9 @@ export function readOptions(o: Record<string, string>) {
   const target = o["target"] !== undefined && o["target"].trim() !== "" && Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : null;
   const gbp = (o["ccy"] ?? "").toUpperCase() === "GBP";
   const vs = /^[A-Za-z0-9.:-]{1,20}$/.test((o["vs"] ?? "").trim()) ? (o["vs"] ?? "").trim().toUpperCase() : "";
-  return { range, bar, ma, ind, scale, target, gbp, vs };
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(o["from"] ?? "") ? o["from"]! : "";
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(o["to"] ?? "") ? o["to"]! : "";
+  return { range, bar, ma, ind, scale, target, gbp, vs, from, to };
 }
 
 function reasonLine(h: HistoryResponse): string | null {
@@ -110,14 +113,26 @@ function GraphBody({ listing, options }: { listing: Listing; options: Record<str
     return m;
   }, [converted.bars, today]);
 
-  const shown = useMemo(() => aggregateBars(sliceRange(converted.bars, opt.range, today), opt.bar), [converted.bars, opt.range, opt.bar, today]);
+  const hasCustomDates = Boolean(opt.from || opt.to);
+  const customLo = opt.from && opt.to ? (opt.from <= opt.to ? opt.from : opt.to) : opt.from;
+  const customHi = opt.from && opt.to ? (opt.from <= opt.to ? opt.to : opt.from) : opt.to;
+
+  const shown = useMemo(() => {
+    const base = hasCustomDates
+      ? converted.bars.filter((b) => (!customLo || b.date >= customLo) && (!customHi || b.date <= customHi))
+      : sliceRange(converted.bars, opt.range, today);
+    return aggregateBars(base, opt.bar);
+  }, [converted.bars, hasCustomDates, customLo, customHi, opt.range, opt.bar, today]);
 
   const vsShown = useMemo(() => {
     const bars = vsHist.data?.bars;
     if (!opt.vs || !bars) return null;
     const from = startOf(shown);
-    return aggregateBars(sliceRange(bars, opt.range, today).filter((b) => b.date >= from), opt.bar);
-  }, [vsHist.data, opt.vs, opt.range, opt.bar, today, shown]);
+    const base = hasCustomDates
+      ? bars.filter((b) => (!customLo || b.date >= customLo) && (!customHi || b.date <= customHi))
+      : sliceRange(bars, opt.range, today);
+    return aggregateBars(base.filter((b) => b.date >= from), opt.bar);
+  }, [vsHist.data, opt.vs, hasCustomDates, customLo, customHi, opt.range, opt.bar, today, shown]);
 
   const vsUnknown = opt.vs !== "" && (vsRes.unknown || (vsHist.data !== null && vsHist.data.bars.length === 0 && !vsHist.loading));
   const overlay = opt.vs !== "" && vsShown !== null && vsShown.length > 0 && !vsUnknown;
@@ -304,14 +319,24 @@ function GraphBody({ listing, options }: { listing: Listing; options: Record<str
           {RANGES.map((r) => (
             <Button
               key={r}
-              className={`${r === opt.range ? "sec-on" : ""} ${available.get(r) ? "" : "sec-dim"}`.trim()}
-              aria-pressed={r === opt.range}
-              onClick={() => setOptions({ range: r })}
+              className={`${!hasCustomDates && r === opt.range ? "sec-on" : ""} ${available.get(r) ? "" : "sec-dim"}`.trim()}
+              aria-pressed={!hasCustomDates && r === opt.range}
+              onClick={() => setOptions(hasCustomDates ? { range: r, from: null, to: null } : { range: r })}
             >
               {r}
             </Button>
           ))}
         </div>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Chart"
+          from={opt.from || (shown[0]?.date ?? "")}
+          to={opt.to || (shown[shown.length - 1]?.date ?? "")}
+          active={hasCustomDates}
+          max={today}
+          onChange={(from, to) => setOptions({ from: from || null, to: to || null })}
+          onClear={() => setOptions({ from: null, to: null })}
+        />
         <div className="sec-group" role="group" aria-label="Bar size">
           <span className="sec-group__label">Bar</span>
           {BARS.map((b) => (

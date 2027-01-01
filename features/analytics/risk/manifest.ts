@@ -16,7 +16,7 @@ export default defineFeature({
     STRESS: { title: "Stress Tests", page: () => import("./pages/Stress") },
     LIQ: { title: "Liquidity", page: () => import("./pages/Liquidity") },
   },
-  options: { days: "string", conf: "string" },
+  options: { days: "string", conf: "string", from: "string", to: "string" },
   examples: ["RISK", "RISK FACTOR", "RISK STRESS", "RISK LIQ", "RISK conf=99 days=252"],
   api: "./api",
   reads: ["positions", "securities", "market"],

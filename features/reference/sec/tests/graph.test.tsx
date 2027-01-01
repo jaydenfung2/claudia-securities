@@ -37,12 +37,12 @@ afterEach(() => {
 
 describe("SEC GP", () => {
   it("reads options with defaults and ignores bad values", () => {
-    expect(readOptions({})).toEqual({ range: "1Y", bar: "1D", ma: null, ind: null, scale: "linear", target: null, gbp: false, vs: "" });
-    expect(readOptions({ range: "5y", bar: "1w", ma: "50", ind: "bb", scale: "log", target: "150", ccy: "gbp", vs: "spy" })).toEqual({
-      range: "5Y", bar: "1W", ma: "50", ind: "BB", scale: "log", target: 150, gbp: true, vs: "SPY",
+    expect(readOptions({})).toEqual({ range: "1Y", bar: "1D", ma: null, ind: null, scale: "linear", target: null, gbp: false, vs: "", from: "", to: "" });
+    expect(readOptions({ range: "5y", bar: "1w", ma: "50", ind: "bb", scale: "log", target: "150", ccy: "gbp", vs: "spy", from: "2026-01-01", to: "2026-06-30" })).toEqual({
+      range: "5Y", bar: "1W", ma: "50", ind: "BB", scale: "log", target: 150, gbp: true, vs: "SPY", from: "2026-01-01", to: "2026-06-30",
     });
-    expect(readOptions({ range: "ZZZ", bar: "9X", ma: "7", ind: "BAD", scale: "weird", target: "-5", ccy: "EUR", vs: "<script>" })).toEqual({
-      range: "1Y", bar: "1D", ma: null, ind: null, scale: "linear", target: null, gbp: false, vs: "",
+    expect(readOptions({ range: "ZZZ", bar: "9X", ma: "7", ind: "BAD", scale: "weird", target: "-5", ccy: "EUR", vs: "<script>", from: "bad" })).toEqual({
+      range: "1Y", bar: "1D", ma: null, ind: null, scale: "linear", target: null, gbp: false, vs: "", from: "", to: "",
     });
   });
 

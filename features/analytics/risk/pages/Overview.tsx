@@ -3,6 +3,7 @@ import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   LoadingRows,
@@ -44,14 +45,31 @@ export default function Overview({ options }: FeaturePageProps) {
   const openCommand = useOpenCommand();
 
   const confidence = options["conf"] === "99" ? 99 : 95;
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const hasCustomDates = Boolean(optFrom || optTo);
   const parsedDays = Number(options["days"] ?? "252");
-  const lookbackDays = Number.isFinite(parsedDays) && parsedDays >= 20 ? Math.round(parsedDays) : 252;
+  const lookbackDays = hasCustomDates
+    ? 504
+    : (Number.isFinite(parsedDays) && parsedDays >= 20 ? Math.round(parsedDays) : 252);
 
   const data = useRiskData(lookbackDays);
 
+  const filteredReturnSeries = useMemo(() => {
+    if (!hasCustomDates) return data.returnSeries;
+    const lo = optFrom && optTo ? (optFrom <= optTo ? optFrom : optTo) : optFrom;
+    const hi = optFrom && optTo ? (optFrom <= optTo ? optTo : optFrom) : optTo;
+    const out: typeof data.returnSeries = {};
+    for (const [sym, pts] of Object.entries(data.returnSeries)) {
+      const f = pts.filter((p) => (!lo || p.date >= lo) && (!hi || p.date <= hi));
+      if (f.length > 0) out[sym] = f;
+    }
+    return out;
+  }, [data.returnSeries, hasCustomDates, optFrom, optTo]);
+
   const summary = useMemo(
-    () => computePortfolioRisk(data.positions, data.returnSeries, confidence, data.navGbp),
-    [data.positions, data.returnSeries, confidence, data.navGbp],
+    () => computePortfolioRisk(data.positions, filteredReturnSeries, confidence, data.navGbp),
+    [data.positions, filteredReturnSeries, confidence, data.navGbp],
   );
 
   const liqRows = useMemo(
@@ -200,7 +218,12 @@ export default function Overview({ options }: FeaturePageProps) {
         <div className="rs-group" role="group" aria-label="Confidence level">
           <span className="rs-group__label">Confidence</span>
           {CONF_OPTIONS.map((c) => (
-            <Button key={c} className={String(confidence) === c ? "rs-on" : ""} onClick={() => setOptions({ conf: c })}>
+            <Button
+              key={c}
+              className={String(confidence) === c ? "rs-on" : "rs-off"}
+              aria-pressed={String(confidence) === c}
+              onClick={() => setOptions({ conf: c })}
+            >
               {c}%
             </Button>
           ))}
@@ -208,11 +231,25 @@ export default function Overview({ options }: FeaturePageProps) {
         <div className="rs-group" role="group" aria-label="Lookback window">
           <span className="rs-group__label">Window</span>
           {DAYS_OPTIONS.map((d) => (
-            <Button key={d} className={String(lookbackDays) === d ? "rs-on" : ""} onClick={() => setOptions({ days: d })}>
+            <Button
+              key={d}
+              className={!hasCustomDates && String(lookbackDays) === d ? "rs-on" : "rs-off"}
+              aria-pressed={!hasCustomDates && String(lookbackDays) === d}
+              onClick={() => setOptions({ days: d, from: null, to: null })}
+            >
               {d}D
             </Button>
           ))}
         </div>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Risk"
+          from={optFrom}
+          to={optTo}
+          active={hasCustomDates}
+          onChange={(from, to) => setOptions({ from: from || null, to: to || null })}
+          onClear={() => setOptions({ from: null, to: null })}
+        />
       </div>
 
       {data.loading ? (

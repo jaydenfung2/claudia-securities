@@ -1,4 +1,4 @@
-export const REPORT_PERIODS = ["1W", "MTD", "QTD", "YTD", "ALL"] as const;
+export const REPORT_PERIODS = ["1W", "MTD", "QTD", "YTD", "ALL", "CUSTOM"] as const;
 export const TEARSHEET_PERIODS = ["MTD", "QTD", "YTD", "ALL"] as const;
 export type ReportPeriod = (typeof REPORT_PERIODS)[number];
 
@@ -8,6 +8,7 @@ export const REPORT_PERIOD_LABELS: Record<ReportPeriod, string> = {
   QTD: "QTD",
   YTD: "YTD",
   ALL: "ALL",
+  CUSTOM: "Custom",
 };
 
 export interface CurvePoint {

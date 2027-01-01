@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatDay, formatMoney, formatPct, formatTimestamp } from "@shared/format";
 import {
@@ -15,8 +15,8 @@ import {
   type Column,
   type TotalsRow,
 } from "@shared/ui";
-import { DivergingBarChart, fmtSignedGbp, WindowSelector } from "../components";
-import { parsePnlWindow, type HoldingPnlRow, type PnlWindow } from "../pnlMath";
+import { DivergingBarChart, fmtSignedGbp, HoldingFilter, WindowSelector, type HoldingFilterMode } from "../components";
+import { computePnlDecomposition, parsePnlWindow, type HoldingPnlRow, type PnlWindow } from "../pnlMath";
 import { usePnlData } from "../usePnlData";
 import "../pnl.css";
 
@@ -24,10 +24,51 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
   const openCommand = useOpenCommand();
-  const windowKey = parsePnlWindow(options["window"]);
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const windowKey = optFrom || optTo ? "CUSTOM" : parsePnlWindow(options["window"]);
+  const [holdingFilter, setHoldingFilter] = useState<HoldingFilterMode>("all");
 
-  const data = usePnlData(windowKey, ticker);
-  const decomp = data.decomp;
+  const data = usePnlData(windowKey, ticker, optFrom || null, optTo || null);
+  const fullDecomp = data.decomp;
+  const closedCount = useMemo(
+    () => (fullDecomp?.rows ?? []).filter((r) => r.closed).length,
+    [fullDecomp],
+  );
+  const decomp = useMemo(() => {
+    if (!fullDecomp || holdingFilter === "all") return fullDecomp;
+    const keep = fullDecomp.rows.filter((r) => (holdingFilter === "closed" ? r.closed : !r.closed));
+    return computePnlDecomposition(
+      keep.map((r) => ({
+        securityId: r.securityId,
+        symbol: r.symbol,
+        exchange: r.exchange,
+        listingId: r.listingId,
+        name: r.name,
+        assetClass: r.assetClass,
+        currency: r.currency,
+        quantity: r.quantity,
+        p0: r.p0,
+        p1: r.p1,
+        fx0ToGbp: r.fx0ToGbp,
+        fx1ToGbp: r.fx1ToGbp,
+        sector: r.sector,
+        realisedGbp: r.realisedGbp,
+        unrealisedAvcoGbp: r.unrealisedAvcoGbp,
+        priceSource: r.priceSource,
+        stale: r.stale,
+        truncated: r.truncated,
+        addedSinceDate: r.addedSinceDate,
+        closed: r.closed,
+        closedDate: r.closedDate,
+        heldSide: r.side,
+        closedCostBasisGbp: r.closed ? r.startValueGbp : undefined,
+        extraLocalPnlGbp: r.closed ? r.localPnlGbp : 0,
+        extraFxPnlGbp: r.closed ? r.fxPnlGbp : 0,
+        extraCrossPnlGbp: r.closed ? r.crossPnlGbp : 0,
+      })),
+    );
+  }, [fullDecomp, holdingFilter]);
 
   useWindowStatus({
     source: `P&L Summary (${windowKey}${ticker ? ` · ${ticker}` : ""})`,
@@ -36,7 +77,9 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
     stale: data.anyStale,
   });
 
-  const onWindowChange = (w: PnlWindow) => setOptions({ window: w });
+  const onWindowChange = (w: PnlWindow) => setOptions({ window: w, from: null, to: null });
+  const onCustomChange = (from: string, to: string) =>
+    setOptions({ window: "CUSTOM", from: from || null, to: to || null });
 
   const chartData = useMemo(() => {
     if (!decomp) return [];
@@ -53,6 +96,11 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
         <span className="rs-actions">
           <TickerLink symbol={r.symbol} />
           {r.currency === "GBX" ? <span className="rs-tag">GBX</span> : null}
+          {r.closed ? (
+            <span className="rs-tag" title={r.closedDate ? `Closed ${r.closedDate}` : "Closed in window"}>
+              CLOSED
+            </span>
+          ) : null}
           {r.addedSinceDate ? (
             <span className="rs-tag" title={`Position opened ${r.addedSinceDate}`}>
               since {formatDay(r.addedSinceDate)}
@@ -147,13 +195,13 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
       <div className="rs-head">
         <div>
           <h2 className="rs-head__title">
-            P&amp;L Summary — {windowKey === "SI" ? "Since Inception" : windowKey}
+            P&amp;L Summary — {windowKey === "SI" ? "Since Inception" : windowKey === "CUSTOM" ? `${data.fromDate ?? ""} to ${data.toDate ?? ""}` : windowKey}
             {ticker ? ` (${ticker})` : ""}
           </h2>
           <span className="rs-head__sub">
             {data.portfolioName ?? "Portfolio"}
             {windowKey === "SI" && data.inceptionDate ? ` · Since ${formatDay(data.inceptionDate)}` : ""}
-            {" · Exact Local + FX + Cross GBP decomposition"}
+            {" · Exact Local + FX + Cross GBP decomposition (includes closed holdings held in window)"}
             {data.updatedAt ? ` · ${formatTimestamp(data.updatedAt)}` : ""}
           </span>
         </div>
@@ -167,7 +215,16 @@ export default function Summary({ ticker, options }: FeaturePageProps) {
       </div>
 
       <div className="rs-controls">
-        <WindowSelector value={windowKey} onChange={onWindowChange} />
+        <WindowSelector
+          value={windowKey}
+          fromDate={data.fromDate}
+          toDate={data.toDate}
+          customFrom={optFrom}
+          customTo={optTo}
+          onChange={onWindowChange}
+          onCustomChange={onCustomChange}
+        />
+        <HoldingFilter value={holdingFilter} closedCount={closedCount} onChange={setHoldingFilter} />
       </div>
 
       {data.loading ? (

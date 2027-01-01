@@ -20,10 +20,13 @@ export default defineFeature({
   },
   options: {
     window: "string",
+    from: "string",
+    to: "string",
   },
   examples: [
     "PNL",
     "PNL window=SI",
+    "PNL window=CUSTOM from=2026-10-01 to=2026-11-30",
     "PNL FACTOR",
     "PNL FACTOR window=1M",
     "PNL FACTOR window=SI",

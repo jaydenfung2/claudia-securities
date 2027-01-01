@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import { formatMoney, formatTimestamp } from "@shared/format";
 import {
@@ -13,8 +13,8 @@ import {
   type Column,
   type TotalsRow,
 } from "@shared/ui";
-import { DivergingBarChart, fmtSignedGbp, WindowSelector } from "../components";
-import { parsePnlWindow, type PnlWindow, type SectorPnlRow } from "../pnlMath";
+import { DivergingBarChart, fmtSignedGbp, HoldingFilter, WindowSelector, type HoldingFilterMode } from "../components";
+import { computePnlDecomposition, parsePnlWindow, type PnlWindow, type SectorPnlRow } from "../pnlMath";
 import { usePnlData } from "../usePnlData";
 import "../pnl.css";
 
@@ -31,10 +31,47 @@ interface SideSplitRow {
 export default function SectorBreakdown({ ticker, options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
-  const windowKey = parsePnlWindow(options["window"]);
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const windowKey = optFrom || optTo ? "CUSTOM" : parsePnlWindow(options["window"]);
+  const [holdingFilter, setHoldingFilter] = useState<HoldingFilterMode>("all");
 
-  const data = usePnlData(windowKey, ticker);
-  const decomp = data.decomp;
+  const data = usePnlData(windowKey, ticker, optFrom || null, optTo || null);
+  const fullDecomp = data.decomp;
+  const closedCount = useMemo(
+    () => (fullDecomp?.rows ?? []).filter((r) => r.closed).length,
+    [fullDecomp],
+  );
+  const decomp = useMemo(() => {
+    if (!fullDecomp || holdingFilter === "all") return fullDecomp;
+    const keep = fullDecomp.rows.filter((r) => (holdingFilter === "closed" ? r.closed : !r.closed));
+    return computePnlDecomposition(
+      keep.map((r) => ({
+        securityId: r.securityId,
+        symbol: r.symbol,
+        exchange: r.exchange,
+        listingId: r.listingId,
+        name: r.name,
+        assetClass: r.assetClass,
+        currency: r.currency,
+        quantity: r.quantity,
+        p0: r.p0,
+        p1: r.p1,
+        fx0ToGbp: r.fx0ToGbp,
+        fx1ToGbp: r.fx1ToGbp,
+        sector: r.sector,
+        realisedGbp: r.realisedGbp,
+        unrealisedAvcoGbp: r.unrealisedAvcoGbp,
+        closed: r.closed,
+        closedDate: r.closedDate,
+        heldSide: r.side,
+        closedCostBasisGbp: r.closed ? r.startValueGbp : undefined,
+        extraLocalPnlGbp: r.closed ? r.localPnlGbp : 0,
+        extraFxPnlGbp: r.closed ? r.fxPnlGbp : 0,
+        extraCrossPnlGbp: r.closed ? r.crossPnlGbp : 0,
+      })),
+    );
+  }, [fullDecomp, holdingFilter]);
 
   useWindowStatus({
     source: `P&L Sector Breakdown (${windowKey} · ${data.sectorsLoaded}/${data.sectorsTotal} live Yahoo sectors)`,
@@ -43,7 +80,9 @@ export default function SectorBreakdown({ ticker, options }: FeaturePageProps) {
     stale: data.anyStale,
   });
 
-  const onWindowChange = (w: PnlWindow) => setOptions({ window: w });
+  const onWindowChange = (w: PnlWindow) => setOptions({ window: w, from: null, to: null });
+  const onCustomChange = (from: string, to: string) =>
+    setOptions({ window: "CUSTOM", from: from || null, to: to || null });
 
   const chartData = useMemo(
     () => (decomp?.bySector ?? []).map((s) => ({ label: s.sector, value: s.totalPnlGbp })),
@@ -228,7 +267,16 @@ export default function SectorBreakdown({ ticker, options }: FeaturePageProps) {
       </div>
 
       <div className="rs-controls">
-        <WindowSelector value={windowKey} onChange={onWindowChange} />
+        <WindowSelector
+          value={windowKey}
+          fromDate={data.fromDate}
+          toDate={data.toDate}
+          customFrom={optFrom}
+          customTo={optTo}
+          onChange={onWindowChange}
+          onCustomChange={onCustomChange}
+        />
+        <HoldingFilter value={holdingFilter} closedCount={closedCount} onChange={setHoldingFilter} />
       </div>
 
       {data.loading ? (

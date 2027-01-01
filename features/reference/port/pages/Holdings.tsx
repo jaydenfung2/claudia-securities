@@ -7,6 +7,7 @@ import { buildHistoricalPortfolioCurve, effectiveBookedTrades, evaluatePortfolio
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   downloadCsv,
   EmptyState,
   ErrorState,
@@ -83,10 +84,10 @@ export default function Holdings({ ticker, options }: FeaturePageProps) {
 }
 
 const NAV_RANGES = ["1W", "1M", "3M", "6M", "YTD", "1Y", "ALL"] as const;
-type NavRange = (typeof NAV_RANGES)[number];
+type NavRange = (typeof NAV_RANGES)[number] | "CUSTOM";
 
 function navRangeCutoff(range: NavRange, anchorDate: string): string | null {
-  if (range === "ALL") return null;
+  if (range === "ALL" || range === "CUSTOM") return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(anchorDate);
   if (!m) return null;
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
@@ -105,6 +106,8 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
   const setSubpage = useSetSubpage();
   const openCommand = useOpenCommand();
   const [navRange, setNavRange] = useState<NavRange>("ALL");
+  const [navFrom, setNavFrom] = useState<string>("");
+  const [navTo, setNavTo] = useState<string>("");
   const [exportingTrades, setExportingTrades] = useState(false);
 
   const pid = portfolio?.portfolioId ?? null;
@@ -233,7 +236,19 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
     });
 
     let sliced = fullCurve;
-    if (navRange !== "ALL" && fullCurve.length > 0) {
+    if (navRange === "CUSTOM" && fullCurve.length > 0) {
+      const safeTo = /^\d{4}-\d{2}-\d{2}$/.test(navTo) ? navTo : fullCurve[fullCurve.length - 1]!.date;
+      const safeFrom = /^\d{4}-\d{2}-\d{2}$/.test(navFrom) ? navFrom : fullCurve[0]!.date;
+      const lo = safeFrom <= safeTo ? safeFrom : safeTo;
+      const hi = safeFrom <= safeTo ? safeTo : safeFrom;
+      let prior: (typeof fullCurve)[number] | null = null;
+      const inside: typeof fullCurve = [];
+      for (const pt of fullCurve) {
+        if (pt.date < lo) prior = pt;
+        else if (pt.date <= hi) inside.push(pt);
+      }
+      sliced = inside.length > 0 ? (prior ? [prior, ...inside] : inside) : prior ? [prior] : fullCurve.slice(-1);
+    } else if (navRange !== "ALL" && fullCurve.length > 0) {
       const anchor = fullCurve[fullCurve.length - 1]!.date;
       const cutoff = navRangeCutoff(navRange, anchor);
       if (cutoff) {
@@ -256,8 +271,9 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
     let bPts: { date: string; value: number }[] = [];
     let bRet: number | null = null;
     const rangeStart = sliced[0]?.date ?? start;
+    const rangeEnd = sliced[sliced.length - 1]?.date ?? null;
     const benchFiltered = benchBars
-      .filter((b) => Number.isFinite(b.close) && b.close > 0 && (!rangeStart || b.date >= rangeStart))
+      .filter((b) => Number.isFinite(b.close) && b.close > 0 && (!rangeStart || b.date >= rangeStart) && (!rangeEnd || navRange !== "CUSTOM" || b.date <= rangeEnd))
       .sort((a, b) => a.date.localeCompare(b.date));
     if (benchFiltered.length >= 2 && benchFiltered[0]!.close > 0) {
       const base = benchFiltered[0]!.close;
@@ -265,7 +281,7 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
       bRet = (benchFiltered[benchFiltered.length - 1]!.close / base - 1) * 100;
     }
     return { fullCurve, navCurve: navPts, benchCurve: bPts, benchReturnPct: bRet };
-  }, [bookedTrades, trades, inceptionDate, startingCapital, portfolio?.baseCurrency, posBars, benchBars, fxBars, prices.fx, navRange]);
+  }, [bookedTrades, trades, inceptionDate, startingCapital, portfolio?.baseCurrency, posBars, benchBars, fxBars, prices.fx, navRange, navFrom, navTo]);
 
   const handleExportHoldings = (orderedEquities?: ValuatedPosition[]) => {
     downloadCsv("port-holdings", buildPortfolioHoldingsCsv(valuation, orderedEquities));
@@ -522,6 +538,11 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
           <Button onClick={() => void handleExportTrades()} disabled={exportingTrades || trades.length === 0}>
             {exportingTrades ? "Exporting..." : "Export Trades CSV"}
           </Button>
+          {valuation.closedPositions.length > 0 && (
+            <Button onClick={() => setSubpage("CLOSED")}>
+              Closed ({valuation.closedPositions.length})
+            </Button>
+          )}
           <Button onClick={() => setSubpage("SETTINGS")}>Settings</Button>
           <Button onClick={() => openCommand("ATTR")}>Performance</Button>
         </div>
@@ -614,10 +635,36 @@ function PortfolioDashboard({ sort }: { sort: string | undefined }) {
             </h3>
             <div className="rs-group" role="group" aria-label="NAV chart period">
               {NAV_RANGES.map((r) => (
-                <Button key={r} className={navRange === r ? "rs-on" : ""} onClick={() => setNavRange(r)}>
+                <Button
+                  key={r}
+                  className={navRange === r ? "rs-on" : "rs-off"}
+                  aria-pressed={navRange === r}
+                  onClick={() => {
+                    setNavRange(r);
+                    setNavFrom("");
+                    setNavTo("");
+                  }}
+                >
                   {r}
                 </Button>
               ))}
+              <DateRangeInputs
+                label="Dates"
+                ariaLabelPrefix="NAV chart"
+                from={navFrom || fullCurve[0]?.date || ""}
+                to={navTo || fullCurve[fullCurve.length - 1]?.date || ""}
+                active={navRange === "CUSTOM"}
+                onChange={(f, t) => {
+                  setNavFrom(f);
+                  setNavTo(t);
+                  setNavRange("CUSTOM");
+                }}
+                onClear={() => {
+                  setNavRange("ALL");
+                  setNavFrom("");
+                  setNavTo("");
+                }}
+              />
               <Button onClick={handleExportNav} disabled={fullCurve.length === 0} aria-label="Export full NAV history CSV">
                 Export CSV
               </Button>

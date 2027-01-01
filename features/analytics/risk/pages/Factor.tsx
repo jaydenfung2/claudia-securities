@@ -4,6 +4,7 @@ import { useThemeColours } from "@shared/theme";
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   LoadingRows,
@@ -50,10 +51,15 @@ export default function Factor({ options }: FeaturePageProps) {
   const setActiveTicker = useSetActiveTicker();
   const colours = useThemeColours();
 
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const hasCustomDates = Boolean(optFrom || optTo);
   const parsedDays = Number(options["days"] ?? "252");
-  const lookbackDays = LOOKBACK_OPTIONS.includes(parsedDays as (typeof LOOKBACK_OPTIONS)[number])
-    ? (parsedDays as (typeof LOOKBACK_OPTIONS)[number])
-    : 252;
+  const lookbackDays = hasCustomDates
+    ? 504
+    : (LOOKBACK_OPTIONS.includes(parsedDays as (typeof LOOKBACK_OPTIONS)[number])
+        ? (parsedDays as (typeof LOOKBACK_OPTIONS)[number])
+        : 252);
 
   const [granularity, setGranularity] = useState<FactorGranularity>("detailed");
   const [marketProxy, setMarketProxy] = useState<MarketProxy>("SPY");
@@ -86,12 +92,36 @@ export default function Factor({ options }: FeaturePageProps) {
 
   const factorSeriesState = useFactorSeries(requiredFactorSymbols, lookbackDays);
 
+  const filteredPosSeries = useMemo(() => {
+    if (!hasCustomDates) return data.returnSeries;
+    const lo = optFrom && optTo ? (optFrom <= optTo ? optFrom : optTo) : optFrom;
+    const hi = optFrom && optTo ? (optFrom <= optTo ? optTo : optFrom) : optTo;
+    const out: typeof data.returnSeries = {};
+    for (const [k, pts] of Object.entries(data.returnSeries)) {
+      const f = pts.filter((p) => (!lo || p.date >= lo) && (!hi || p.date <= hi));
+      if (f.length > 0) out[k] = f;
+    }
+    return out;
+  }, [data.returnSeries, hasCustomDates, optFrom, optTo]);
+
+  const filteredFactorSeries = useMemo(() => {
+    if (!hasCustomDates) return factorSeriesState.series;
+    const lo = optFrom && optTo ? (optFrom <= optTo ? optFrom : optTo) : optFrom;
+    const hi = optFrom && optTo ? (optFrom <= optTo ? optTo : optFrom) : optTo;
+    const out: typeof factorSeriesState.series = {};
+    for (const [k, pts] of Object.entries(factorSeriesState.series)) {
+      const f = pts.filter((p) => (!lo || p.date >= lo) && (!hi || p.date <= hi));
+      if (f.length > 0) out[k] = f;
+    }
+    return out;
+  }, [factorSeriesState.series, hasCustomDates, optFrom, optTo]);
+
   const model = useMemo(
     () =>
       computeFactorModel({
         positions: data.positions,
-        positionSeries: data.returnSeries,
-        factorSeries: factorSeriesState.series,
+        positionSeries: filteredPosSeries,
+        factorSeries: filteredFactorSeries,
         navGbp: data.navGbp,
         marketProxy,
         enabledMacros,
@@ -100,8 +130,8 @@ export default function Factor({ options }: FeaturePageProps) {
       }),
     [
       data.positions,
-      data.returnSeries,
-      factorSeriesState.series,
+      filteredPosSeries,
+      filteredFactorSeries,
       data.navGbp,
       marketProxy,
       enabledMacros,
@@ -392,7 +422,8 @@ export default function Factor({ options }: FeaturePageProps) {
           {(["summary", "detailed"] as const).map((g) => (
             <Button
               key={g}
-              className={granularity === g ? "rs-on" : ""}
+              className={granularity === g ? "rs-on" : "rs-off"}
+              aria-pressed={granularity === g}
               onClick={() => setGranularity(g)}
             >
               {g === "summary" ? "Summary" : "Detailed"}
@@ -405,20 +436,32 @@ export default function Factor({ options }: FeaturePageProps) {
           {LOOKBACK_OPTIONS.map((d) => (
             <Button
               key={d}
-              className={lookbackDays === d ? "rs-on" : ""}
-              onClick={() => setOptions({ days: String(d) })}
+              className={!hasCustomDates && lookbackDays === d ? "rs-on" : "rs-off"}
+              aria-pressed={!hasCustomDates && lookbackDays === d}
+              onClick={() => setOptions({ days: String(d), from: null, to: null })}
             >
               {d}D
             </Button>
           ))}
         </div>
 
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Factor model"
+          from={optFrom}
+          to={optTo}
+          active={hasCustomDates}
+          onChange={(from, to) => setOptions({ from: from || null, to: to || null })}
+          onClear={() => setOptions({ from: null, to: null })}
+        />
+
         <div className="rs-group" role="group" aria-label="Market proxy">
           <span className="rs-group__label">Market</span>
           {MARKET_PROXIES.map((p) => (
             <Button
               key={p}
-              className={marketProxy === p ? "rs-on" : ""}
+              className={marketProxy === p ? "rs-on" : "rs-off"}
+              aria-pressed={marketProxy === p}
               onClick={() => setMarketProxy(p)}
             >
               {p}
@@ -431,7 +474,8 @@ export default function Factor({ options }: FeaturePageProps) {
           {MACRO_ORDER.map((key) => (
             <Button
               key={key}
-              className={macroToggles[key] ? "rs-on" : ""}
+              className={macroToggles[key] ? "rs-on" : "rs-off"}
+              aria-pressed={macroToggles[key]}
               onClick={() => toggleMacro(key)}
             >
               {MACRO_FACTOR_META[key].shortLabel}

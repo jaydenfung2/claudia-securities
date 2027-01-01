@@ -36,7 +36,7 @@ Read only the doc that matches the task.
 
 ## Pre-push verification and build policy
 
-**Branching and version control policy.** Always bump the version with `npm run app:version -- <next>` (using `X.Y.Z-beta.N` on `experimental` and `X.Y.Z` when promoting to `main`), commit and push changes to `experimental` first for local/experimental testing, and only merge and push to `main` once verified. Never push untested changes straight to `main`.
+**Branching and version control policy.** Whenever a new feature, improvement, or bug fix is finished, automatically verify (`npm run verify:static` and relevant checks), bump the beta version with `npm run app:version -- X.Y.Z-beta.N` on `experimental`, commit and push to `experimental`, and then (after committing so `.build-stamp.json` matches `HEAD`) run `npm run app:build:experimental -- --no-bundle` so the pinned `Claudia Securities Experimental` Taskbar app (`%LOCALAPPDATA%\Claudia Securities Experimental\claudia-securities.exe`), its `.build-stamp.json`, and the Taskbar shortcut are updated in place automatically. Only promote, bump to a stable `X.Y.Z` version, merge, and push to `main` when explicitly prompted by the user. Never push to `main` unprompted.
 
 Run the local verification stack before pushing any feature, bug fix, or native desktop change to `experimental` or `main`.
 

@@ -307,8 +307,10 @@ export default function WeeklyReport() {
       fSeries[k.toUpperCase()] = bars.map((b) => ({ date: b.date, close: b.close }));
     }
     const res = computeFactorPnl({
-      windowKey: "1W",
-      refDateIso: toDate,
+      windowKey: "CUSTOM",
+      refDateIso: today,
+      customFrom: fromDate,
+      customTo: toDate,
       trades,
       posBarsBySecId,
       fxBarsByCcy,

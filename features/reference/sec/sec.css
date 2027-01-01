@@ -33,7 +33,20 @@
 .sec-controls { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 6px 0; }
 .sec-group { display: inline-flex; gap: 2px; align-items: center; }
 .sec-group__label { font-size: 11px; color: var(--color-text-muted); margin-right: 4px; }
-.sec-on { border-color: var(--color-accent); color: var(--color-accent); background: var(--color-accent-soft); }
+.ui-button.sec-on,
+.sec-on {
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+  background: var(--color-accent);
+  font-weight: 600;
+}
+.ui-button.sec-on:hover,
+.ui-button.sec-on:focus-visible {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-bg);
+  outline: 1px solid var(--color-text);
+}
 .sec-dim { color: var(--color-text-muted); opacity: 0.6; }
 .sec-summary { margin: 6px 0; font-variant-numeric: tabular-nums; }
 .sec-note { margin: 6px 0; font-size: 12px; color: var(--color-text-muted); }

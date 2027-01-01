@@ -19,6 +19,7 @@ import {
   useSetOptions,
   useSetSubpage,
   useWindowStatus,
+  XyChart,
   type Column,
 } from "@shared/ui";
 import { DivergingBarChart, fmtSignedGbp, WindowSelector } from "../components";
@@ -32,7 +33,9 @@ const MACRO_ORDER: readonly MacroFactorKey[] = ["rates", "usd", "credit"];
 export default function FactorPnl({ ticker, options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
-  const windowKey = parsePnlWindow(options["window"]);
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const windowKey = optFrom || optTo ? "CUSTOM" : parsePnlWindow(options["window"]);
 
   const [marketProxy, setMarketProxy] = useState<MarketProxy>("SPY");
   const [macros, setMacros] = useState<Record<MacroFactorKey, boolean>>({
@@ -40,13 +43,14 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     usd: true,
     credit: true,
   });
+  const [selectedDriverKey, setSelectedDriverKey] = useState<string | null>(null);
 
   const enabledMacros = useMemo(
     () => MACRO_ORDER.filter((k) => macros[k]),
     [macros],
   );
 
-  const data = usePnlData(windowKey, ticker);
+  const data = usePnlData(windowKey, ticker, optFrom || null, optTo || null);
 
   const factorSyms = useMemo(() => {
     const syms = new Set<string>([marketProxy]);
@@ -59,7 +63,7 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     return [...syms];
   }, [marketProxy, data.sectorsBySymbol, enabledMacros]);
 
-  const factorState = useFactorSeries(factorSyms, windowKey === "SI" ? 756 : 252);
+  const factorState = useFactorSeries(factorSyms, windowKey === "SI" || windowKey === "CUSTOM" ? 756 : 252);
 
   const result = useMemo(() => {
     if (data.trades.length === 0) return null;
@@ -70,6 +74,8 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     return computeFactorPnl({
       windowKey,
       refDateIso: todayUk(),
+      customFrom: windowKey === "CUSTOM" ? optFrom || undefined : undefined,
+      customTo: windowKey === "CUSTOM" ? optTo || undefined : undefined,
       inceptionDateIso: data.inceptionDate,
       trades: filteredTrades,
       posBarsBySecId: data.posBarsBySecId,
@@ -84,6 +90,8 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     });
   }, [
     windowKey,
+    optFrom,
+    optTo,
     ticker,
     data.inceptionDate,
     data.trades,
@@ -105,8 +113,32 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
     stale: data.anyStale,
   });
 
-  const onWindowChange = (w: PnlWindow) => setOptions({ window: w });
+  const onWindowChange = (w: PnlWindow) => setOptions({ window: w, from: null, to: null });
+  const onCustomChange = (from: string, to: string) =>
+    setOptions({ window: "CUSTOM", from: from || null, to: to || null });
   const toggleMacro = (k: MacroFactorKey) => setMacros((prev) => ({ ...prev, [k]: !prev[k] }));
+
+  const selectedDriverRow = useMemo(
+    () => (selectedDriverKey ? result?.driverRows.find((r) => r.key === selectedDriverKey) ?? null : null),
+    [selectedDriverKey, result],
+  );
+  const selectedDriverCurve = useMemo(() => {
+    if (!selectedDriverRow || !result) return [];
+    return result.driverCumulativeByKey[selectedDriverRow.key] ?? [];
+  }, [selectedDriverRow, result]);
+  const selectedDriverTicks = useMemo(() => {
+    const n = selectedDriverCurve.length;
+    if (n === 0) return [];
+    const step = Math.max(1, Math.floor((n - 1) / 4));
+    const ticks: { x: number; label: string }[] = [];
+    for (let i = 0; i < n; i += step) {
+      ticks.push({ x: i, label: selectedDriverCurve[i]!.date.slice(2) });
+    }
+    if (ticks[ticks.length - 1]?.x !== n - 1) {
+      ticks.push({ x: n - 1, label: selectedDriverCurve[n - 1]!.date.slice(2) });
+    }
+    return ticks;
+  }, [selectedDriverCurve]);
 
   const chartData = useMemo(
     () => (result?.driverRows ?? []).map((r) => ({ label: r.shortLabel, value: r.pnlGbp })),
@@ -226,11 +258,24 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
       </div>
 
       <div className="rs-controls">
-        <WindowSelector value={windowKey} onChange={onWindowChange} />
+        <WindowSelector
+          value={windowKey}
+          fromDate={result?.fromDate ?? data.fromDate}
+          toDate={result?.toDate ?? data.toDate}
+          customFrom={optFrom}
+          customTo={optTo}
+          onChange={onWindowChange}
+          onCustomChange={onCustomChange}
+        />
         <div className="rs-group" role="group" aria-label="Market proxy">
           <span className="rs-group__label">Market</span>
           {MARKET_PROXIES.map((p) => (
-            <Button key={p} className={marketProxy === p ? "rs-on" : undefined} onClick={() => setMarketProxy(p)}>
+            <Button
+              key={p}
+              className={marketProxy === p ? "rs-on" : "rs-off"}
+              aria-pressed={marketProxy === p}
+              onClick={() => setMarketProxy(p)}
+            >
               {p}
             </Button>
           ))}
@@ -238,7 +283,12 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
         <div className="rs-group" role="group" aria-label="Macro factors">
           <span className="rs-group__label">Macro</span>
           {MACRO_ORDER.map((k) => (
-            <Button key={k} className={macros[k] ? "rs-on" : undefined} onClick={() => toggleMacro(k)}>
+            <Button
+              key={k}
+              className={macros[k] ? "rs-on" : "rs-off"}
+              aria-pressed={macros[k]}
+              onClick={() => toggleMacro(k)}
+            >
               {MACRO_FACTOR_META[k].shortLabel}
             </Button>
           ))}
@@ -301,13 +351,43 @@ export default function FactorPnl({ ticker, options }: FeaturePageProps) {
             />
           )}
 
+          {selectedDriverRow && selectedDriverCurve.length > 0 && (
+            <div className="rs-card">
+              <div className="rs-head" style={{ marginBottom: 4 }}>
+                <h3 className="rs-card__title" style={{ margin: 0 }}>
+                  Cumulative P&amp;L — {selectedDriverRow.label} (GBP)
+                </h3>
+                <Button onClick={() => setSelectedDriverKey(null)}>Close</Button>
+              </div>
+              <XyChart
+                series={[
+                  {
+                    label: selectedDriverRow.shortLabel,
+                    tone: selectedDriverRow.pnlGbp >= 0 ? "up" : "down",
+                    points: selectedDriverCurve.map((pt, idx) => ({ x: idx, y: pt.pnlGbp, label: pt.date })),
+                  },
+                ]}
+                xTicks={selectedDriverTicks}
+                yFormat={(y) => formatMoney(y, "GBP")}
+                zeroLine
+                height={200}
+                ariaLabel={`Cumulative P&L curve for ${selectedDriverRow.label}`}
+              />
+            </div>
+          )}
+
           <div className="rs-card">
-            <h3 className="rs-card__title">Factor &amp; Alpha P&amp;L Breakdown ({windowKey})</h3>
+            <div className="rs-head" style={{ marginBottom: 4 }}>
+              <h3 className="rs-card__title" style={{ margin: 0 }}>Factor &amp; Alpha P&amp;L Breakdown ({windowKey})</h3>
+              <span className="rs-muted" style={{ fontSize: 11 }}>Click any row to plot cumulative GBP P&amp;L</span>
+            </div>
             <DataTable
               label="Factor P&L driver breakdown"
               columns={driverCols}
               rows={result.driverRows}
               rowKey={(r) => r.key}
+              selectedKey={selectedDriverKey}
+              onRowClick={(r) => setSelectedDriverKey((prev) => (prev === r.key ? null : r.key))}
               exportCsv={`pnl-factors-${windowKey.toLowerCase()}`}
             />
           </div>

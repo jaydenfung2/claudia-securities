@@ -28,7 +28,7 @@ describe("SEC manifest", () => {
       "SEC VOD PRICE", "SEC NVDA PRICE period=M", "SEC NVDA FA", "SEC NVDA FA view=IS period=Q", "SEC NVDA FA view=IS mode=std", "SEC NVDA FA view=EQ", "SEC NVDA FA view=NOTES", "SEC NVDA FA view=RATIO", "SEC NVDA FIL",
       "SEC ADD", "SEC VOD EDIT",
     ]);
-    expect(Object.keys(manifest.options)).toEqual(["range", "bar", "ccy", "vs", "ma", "ind", "scale", "target", "days", "period", "view", "years", "periods", "mode"]);
+    expect(Object.keys(manifest.options)).toEqual(["range", "bar", "ccy", "vs", "ma", "ind", "scale", "target", "days", "period", "view", "years", "periods", "mode", "from", "to"]);
     expect(manifest.subpages[""]?.title).toBe("Overview");
     expect(manifest.subpages["FA"]?.title).toBe("Financials");
     expect(manifest.subpages["FIL"]?.title).toBe("Filings");

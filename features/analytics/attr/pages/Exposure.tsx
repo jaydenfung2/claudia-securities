@@ -3,6 +3,7 @@ import type { FeaturePageProps } from "@shared/feature/defineFeature";
 import {
   Button,
   DataTable,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   LoadingRows,
@@ -30,12 +31,15 @@ interface ExposureRow {
 export default function Exposure({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
-  const data = useAttrData({ bench: options["bench"], range: options["range"] });
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const data = useAttrData({ bench: options["bench"], range: options["range"], from: optFrom || undefined, to: optTo || undefined });
   const [bucket, setBucket] = useState<BucketMode>("position");
 
   const rows: ExposureRow[] = useMemo(() => {
     const map = new Map<string, { long: number; short: number }>();
     for (const s of data.snapshots) {
+      if (s.closed) continue;
       const k =
         bucket === "position"
           ? `${s.symbol} (${s.exchange})`
@@ -158,11 +162,25 @@ export default function Exposure({ options }: FeaturePageProps) {
         <div className="rs-group" role="group" aria-label="Date range">
           <span className="rs-group__label">Range</span>
           {RANGE_OPTIONS.map((r) => (
-            <Button key={r} className={data.range === r ? "rs-on" : ""} onClick={() => setOptions({ range: r })}>
+            <Button
+              key={r}
+              className={data.range === r ? "rs-on" : "rs-off"}
+              aria-pressed={data.range === r}
+              onClick={() => setOptions({ range: r, from: null, to: null })}
+            >
               {r}
             </Button>
           ))}
         </div>
+        <DateRangeInputs
+          label="Dates"
+          ariaLabelPrefix="Exposure"
+          from={optFrom || data.fromDate || ""}
+          to={optTo || data.toDate || ""}
+          active={data.range === "CUSTOM"}
+          onChange={(from, to) => setOptions({ range: "CUSTOM", from: from || null, to: to || null })}
+          onClear={() => setOptions({ range: "1Y", from: null, to: null })}
+        />
       </div>
 
       {data.error && <ErrorState message="Could not load exposure data." details={data.error} onRetry={data.reloadPortfolio} />}

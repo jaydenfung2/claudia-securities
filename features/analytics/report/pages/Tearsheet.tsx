@@ -22,6 +22,7 @@ import { fixedFxToGbp } from "@features/analytics/pnl/pnlMath";
 import { MARKET_PROXIES, resolveSectorEtf } from "@features/analytics/risk/factorMath";
 import {
   Button,
+  DateRangeInputs,
   EmptyState,
   ErrorState,
   FormMessage,
@@ -117,14 +118,20 @@ async function fetchFxPairBars(ccy: string): Promise<{ pair: string; bars: Bar[]
 export default function Tearsheet({ options }: FeaturePageProps) {
   const setOptions = useSetOptions();
   const setSubpage = useSetSubpage();
-  const [period, setPeriod] = useState<ReportPeriod>(() => parseReportPeriod(options["period"]));
+  const optFrom = /^\d{4}-\d{2}-\d{2}$/.test(options["from"] ?? "") ? options["from"]! : "";
+  const optTo = /^\d{4}-\d{2}-\d{2}$/.test(options["to"] ?? "") ? options["to"]! : "";
+  const [period, setPeriod] = useState<ReportPeriod>(() =>
+    optFrom || optTo ? "CUSTOM" : parseReportPeriod(options["period"]),
+  );
   const [msg, setMsg] = useState<{ kind: "success" | "error" | "info"; text: string } | null>(null);
 
   useEffect(() => {
-    if (options["period"]) {
+    if (optFrom || optTo) {
+      setPeriod("CUSTOM");
+    } else if (options["period"]) {
       setPeriod(parseReportPeriod(options["period"]));
     }
-  }, [options["period"]]);
+  }, [options["period"], optFrom, optTo]);
 
   const port = usePortfolio();
   const portfolio = port.portfolio;
@@ -359,20 +366,21 @@ export default function Tearsheet({ options }: FeaturePageProps) {
     [notes, selectedNoteId],
   );
 
-  const refDate = todayUk();
+  const refDate = period === "CUSTOM" && optTo ? optTo : todayUk();
 
   const holdingMoves = useMemo(
     () =>
       computeHoldingPeriodMoves({
         positions: valuation.openPositions,
         navGbp: valuation.totalNavGbp,
-        period,
+        period: period === "CUSTOM" ? "1W" : period,
+        fromDateIso: period === "CUSTOM" && optFrom ? optFrom : undefined,
         refDateIso: refDate,
         posBarsBySecId,
         fxBarsByCcy,
         trades,
       }),
-    [valuation.openPositions, valuation.totalNavGbp, period, refDate, posBarsBySecId, fxBarsByCcy, trades],
+    [valuation.openPositions, valuation.totalNavGbp, period, optFrom, refDate, posBarsBySecId, fxBarsByCcy, trades],
   );
 
   const factors = useMemo(
@@ -396,6 +404,8 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         baseCurrency: portfolio?.baseCurrency ?? "GBP",
         benchmarkSymbol,
         period,
+        customFrom: period === "CUSTOM" ? optFrom || undefined : undefined,
+        customTo: period === "CUSTOM" ? optTo || undefined : undefined,
         valuation,
         rawCurve,
         sectorBySymbol,
@@ -403,7 +413,7 @@ export default function Tearsheet({ options }: FeaturePageProps) {
         factors,
         commentary,
       }),
-    [portfolio, benchmarkSymbol, period, valuation, rawCurve, sectorBySymbol, holdingMoves, factors, commentary],
+    [portfolio, benchmarkSymbol, period, optFrom, optTo, valuation, rawCurve, sectorBySymbol, holdingMoves, factors, commentary],
   );
 
   const chartSeries: ChartSeries[] = useMemo(() => {
@@ -448,7 +458,12 @@ export default function Tearsheet({ options }: FeaturePageProps) {
 
   const changePeriod = (next: ReportPeriod) => {
     setPeriod(next);
-    setOptions({ period: next });
+    setOptions({ period: next, from: null, to: null });
+  };
+
+  const changeCustomDates = (from: string, to: string) => {
+    setPeriod("CUSTOM");
+    setOptions({ period: "CUSTOM", from: from || null, to: to || null });
   };
 
   const copyMarkdown = async () => {
@@ -564,6 +579,15 @@ export default function Tearsheet({ options }: FeaturePageProps) {
               </Button>
             ))}
           </div>
+          <DateRangeInputs
+            label="Dates"
+            ariaLabelPrefix="Tearsheet"
+            from={optFrom || tearsheet.periodStart || ""}
+            to={optTo || tearsheet.periodEnd || ""}
+            active={period === "CUSTOM"}
+            onChange={changeCustomDates}
+            onClear={() => changePeriod("YTD")}
+          />
         </div>
         <div className="rp-group">
           <select
