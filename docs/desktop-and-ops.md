@@ -60,7 +60,15 @@ Seed the first admin once after creating a hosted database with `npm run db:seed
 
 ## Release workflow and CI policy
 
-**Branching and version control rule.** Always bump the version with `npm run app:version -- <next>` (using `X.Y.Z-beta.N` on `experimental` and `X.Y.Z` when promoting to `main`), commit and push changes to `experimental` first, test locally, and only merge and push to `main` once verified. Never push untested changes straight to `main`.
+**Branching and version control rule.** Whenever a new feature, improvement, or bug fix is finished, automatically verify, bump the beta version on `experimental` with `npm run app:version -- <keyword>`, commit and push to `experimental`, and run `npm run app:build:experimental -- --no-bundle` so the pinned `Claudia Securities Experimental` Taskbar app updates in place. Only promote, bump to stable (`npm run app:version -- stable`), merge, and push to `main` when explicitly prompted by the user.
+
+Consistent versioning scheme (`MAJOR.MINOR.PATCH` on `main`, `MAJOR.MINOR.PATCH-beta.N` on `experimental`).
+
+- `MAJOR` (first number): breaking change, major overhaul, or incompatible D1/desktop change (`beta:major`).
+- `MINOR` (second number): new user-facing feature, command, screen, or substantial enhancement (`beta:minor`).
+- `PATCH` (third number): bug fix, small UI/CSS polish, docs, or internal chore (`beta:patch` or `beta`).
+- Inside an active `X.Y.Z-beta.N` cycle, run `npm run app:version -- beta` to increment only `N` (`beta.1 -> beta.2 -> beta.3`) unless the cycle escalates in scope (e.g. `4.4.1-beta.1` gaining a new feature escalates via `beta:minor` to `4.5.0-beta.1`).
+- Promoting to `main` drops `-beta.N` via `npm run app:version -- stable` (`4.4.0-beta.3 -> 4.4.0`).
 
 Day-to-day feature work and `experimental` testing run locally so GitHub Actions spend stays low (macOS runners bill at 10x the Linux rate).
 

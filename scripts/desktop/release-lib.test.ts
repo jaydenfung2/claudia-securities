@@ -34,6 +34,24 @@ describe("versions", () => {
     expect(lib.releaseTag("0.2.1")).toBe("desktop-v0.2.1");
     expect(lib.releaseTitle("0.2.1")).toBe("Claudia Securities 0.2.1");
   });
+  it("computes consistent next versions for beta cycles and promotion", () => {
+    expect(lib.nextAppVersion("4.3.6", "beta:minor")).toBe("4.4.0-beta.1");
+    expect(lib.nextAppVersion("4.4.0-beta.1", "beta")).toBe("4.4.0-beta.2");
+    expect(lib.nextAppVersion("4.4.0-beta.1", "beta:patch")).toBe("4.4.0-beta.2");
+    expect(lib.nextAppVersion("4.4.0-beta.1", "beta:minor")).toBe("4.4.0-beta.2");
+    expect(lib.nextAppVersion("4.4.0-beta.3", "stable")).toBe("4.4.0");
+    expect(lib.nextAppVersion("4.4.0", "beta")).toBe("4.4.1-beta.1");
+    expect(lib.nextAppVersion("4.4.1-beta.1", "beta:minor")).toBe("4.5.0-beta.1");
+    expect(lib.nextAppVersion("4.4.1-beta.1", "beta:major")).toBe("5.0.0-beta.1");
+    expect(lib.nextAppVersion("5.0.0-beta.1", "beta:major")).toBe("5.0.0-beta.2");
+    expect(lib.nextAppVersion("4.4.0", "patch")).toBe("4.4.1");
+    expect(lib.nextAppVersion("4.4.0", "minor")).toBe("4.5.0");
+    expect(lib.nextAppVersion("4.4.0", "major")).toBe("5.0.0");
+    expect(lib.nextAppVersion("4.4.0-beta.1", "4.4.0-beta.9")).toBe("4.4.0-beta.9");
+    expect(() => lib.nextAppVersion("4.4.0", "stable")).toThrow(/already stable/);
+    expect(() => lib.nextAppVersion("4.4.0", "nope")).toThrow(/keyword/);
+    expect(() => lib.nextAppVersion("bad", "beta")).toThrow(/not valid/);
+  });
 });
 
 describe("upload helpers", () => {

@@ -22,6 +22,53 @@ export function parseVersion(v) {
 /** App versions we allow: X.Y.Z or X.Y.Z-beta.N. */
 export const isAllowedAppVersion = (v) => typeof v === "string" && /^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(v);
 
+/**
+ * Computes the next allowed app version from `current` and either an explicit version
+ * (`X.Y.Z` / `X.Y.Z-beta.N`) or a semantic keyword:
+ *   - `beta` / `beta:patch`: if in beta, increment N; else bump PATCH and start `-beta.1`.
+ *   - `beta:minor`: if in a minor/major beta (PATCH = 0), increment N; else bump MINOR, reset PATCH, start `-beta.1`.
+ *   - `beta:major`: if in a major beta (MINOR = 0, PATCH = 0), increment N; else bump MAJOR, reset MINOR/PATCH, start `-beta.1`.
+ *   - `stable`: drop `-beta.N` when promoting a beta to `main`.
+ *   - `patch` / `minor` / `major`: direct stable bumps.
+ */
+export function nextAppVersion(current, spec) {
+  const raw = typeof spec === "string" ? spec.trim() : "";
+  if (isAllowedAppVersion(raw)) return raw;
+
+  const parsed = parseVersion(current);
+  if (!parsed) throw new Error(`Current version "${current}" is not valid.`);
+  const [major, minor, patch] = parsed.nums;
+  const isBeta = parsed.pre.length === 2 && parsed.pre[0] === "beta" && /^\d+$/.test(parsed.pre[1]);
+  const betaN = isBeta ? Number(parsed.pre[1]) : 0;
+
+  switch (raw.toLowerCase()) {
+    case "beta":
+    case "beta:patch":
+      return isBeta ? `${major}.${minor}.${patch}-beta.${betaN + 1}` : `${major}.${minor}.${patch + 1}-beta.1`;
+    case "beta:minor":
+      return isBeta && patch === 0
+        ? `${major}.${minor}.0-beta.${betaN + 1}`
+        : `${major}.${minor + 1}.0-beta.1`;
+    case "beta:major":
+      return isBeta && minor === 0 && patch === 0
+        ? `${major}.0.0-beta.${betaN + 1}`
+        : `${major + 1}.0.0-beta.1`;
+    case "stable":
+      if (!isBeta) throw new Error(`Current version ${current} is already stable.`);
+      return `${major}.${minor}.${patch}`;
+    case "patch":
+      return `${major}.${minor}.${patch + 1}`;
+    case "minor":
+      return `${major}.${minor + 1}.0`;
+    case "major":
+      return `${major + 1}.0.0`;
+    default:
+      throw new Error(
+        `Give a version like 4.4.0 or 4.4.0-beta.2, or a keyword: beta, beta:patch, beta:minor, beta:major, stable, patch, minor, major.`,
+      );
+  }
+}
+
 export const isPrerelease = (v) => String(v).includes("-");
 
 /** Semver precedence: negative if a < b, 0 if equal, positive if a > b. A release beats its own prereleases. */
